@@ -41,9 +41,13 @@ lists every output.
 the deploy that creates it. A deploy from CI fails with a link instead: pick the size there, then
 deploy again. The picker shows the monthly price of each size.
 
-The free PostgreSQL size is available on every plan, Free included, up to 3 per organization. It
-sleeps after 5 minutes without queries, and the next query wakes it in under a second, so it suits
-staging and small apps. The other sizes never sleep and need a paid plan.
+The free PostgreSQL size is available on every plan, Free included, up to 3 per organization. The
+other sizes need a paid plan.
+
+The free and hobby sizes sleep after 5 minutes without queries, and the next query wakes them in
+under a second, so they suit staging and small apps. Anything that queries the database more often, like a
+cron job or a health check, keeps it awake. Each has a monthly limit of active hours (shown in the
+picker); past it the database stops until the next month. The bigger sizes never sleep.
 
 ## Lifecycle
 

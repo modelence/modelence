@@ -101,9 +101,10 @@ on the deploy that creates it, so staging can use a free database and production
 the same file. A deploy from CI can't ask, so it fails with a link: pick the size there, then deploy
 again. The picker shows the monthly price of each size.
 
-Every plan, Free included, can create free PostgreSQL databases (up to 3 per organization). A free
-database sleeps after 5 minutes without queries, and the next query wakes it in under a second.
-Other PostgreSQL sizes and Redis need a paid plan.
+Every plan, Free included, can create free PostgreSQL databases (up to 3 per organization). Other
+PostgreSQL sizes and Redis need a paid plan. The free and hobby sizes sleep after 5 minutes without
+queries, and the next query wakes them in under a second. Past their monthly active hours they stop
+until the next month. See [Databases](/cloud/databases#sizes).
 
 Telemetry needs a plan with monitoring (Pro and up). It gives the environment a private OpenTelemetry
 endpoint for the app's traces and metrics, kept for 30 days
