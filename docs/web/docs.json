@@ -520,6 +520,34 @@
     {
       "source": "/core-concepts/configuration",
       "destination": "/core-concepts/environment-and-setup"
+    },
+    {
+      "source": "/api-reference/modelence/client/functions/getFileUrl",
+      "destination": "/api-reference/modelence/server/functions/getFileUrl"
+    },
+    {
+      "source": "/api-reference/modelence/client/functions/downloadFile",
+      "destination": "/api-reference/modelence/server/functions/downloadFile"
+    },
+    {
+      "source": "/api-reference/modelence/client/functions/deleteFile",
+      "destination": "/api-reference/modelence/server/functions/deleteFile"
+    },
+    {
+      "source": "/api-reference/modelence/client/functions/uploadFile",
+      "destination": "/files"
+    },
+    {
+      "source": "/modules",
+      "destination": "/core-concepts/modules"
+    },
+    {
+      "source": "/api-reference/store",
+      "destination": "/api-reference/modelence/server/classes/Store"
+    },
+    {
+      "source": "/auth",
+      "destination": "/authentication"
     }
   ]
 }
