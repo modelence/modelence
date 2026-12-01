@@ -131,6 +131,7 @@ export async function deploy(options: DeployOptions) {
         appId: project.appId,
         hint: namedTarget ?? undefined,
         env: spec?.env,
+        schema: spec?.$schema,
         services: getPickerServices(kind, spec),
       });
       token = auth.token;

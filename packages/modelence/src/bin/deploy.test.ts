@@ -173,7 +173,11 @@ describe('deploy orchestration', () => {
 
   // Its declarations reach the picker's variables step and the CI check.
   it('sends modelence.config.json with a --prebuilt deploy too', async () => {
-    const declared = { ...spec, env: { DATABASE_URL: { type: 'secret' } } };
+    const declared = {
+      $schema: 'https://cloud.modelence.com/schema/modelence.config.json?version=2',
+      ...spec,
+      env: { DATABASE_URL: { type: 'secret' } },
+    };
     await writeFile(join(project, 'modelence.config.json'), JSON.stringify(declared));
     vi.mocked(getProjectPath).mockImplementation((...parts: string[]) => join(project, ...parts));
     await deploy({ ...options, prebuilt: true });
@@ -181,7 +185,7 @@ describe('deploy orchestration', () => {
     expect(deployArgs?.body).toMatchObject({ kind: 'bundle', spec: declared });
     expect(authenticateCli).toHaveBeenCalledWith(
       options.host,
-      expect.objectContaining({ env: declared.env })
+      expect.objectContaining({ env: declared.env, schema: declared.$schema })
     );
   });
 

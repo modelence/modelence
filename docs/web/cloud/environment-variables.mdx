@@ -33,7 +33,8 @@ Each variable the app expects is declared by name in `env`:
 }
 ```
 
-Every declaration names its `type`; there is no default.
+From format version 2 (`?version=2` in `$schema`), every declaration names its `type`. In a
+version 1 file a declaration without one is `text`.
 
 - **`text`** is a plain setting, shown in the dashboard variable list. A `value` in the file is the
   committed default, and a value set for an environment overrides it.
