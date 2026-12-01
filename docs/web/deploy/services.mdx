@@ -20,7 +20,7 @@ Each service is one entry of `resources`. This app has a Node.js site in `web/` 
 
 ```json modelence.config.json
 {
-  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
     "web": {
       "type": "service",
@@ -158,7 +158,7 @@ neither sets `watchPaths`, and every deploy rebuilds both:
 
 ```json modelence.config.json
 {
-  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
     "web": {
       "type": "service",
@@ -189,7 +189,7 @@ container if its jobs must not run twice, or have each job take a lock in the da
 
 ```json modelence.config.json
 {
-  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
     "web": {
       "type": "service",

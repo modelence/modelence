@@ -5,8 +5,8 @@ icon: 'file-code'
 ---
 
 `modelence.config.json` sits at the project root and is the whole contract between the project and
-Modelence Cloud. Comments (`//`, `/* */`) and trailing commas are allowed. Apart from a resource's
-`type`, every key is optional; a missing key takes the default.
+Modelence Cloud. Comments (`//`, `/* */`) and trailing commas are allowed. Apart from the `type` of
+a resource or a variable, every key is optional; a missing key takes the default.
 
 To set a project up step by step, follow [Deploy Setup](/deploy/setup). This page lists every key.
 
@@ -14,7 +14,7 @@ To set a project up step by step, follow [Deploy Setup](/deploy/setup). This pag
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `$schema` | string | — | Set to `https://cloud.modelence.com/schema/modelence.config.json?version=1` for editor validation and completion. `version` is the format version the file is written for. |
+| `$schema` | string | — | Set to `https://cloud.modelence.com/schema/modelence.config.json?version=2` for editor validation and completion. `version` is the format version the file is written for. |
 | `resources` | object | `{}` | Everything the app is made of, keyed by a name you choose (`"api"`, `"main-db"`): its services, and any managed databases, caches and telemetry. |
 | `env` | object | `{}` | The variables the app expects, keyed by name. See [Variables](#variables). |
 
@@ -152,7 +152,7 @@ Each entry of `env` declares one variable:
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `type` | `"text"` \| `"secret"` \| `"resource"` | `"text"` | `"secret"` is hidden in the dashboard variable list and revealed one value at a time, with each view logged. `"resource"` takes the value from a resource; see below. |
+| `type` | `"text"` \| `"secret"` \| `"resource"` | required | `"secret"` is for anything sensitive (API keys, tokens, passwords, connection strings): it is hidden in the dashboard variable list and revealed one value at a time, with each view logged. `"text"` is shown in the list, so use it only for values anyone with dashboard access may see. `"resource"` takes the value from a resource; see below. Files of format version 1 may leave it out, which means `"text"`. |
 | `scopes` | (`"build"` \| `"runtime"`)[] | `["runtime"]` | Which phases the variable reaches. `"runtime"` is the running app; `"build"` is the build, which needs anything a bundler inlines, such as Vite's `VITE_*`. A value scoped to `["build"]` alone never reaches the running app. A Dockerfile service reads build variables differently; see [Variables in the build](/deploy/dockerfile#variables-in-the-build). |
 | `value` | string | — | A non-secret literal committed with the repository (a base path, a public API URL). Omit it to declare only the name: the dashboard then lists the variable and the user sets it per environment. A `"secret"` may never carry a value. |
 | `required` | boolean | `true` | Whether the app needs a value to run. A deploy asks for every required variable that has no value, and a CI deploy fails without one. Set `false` for a variable the app runs without (an optional integration's key). |

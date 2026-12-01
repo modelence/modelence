@@ -15,7 +15,7 @@ import { parse as parseJsonc, printParseErrorCode, type ParseError } from 'jsonc
 
 export const APP_SPEC_FILE_NAME = 'modelence.config.json';
 // The format version the CLI writes into $schema; Studio publishes the schema.
-export const APP_SPEC_VERSION = 1;
+export const APP_SPEC_VERSION = 2;
 
 // The file is written by the user's coding agent from the hosted setup
 // guide; Mintlify serves the same page raw at the .md URL for agents.
@@ -176,6 +176,7 @@ export function addFrameworkResources(spec: AppSpec): { spec: AppSpec; added: st
 }
 
 export interface ValueEnvDeclaration {
+  // Required from format version 2; a version 1 file may leave it out, meaning text.
   type?: EnvDeclarationType;
   // The phases the value reaches; default ["runtime"].
   scopes?: EnvDeclarationScope[];

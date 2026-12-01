@@ -28,7 +28,7 @@ describe('init', () => {
   it('writes the template with the schema of the given host and prints the agent prompt', async () => {
     await init({ host: 'https://studio.example/' });
     expect(JSON.parse(await readFile(join(dir, 'modelence.config.json'), 'utf8'))).toEqual({
-      $schema: 'https://studio.example/schema/modelence.config.json?version=1',
+      $schema: 'https://studio.example/schema/modelence.config.json?version=2',
       resources: {
         app: {
           type: 'service',
@@ -48,7 +48,7 @@ describe('init', () => {
     await init({ host: 'hayk.modelence.dev' });
     const written = JSON.parse(await readFile(join(dir, 'modelence.config.json'), 'utf8'));
     expect(written.$schema).toBe(
-      'https://hayk.modelence.dev/schema/modelence.config.json?version=1'
+      'https://hayk.modelence.dev/schema/modelence.config.json?version=2'
     );
   });
 
@@ -57,7 +57,7 @@ describe('init', () => {
     await init({});
     const written = JSON.parse(await readFile(join(dir, 'modelence.config.json'), 'utf8'));
     expect(written.$schema).toBe(
-      'https://hayk.modelence.dev/schema/modelence.config.json?version=1'
+      'https://hayk.modelence.dev/schema/modelence.config.json?version=2'
     );
   });
 
@@ -67,7 +67,7 @@ describe('init', () => {
     await init({ force: true });
     const written = JSON.parse(await readFile(join(dir, 'modelence.config.json'), 'utf8'));
     expect(written.$schema).toBe(
-      'https://cloud.modelence.com/schema/modelence.config.json?version=1'
+      'https://cloud.modelence.com/schema/modelence.config.json?version=2'
     );
     expect(written.resources.app.type).toBe('service');
   });
