@@ -265,15 +265,23 @@ Follow these steps in order. Do not skip the verification step.
 
 10. **Confirm where it goes.** Tell the user the app and the environment you are about to deploy to,
     for example "app `shop`, environment `production`", and wait for them to confirm. Never pick
-    the environment yourself, and never deploy to production unless the user names it.
+    the environment yourself, and never deploy to production unless the user names it. For
+    production, also tell them what the deploy changes: the commits since the version running there
+    (`npx modelence@latest builds list --env production` shows its commit). In an agent's shell a
+    production deploy stops until you pass `--yes`, which you do only once the user has confirmed.
 
 11. **Run `npx modelence@latest deploy --env <environment>`** in the project directory yourself.
     Add `--app <app>` unless `.modelence/project.json` already records the app; without either, the
     user picks or creates the app in the browser.
-    - The first deploy of an app prints a sign-in link and stops. Give the user the link: there they
-      sign in, choose the access for each environment of the app, and create the environment if it
-      doesn't exist yet. Once they say they approved it, run the same command again. Later deploys
-      need no browser.
+    - Without `--env`, a new project (no app yet) deploys to `production`. A project that has an
+      app stops instead and lists the app's environments; pass one of them, or a new name to create
+      a new environment.
+    - The first deploy of an app prints a sign-in link and stops with exit code 2. Give the user the
+      link: there they sign in, choose the access for each environment of the app, and create the
+      environment if it doesn't exist yet. Once they say they approved it, run the same command
+      again. Later deploys need no browser. A sign-in stays valid until it goes unused for 30 days.
+      Exit code 2 always means the command is waiting for the user, not that it failed: the same
+      command runs once they have done what it says.
     - In an agent's shell the command returns once the deploy has started. It prints the
       deployment's page in the dashboard, which you give the user, and the command that checks on
       the build: `npx modelence@latest builds logs <build> --env <environment>`. Run that about once a
@@ -281,16 +289,20 @@ Follow these steps in order. Do not skip the verification step.
       build of a project takes several minutes. `npx modelence@latest status --env <environment>`
       then shows the URL the app is live at. Never run the deploy again to check on it: that starts
       another build. Pass `--wait` to have the deploy follow the build itself instead.
-    - If the deploy is refused because a required variable has no value, run
+    - If the deploy is refused because a required variable has no value, the error names the
+      variables. Send the values you have from a local file with
+      `npx modelence@latest env push -f <file> --env <environment>`, and for the rest run
       `npx modelence@latest env request --env <environment>` and give the user the link it prints,
-      so they enter the values in the browser.
+      so they enter them in the browser. Then deploy again. `--skip-env-check` deploys without them,
+      for an app that starts without those values.
 
 ### Runtime values and secrets
 
 When the app needs a value that must not be committed (an API key, an OAuth secret, a third-party
 URL), declare it by name in the file's `env` section, without a `value` and with `"type": "secret"`
-for anything sensitive. The deploy asks the user for it in the browser; it can be changed later in
-the Modelence Cloud dashboard under **Environment variables**. A value only the build needs (a
+for anything sensitive. A deploy is refused while it has no value in the environment; send it with
+`modelence env push` or ask the user for it with `modelence env request` (see step 11). It can be
+changed later in the Modelence Cloud dashboard under **Environment variables**. A value only the build needs (a
 `VITE_*` or `NEXT_PUBLIC_*` variable that is inlined into the frontend) gets
 `"scopes": ["build", "runtime"]`; never give a build scope to anything the browser must not see. Mark
 a variable the app runs without `"required": false`. Read the values from the environment as usual

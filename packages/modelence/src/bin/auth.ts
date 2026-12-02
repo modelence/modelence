@@ -1,54 +1,32 @@
 import { createHash, randomBytes } from 'crypto';
 import open from 'open';
-import type { EnvDeclaration } from './appSpec';
 
 /*
   Browser device authorization: the CLI mints a code, the user approves it in
   the browser, and the CLI polls until approval binds a token to the code.
 
   The code is printed, so it ends up in scrollback and agent transcripts; it
-  must not be enough to collect the token. Each sign-in keeps a secret in this
-  process, sends Studio only its hash, and proves it when collecting. Studio
+  must not be enough to collect the token. Each sign-in has a secret (the
+  PKCE verifier) of which Studio gets only the hash, and the CLI proves it
+  when collecting. It stays in this process, except for a sign-in left
+  pending in an agent's shell, which saves it with the code in the private
+  auth.json (authCache.ts) so the next run can collect the token. Studio
   hands the token out once. A Studio that doesn't report accepting the hash
   predates all this, and is polled by the code alone.
 
-  Two approval modes, chosen by `pick`:
-    'environment' — `modelence setup`: the page also asks which local
-                    environment to connect the project to (an existing one,
-                    or one created there in an existing or new app). The
-                    choice is stamped on the token; /api/setup derives its
-                    target from there.
+  What the page asks for:
+    `purpose: 'cli'` — `modelence deploy` and the environment commands: which
+                    app, and what the CLI may do in each of its environments
+                    (signIn.ts). `hint` preselects the app by alias and the
+                    environment, which the page offers to create when the
+                    app has none by that name; `services` sizes a new one.
+    `pickEnvironment` — `modelence setup`: which local environment to
+                    connect the project to (an existing one, or one created
+                    there in an existing or new app). The choice is stamped
+                    on the token; /api/setup derives its target from there.
                     `createOnly` (`setup --new`) leaves out existing ones.
-    'deploy'      — `modelence deploy`: the page asks where to deploy (an
-                    existing or newly created app / cloud environment) and the
-                    token route reports the pick back so the CLI deploys
-                    there (and records the app in .modelence/project.json).
-  Without `pick` the page only authorizes the device.
-
-  `purpose: 'cli'` is a login for `modelence deploy` and the environment
-  commands: the page asks which app, and what the terminal may do in each of
-  its environments, and the login lasts 30 days. `purpose: 'deploy'` is what
-  released CLIs ask for (the same, for an hour).
-
-  `appId` is the hint from .modelence/project.json used to preselect the app.
-  `hint` is the target -a/-e name (the app may come from
-  .modelence/project.json), which the page preselects, or offers to create
-  when the app has no such environment.
-
-  `env` is what modelence.config.json declares. With the deploy picker, the
-  page asks for those variables' values as a separate step after the target,
-  so a new environment has them before its first build. Studio versions
-  without that step ignore the body.
+  `appId` is the app from .modelence/project.json, preselected.
 */
-
-export type CliAuthPick = 'environment' | 'deploy';
-
-export interface CliAuthTarget {
-  appId: string;
-  appAlias: string;
-  environmentId: string;
-  envAlias: string;
-}
 
 // What a 'cli' login covers, as Studio reports it when the token is collected.
 export interface CliAuthLogin {
@@ -59,21 +37,16 @@ export interface CliAuthLogin {
 
 export interface CliAuthResult {
   token: string;
-  // Absent on older Studio versions (tokens then last one hour).
-  expiresAt?: string;
-  target?: CliAuthTarget;
   // Absent for setup tokens and on Studio versions before scoped logins.
   login?: CliAuthLogin;
 }
 
 export interface CliAuthOptions {
-  pick?: CliAuthPick;
-  purpose?: 'deploy' | 'cli';
+  purpose?: 'cli';
   pickEnvironment?: boolean;
   createOnly?: boolean;
   appId?: string;
-  hint?: Partial<Record<'appId' | 'appAlias' | 'envAlias' | 'environmentId', string>>;
-  env?: Record<string, EnvDeclaration>;
+  hint?: { appAlias?: string; envAlias?: string };
   // The services modelence.config.json declares, by name.
   services?: string[];
 }
@@ -112,23 +85,18 @@ export async function authenticateCli(
 export async function startSignIn(
   host: string,
   {
-    pick,
     purpose,
     pickEnvironment = false,
     createOnly = false,
     appId,
     hint,
-    env,
     services,
   }: CliAuthOptions = {}
 ): Promise<StartedSignIn> {
-  // Only the picker has a variables step; nothing is sent otherwise.
-  const declaredEnv = pick === 'deploy' && env && Object.keys(env).length > 0 ? env : undefined;
   // A new environment created on the page is sized for every service, so a
   // free size that can't hold them all isn't offered.
-  const sizesEnvironments = pick === 'deploy' || purpose === 'cli';
   const declaredServices =
-    sizesEnvironments && services && services.length > 0 ? services : undefined;
+    purpose === 'cli' && services && services.length > 0 ? services : undefined;
   const codeVerifier = randomBytes(32).toString('base64url');
   const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
   const response = await fetch(`${host}/api/cli/auth`, {
@@ -136,7 +104,6 @@ export async function startSignIn(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       codeChallenge,
-      ...(declaredEnv ? { env: declaredEnv } : {}),
       ...(declaredServices ? { services: declaredServices } : {}),
     }),
   });
@@ -151,12 +118,11 @@ export async function startSignIn(
 
   const { code, verificationUrl, codeChallengeAccepted } = await response.json();
   const url = new URL(verificationUrl);
-  const resolvedPick = pick ?? (pickEnvironment ? 'environment' : undefined);
-  if (resolvedPick) {
-    url.searchParams.set('pick', resolvedPick);
-  }
-  if (resolvedPick === 'environment' && createOnly) {
-    url.searchParams.set('new', '1');
+  if (pickEnvironment) {
+    url.searchParams.set('pick', 'environment');
+    if (createOnly) {
+      url.searchParams.set('new', '1');
+    }
   }
   if (purpose) {
     url.searchParams.set('purpose', purpose);
@@ -165,7 +131,9 @@ export async function startSignIn(
     url.searchParams.set('appId', appId);
   }
   for (const [key, value] of Object.entries(hint ?? {})) {
-    url.searchParams.set(key, value);
+    if (value) {
+      url.searchParams.set(key, value);
+    }
   }
 
   process.stderr.write(`Sign in to Modelence Cloud: ${url}\nCode: ${code}\n`);
@@ -257,11 +225,11 @@ export async function pollForToken(
     );
   }
 
-  const { token, expiresAt, target, login } = await response.json();
+  const { token, login } = await response.json();
   if (!token) {
     return null;
   }
-  return { token, expiresAt, target, login: login ?? undefined };
+  return { token, login: login ?? undefined };
 }
 
 // Studio's `{ error }` message from a failed response body. Anything else

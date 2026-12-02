@@ -10,6 +10,7 @@ import { followDeploy, waitForEnvironmentReady } from './deployStatus';
 import { build } from './build';
 import { getProjectPath } from './config';
 import { SignInRequiredError } from './signIn';
+import { ProductionConfirmationError } from './deployEnvironment';
 import { canWaitForSignIn, isAgentShell, isCI } from './terminal';
 
 vi.mock('./auth', async (importOriginal) => ({
@@ -37,18 +38,18 @@ const spec = {
     },
   },
 };
-const thirtyDays = () => new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+type Access = 'read' | 'write';
+const defaultEnvironments: [string, Access][] = [
+  ['prod', 'write'],
+  ['staging', 'write'],
+];
 // What the sign-in page approved: the app, and access to its environments.
-const signedIn = (token: string) => ({
+const signedIn = (token: string, environments = defaultEnvironments) => ({
   token,
-  expiresAt: thirtyDays(),
   login: {
     appId: 'app-id',
     appAlias: 'app',
-    environments: [
-      { id: 'env-id', alias: 'prod', access: 'write' as const },
-      { id: 'staging-id', alias: 'staging', access: 'write' as const },
-    ],
+    environments: environments.map(([alias, access]) => ({ id: `${alias}-id`, alias, access })),
   },
 });
 const completed = {
@@ -558,22 +559,87 @@ describe('deploy target and login', () => {
     vi.stubEnv('MODELENCE_TOKEN', '');
   });
 
-  function saveLogin(token: string) {
+  function saveLogin(token: string, environments: [string, Access][] = [['prod', 'write']]) {
     return writeLogin(options.host, {
       token,
-      expiresAt: thirtyDays(),
       appId: 'app-id',
       appAlias: 'app',
-      environments: [{ alias: 'prod', access: 'write' }],
+      environments: environments.map(([alias, access]) => ({ alias, access })),
     });
   }
 
-  it('always needs --env, also with a person at the terminal', async () => {
+  const uploads = () => request.mock.calls.filter(([, path]) => path === '/api/upload-bundle');
+
+  // Not even the only one: an agent setting up staging must not overwrite production.
+  it("lists the app's environments without --env, and deploys nowhere", async () => {
     await saveProject('app-id');
+    await saveLogin('saved-token', [['production', 'write']]);
     await expect(deploy({ host: options.host })).rejects.toThrow(
-      'Deploys never pick the environment for you.'
+      'This app has production. Pass --env with one of them, or a new name to create a new environment. ' +
+        'Deploys never pick the environment for you.'
     );
     expect(authenticateCli).not.toHaveBeenCalled();
+    expect(build).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('signs in to learn the environments when the app has no login yet', async () => {
+    await saveProject('app-id');
+    await expect(deploy({ host: options.host })).rejects.toThrow(
+      'This app has prod, staging. Pass --env'
+    );
+    expect(vi.mocked(authenticateCli).mock.calls[0][1]?.hint).toEqual({});
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  // So `npx modelence@latest deploy` in the docs still works for a first deploy.
+  it('deploys a new project to production without --env', async () => {
+    vi.mocked(authenticateCli).mockResolvedValue(
+      signedIn('browser-token', [['production', 'write']])
+    );
+    await deploy({ host: options.host });
+    expect(authenticateCli).toHaveBeenCalledWith(
+      options.host,
+      expect.objectContaining({ hint: { envAlias: 'production' } })
+    );
+    expect(uploads()[0][2]?.body).toMatchObject({ appId: 'app-id', envAlias: 'production' });
+    expect(console.log).toHaveBeenCalledWith(
+      'No --env given: this new project deploys to production.'
+    );
+  });
+
+  it('signs in before building when the saved login only reads the environment', async () => {
+    await saveProject('app-id');
+    await saveLogin('read-only', [['prod', 'read']]);
+    vi.mocked(canWaitForSignIn).mockReturnValue(false);
+    await expect(deploy({ host: options.host, env: 'prod' })).rejects.toBeInstanceOf(
+      SignInRequiredError
+    );
+    expect(process.stderr.write).toHaveBeenCalledWith(
+      'The login for this app can only read prod. Signing in again.\n'
+    );
+    expect(build).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+    await expect(access(join(project, '.modelence/tmp/source.zip'))).rejects.toThrow();
+  });
+
+  it('signs in for an environment the saved login does not cover, then deploys', async () => {
+    await saveProject('app-id');
+    await saveLogin('prod-only');
+    await deploy({ host: options.host, env: 'staging' });
+    expect(authenticateCli).toHaveBeenCalledWith(
+      options.host,
+      expect.objectContaining({ appId: 'app-id', hint: { envAlias: 'staging' } })
+    );
+    expect(uploads()).toHaveLength(1);
+    expect(uploads()[0][2]?.token).toBe('browser-token');
+  });
+
+  it('stops before building when the new sign-in still leaves the environment out', async () => {
+    await saveProject('app-id');
+    await expect(deploy({ host: options.host, env: 'preview' })).rejects.toThrow(
+      'The login for this app does not cover preview. Run the command again, and on the sign-in page allow changes to preview, or create it there.'
+    );
     expect(request).not.toHaveBeenCalled();
   });
 
@@ -725,7 +791,7 @@ describe('after the deploy starts', () => {
   // An agent reads the output only once the command ends.
   it('returns at once in an agent shell, with the commands that check on the deploy', async () => {
     vi.mocked(isAgentShell).mockReturnValue(true);
-    await deploy(options);
+    await deploy({ ...options, yes: true });
     expect(polled()).toBe(false);
     expect(printed()).toContain('Deployment started: https://studio.example/build');
     expect(printed()).toContain(
@@ -738,14 +804,14 @@ describe('after the deploy starts', () => {
 
   it('names only the flags the deploy was given', async () => {
     vi.mocked(isAgentShell).mockReturnValue(true);
-    await deploy({ env: 'prod', app: 'app' });
+    await deploy({ env: 'prod', app: 'app', yes: true });
     expect(printed()).toContain('builds logs build-id --env prod --app app --lines 30');
     expect(printed()).not.toContain('--host');
   });
 
   it('follows the build in an agent shell with --wait', async () => {
     vi.mocked(isAgentShell).mockReturnValue(true);
-    await deploy({ ...options, wait: true });
+    await deploy({ ...options, wait: true, yes: true });
     expect(polled()).toBe(true);
   });
 
@@ -757,6 +823,58 @@ describe('after the deploy starts', () => {
   it('follows the build by default outside an agent shell', async () => {
     await deploy(options);
     expect(polled()).toBe(true);
+  });
+});
+
+describe('production deploys in an agent shell', () => {
+  beforeEach(() => {
+    vi.mocked(isAgentShell).mockReturnValue(true);
+    vi.mocked(canWaitForSignIn).mockReturnValue(false);
+    vi.stubEnv('MODELENCE_TOKEN', '');
+  });
+
+  it('stop for the user to confirm, before signing in or building', async () => {
+    const stopped = deploy(options);
+    await expect(stopped).rejects.toBeInstanceOf(ProductionConfirmationError);
+    await expect(stopped).rejects.toThrow(
+      'This deploys to prod, the production environment of app. Nothing was built or uploaded.'
+    );
+    await expect(stopped).rejects.toThrow(
+      'npx modelence@latest builds list --env prod --app app --host https://studio.example shows its commit'
+    );
+    await expect(stopped).rejects.toThrow(
+      'Once they confirm, run the same command again with --yes.'
+    );
+    expect(startSignIn).not.toHaveBeenCalled();
+    expect(build).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('also for the production environment a new project defaults to', async () => {
+    await expect(deploy({ host: options.host })).rejects.toThrow(
+      'This deploys to production, the production environment of a new app.'
+    );
+    expect(startSignIn).not.toHaveBeenCalled();
+  });
+
+  it('go ahead once confirmed with --yes', async () => {
+    vi.stubEnv('MODELENCE_TOKEN', 'token');
+    await deploy({ ...options, yes: true });
+    expect(request.mock.calls.filter(([, path]) => path === '/api/deploy')).toHaveLength(1);
+  });
+
+  it('are the only ones that stop', async () => {
+    vi.stubEnv('MODELENCE_TOKEN', 'token');
+    await deploy({ ...options, env: 'staging' });
+    expect(request.mock.calls.filter(([, path]) => path === '/api/deploy')).toHaveLength(1);
+  });
+
+  // A person at the terminal typed the target; CI deploys what its pipeline approved.
+  it('never stop outside an agent shell', async () => {
+    vi.mocked(isAgentShell).mockReturnValue(false);
+    vi.stubEnv('MODELENCE_TOKEN', 'token');
+    await deploy({ ...options, env: 'production' });
+    expect(request.mock.calls.filter(([, path]) => path === '/api/deploy')).toHaveLength(1);
   });
 });
 

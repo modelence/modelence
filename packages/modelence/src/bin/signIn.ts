@@ -15,12 +15,13 @@ import {
   type AppRef,
   type CachedLogin,
 } from './authCache';
+import { ActionRequiredError } from './actionRequired';
 import { canWaitForSignIn } from './terminal';
 
 /*
   The login `modelence deploy` and the environment commands use: one app,
   and what the terminal may do in each of its environments, approved once in
-  the browser and saved for 30 days.
+  the browser and good until it goes unused for 30 days.
 
   With a person at the terminal, the command opens the browser and waits.
   In an agent's shell nobody sees a link while the command runs, so it
@@ -42,7 +43,7 @@ const SIGN_IN_LEADS: Record<SignInPrompt, (url: string, code: string) => string>
 };
 
 // Without a person watching: approve in the browser, then run the command again.
-export class SignInRequiredError extends Error {
+export class SignInRequiredError extends ActionRequiredError {
   constructor(
     public readonly verificationUrl: string,
     code: string,
@@ -131,8 +132,6 @@ async function saveLogin(host: string, app: AppRef, auth: CliAuthResult): Promis
   }
   const login: CachedLogin = {
     token: auth.token,
-    // Studios before expiry was reported: an hour.
-    expiresAt: auth.expiresAt ?? new Date(Date.now() + 60 * 60 * 1000).toISOString(),
     appId: auth.login.appId,
     appAlias: auth.login.appAlias,
     environments: auth.login.environments.map(({ alias, access }) => ({ alias, access })),

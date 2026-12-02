@@ -1,4 +1,5 @@
 import type { Command } from 'commander';
+import { exitWithError } from './actionRequired';
 import { buildLogs, listBuilds } from './builds';
 import { envList, envPush, envRemove, envRequest, envSet } from './env';
 import { logs } from './logs';
@@ -94,7 +95,6 @@ async function run(name: string, action: () => Promise<void>): Promise<void> {
   try {
     await action();
   } catch (error) {
-    printNote(`${name} failed: ${error instanceof Error ? error.message : String(error)}`);
-    process.exit(1);
+    exitWithError(name, error, printNote);
   }
 }

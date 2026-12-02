@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, rm, stat, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, stat, readFile, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -7,6 +7,7 @@ import {
   clearPendingSignIn,
   getAuthCachePath,
   listCachedTokens,
+  loginAllows,
   pendingSignInKey,
   readLogin,
   readPendingSignIn,
@@ -38,11 +39,10 @@ describe('auth cache', () => {
   const host = 'https://cloud.example.com';
   const other = 'https://other.example.com';
   const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60 * 1000).toISOString();
-  const login = (token: string, appId = 'app-1', expiresAt = inMinutes(60 * 24)): CachedLogin => ({
+  const login = (token: string, appId = 'app-1', appAlias = `${appId}-alias`): CachedLogin => ({
     token,
-    expiresAt,
     appId,
-    appAlias: `${appId}-alias`,
+    appAlias,
     environments: [{ alias: 'prod', access: 'write' }],
   });
 
@@ -63,20 +63,69 @@ describe('auth cache', () => {
     expect(mode).toBe(0o600);
   });
 
-  it("replaces an app's login, and drops expired ones on the way", async () => {
-    await writeLogin(host, login('old', 'app-2', inMinutes(-1)));
+  it("replaces an app's login", async () => {
     await writeLogin(host, login('first'));
     await writeLogin(host, login('second'));
     expect((await readLogin(host, { appId: 'app-1' }))?.token).toBe('second');
     expect((await listCachedTokens(host)).map((entry) => entry.token)).toEqual(['second']);
   });
 
-  it('treats expired and nearly-expired logins as absent', async () => {
-    await writeLogin(host, login('soon', 'app-1', inMinutes(30)));
-    // Less than a full deploy (40 minutes) left.
-    expect(await readLogin(host, { appId: 'app-1' })).toBeNull();
-    // Enough for a command that takes seconds.
-    expect((await readLogin(host, { appId: 'app-1' }, 60 * 1000))?.token).toBe('soon');
+  // Studio slides the end of a login on every use, so the CLI keeps no end date.
+  it('keeps a login however old it is, until Studio rejects it', async () => {
+    await writeFile(
+      getAuthCachePath(),
+      JSON.stringify({
+        logins: { [host]: [{ ...login('old'), expiresAt: inMinutes(-60 * 24 * 60) }] },
+      })
+    );
+    expect((await readLogin(host, { appId: 'app-1' }))?.token).toBe('old');
+  });
+
+  // An app deleted and created again under the same alias.
+  it('replaces a login that still carries the alias of a newer app', async () => {
+    await writeLogin(host, login('stale', 'old-app', 'shop'));
+    await writeLogin(host, login('fresh', 'new-app', 'shop'));
+    expect((await readLogin(host, { appAlias: 'shop' }))?.token).toBe('fresh');
+    expect((await listCachedTokens(host)).map((entry) => entry.token)).toEqual(['fresh']);
+  });
+
+  it('prefers the login with the app id over one that only shares the alias', async () => {
+    await writeFile(
+      getAuthCachePath(),
+      JSON.stringify({
+        logins: { [host]: [login('stale', 'old-app', 'shop'), login('fresh', 'new-app', 'shop')] },
+      })
+    );
+    expect((await readLogin(host, { appId: 'new-app', appAlias: 'shop' }))?.token).toBe('fresh');
+  });
+
+  it('tells which environments and access a login covers', () => {
+    const environments = [
+      { alias: 'production', access: 'read' as const },
+      { alias: 'staging', access: 'write' as const },
+    ];
+    expect(loginAllows(environments, 'staging', 'write')).toBe(true);
+    expect(loginAllows(environments, 'production', 'read')).toBe(true);
+    expect(loginAllows(environments, 'production', 'write')).toBe(false);
+    expect(loginAllows(environments, 'preview', 'read')).toBe(false);
+  });
+
+  // An agent deploying two apps at once must not lose either login.
+  it('keeps every login when several are saved at once', async () => {
+    const apps = Array.from({ length: 8 }, (_, index) => `app-${index}`);
+    await Promise.all(apps.map((appId) => writeLogin(host, login(`tok-${appId}`, appId))));
+    const tokens = (await listCachedTokens(host)).map((entry) => entry.token).sort();
+    expect(tokens).toEqual(apps.map((appId) => `tok-${appId}`).sort());
+    await expect(stat(`${getAuthCachePath()}.lock`)).rejects.toThrow();
+  });
+
+  it('takes over a lock left behind by a command that died', async () => {
+    const lock = `${getAuthCachePath()}.lock`;
+    await writeFile(lock, 'gone');
+    const old = new Date(Date.now() - 60 * 1000);
+    await utimes(lock, old, old);
+    await writeLogin(host, login('tok-1'));
+    expect((await readLogin(host, { appId: 'app-1' }))?.token).toBe('tok-1');
   });
 
   it('lists tokens saved by earlier CLIs too, for logout to revoke', async () => {

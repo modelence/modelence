@@ -23,7 +23,6 @@ vi.mock('./studioApi', async (importOriginal) => ({
 const request = vi.mocked(studioRequest);
 const host = 'https://cloud.example.com';
 const options = { app: 'shop', env: 'prod', host };
-const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60 * 1000).toISOString();
 let home: string;
 
 beforeEach(async () => {
@@ -38,7 +37,6 @@ beforeEach(async () => {
   request.mockResolvedValue({ ok: true });
   vi.mocked(authenticateCli).mockResolvedValue({
     token: 'fresh',
-    expiresAt: inMinutes(60 * 24 * 30),
     login: {
       appId: 'app-1',
       appAlias: 'shop',
@@ -55,17 +53,16 @@ afterEach(async () => {
 
 const usedToken = (call = 0) => request.mock.calls[call][2]?.token;
 
-function save(token: string, expiresAt: string) {
+function save(token: string, access: 'read' | 'write' = 'write') {
   return writeLogin(host, {
     token,
-    expiresAt,
     appId: 'app-1',
     appAlias: 'shop',
-    environments: [{ alias: 'prod', access: 'write' }],
+    environments: [{ alias: 'prod', access }],
   });
 }
 
-const savedToken = async () => (await readLogin(host, { appAlias: 'shop' }, 0))?.token ?? null;
+const savedToken = async () => (await readLogin(host, { appAlias: 'shop' }))?.token ?? null;
 
 describe('resolveEnvironmentTarget', () => {
   it('takes the app from the flag or the project', () => {
@@ -92,14 +89,14 @@ describe('resolveEnvironmentTarget', () => {
 
 describe('openEnvironment', () => {
   it("shows Studio's own reason for a 404", async () => {
-    await save('cached', inMinutes(30));
+    await save('cached');
     request.mockRejectedValue(new StudioApiError('No such build', 404, true));
     const session = await openEnvironment(options);
     await expect(session.get('/api/cli/status')).rejects.toThrow('No such build');
   });
 
   it('keeps the saved login when the rejected token came from the environment', async () => {
-    await save('cached', inMinutes(60));
+    await save('cached');
     vi.stubEnv('MODELENCE_TOKEN', 'from-env');
     request.mockRejectedValue(new StudioApiError('Invalid token', 401));
     const session = await openEnvironment(options);
@@ -109,8 +106,8 @@ describe('openEnvironment', () => {
     expect(await savedToken()).toBe('cached');
   });
 
-  it('uses the saved login of the app to its last minute, without the browser', async () => {
-    await save('cached', inMinutes(5));
+  it('uses the saved login of the app, without the browser', async () => {
+    await save('cached');
     const session = await openEnvironment(options);
     await session.get('/api/cli/status');
     expect(authenticateCli).not.toHaveBeenCalled();
@@ -138,7 +135,7 @@ describe('openEnvironment', () => {
   });
 
   it('signs in once more when the login was rejected, then gives up', async () => {
-    await save('revoked', inMinutes(30));
+    await save('revoked');
     request.mockRejectedValue(new StudioApiError('Invalid token', 401));
     const session = await openEnvironment(options);
     await expect(session.get('/api/cli/status')).rejects.toThrow('Invalid token');
@@ -146,8 +143,36 @@ describe('openEnvironment', () => {
     expect(usedToken(1)).toBe('fresh');
   });
 
-  it("says why it signs in again: Studio's reason, such as a read-only login", async () => {
-    await save('read-only', inMinutes(30));
+  it('reads with a login approved only to read', async () => {
+    await save('read-only', 'read');
+    const session = await openEnvironment(options);
+    await session.get('/api/cli/status');
+    expect(authenticateCli).not.toHaveBeenCalled();
+    expect(usedToken()).toBe('read-only');
+  });
+
+  // Before sending anything, rather than after Studio refuses it.
+  it('signs in first for a change with a login approved only to read', async () => {
+    await save('read-only', 'read');
+    const session = await openEnvironment(options, 'write');
+    await session.post('/api/cli/restart');
+    expect(authenticateCli).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(usedToken()).toBe('fresh');
+  });
+
+  it('signs in first for an environment the login does not cover', async () => {
+    await save('prod-only');
+    const session = await openEnvironment({ ...options, env: 'staging' });
+    await session.get('/api/cli/status').catch(() => {});
+    expect(authenticateCli).toHaveBeenCalledWith(
+      host,
+      expect.objectContaining({ hint: { appAlias: 'shop', envAlias: 'staging' } })
+    );
+  });
+
+  it("says why it signs in again: Studio's reason, such as access taken back", async () => {
+    await save('narrowed');
     const reason = 'This login can only read shop/prod. Sign in again to allow changes there.';
     request.mockRejectedValueOnce(new StudioApiError(reason, 401)).mockResolvedValue({ ok: true });
     const session = await openEnvironment(options);
@@ -171,7 +196,7 @@ describe('openEnvironment', () => {
   it.each([new StudioApiError('Not found', 404), new SyntaxError('Unexpected token <')])(
     'says so when Studio has no such route',
     async (error) => {
-      await save('cached', inMinutes(30));
+      await save('cached');
       request.mockRejectedValue(error);
       const session = await openEnvironment(options);
       await expect(session.get('/api/cli/status')).rejects.toThrow('does not support this command');

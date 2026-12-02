@@ -135,7 +135,7 @@ export async function envSet(entries: string[], options: EnvSetOptions): Promise
   for (const entry of named) {
     changes.push({ ...entry, value: entry.value ?? (await readValue(entry.key, options)) });
   }
-  await save(await openEnvironment(options), changes, options);
+  await save(await openEnvironment(options, 'write'), changes, options);
 }
 
 function parseFlags({ text, secret, scopes }: EnvSetOptions): EnvVarFlags {
@@ -218,12 +218,12 @@ export async function envPush(options: EnvPushOptions): Promise<void> {
   if (plan.changes.length === 0) {
     throw new Error(`Nothing to push from ${options.file}.`);
   }
-  const session = await openEnvironment(options);
+  const session = await openEnvironment(options, 'write');
   await save(session, plan.changes, options);
 }
 
 export async function envRemove(keys: string[], options: EnvironmentOptions): Promise<void> {
-  const session = await openEnvironment(options);
+  const session = await openEnvironment(options, 'write');
   const { removed, restartNeeded } = await session.post<{
     removed: string[];
     restartNeeded: boolean;

@@ -57,7 +57,9 @@ npx modelence@latest deploy --env production
 ```
 
 The first time, your browser opens so you can sign in and pick or create the app, and create the
-`production` environment if it doesn't exist yet. The app goes live on its URL once the deploy finishes.
+`production` environment if it doesn't exist yet. Later deploys need no browser. On a new project
+`--env` can be left out, and the deploy goes to `production`. The app goes live on its URL once the
+deploy finishes.
 See [Deploy Setup](/deploy/setup) for the details.
 
 ### Next steps

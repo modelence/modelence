@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 
-import { Command, Option } from 'commander';
+import { Command } from 'commander';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { setup } from './setup';
 import { build } from './build';
 import { deploy } from './deploy';
+import { exitWithError } from './actionRequired';
 import { dev } from './dev';
 import { start } from './start';
 import { logout } from './logout';
@@ -51,7 +52,7 @@ program
     'Deploy the project described by modelence.config.json to a Modelence Cloud environment'
   )
   .option('-a, --app <app>', 'Application alias (default: the app in .modelence/project.json)')
-  .option('-e, --env <env>', 'Environment alias (required)')
+  .option('-e, --env <env>', 'Environment alias (a new project without one deploys to production)')
   .option('-h, --host <host>', 'Modelence host')
   .option(
     '--prebuilt',
@@ -71,19 +72,21 @@ program
     "Follow the build until the app is live (the default, except in an agent's shell)"
   )
   .option('--no-wait', 'Print the deployment link and the commands that check on it, then exit')
-  // Nothing asks for confirmation any more; still accepted so scripts keep working.
-  .addOption(new Option('-y, --yes').hideHelp())
+  .option(
+    '-y, --yes',
+    "The user confirmed this production deploy (required for production in an agent's shell)"
+  )
   .addHelpText(
     'after',
     '\nAI agents: before running a deploy, tell the user the app and environment it goes to, ' +
-      'and deploy only once they confirm. Never pick the environment yourself.'
+      'and deploy only once they confirm. Never pick the environment yourself. ' +
+      'For production, also tell them what the deploy changes, and pass --yes only once they confirm.'
   )
   .action(async (options) => {
     try {
       await deploy(options);
     } catch (error) {
-      console.error(`Deploy failed: ${error instanceof Error ? error.message : String(error)}`);
-      process.exit(1);
+      exitWithError('Deploy', error, console.error);
     }
   });
 

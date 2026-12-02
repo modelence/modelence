@@ -1,12 +1,13 @@
-import type { AppRef } from './authCache';
+import type { AppRef, LoginAccess } from './authCache';
 import {
   assertEnvTokenHost,
   isUnauthorized,
+  loginCovers,
   rememberApp,
   resolveHost,
   resolveLogin,
 } from './deploySession';
-import { describeOtherHosts, resolveTargetFromOptions, type CliTarget } from './deployTarget';
+import { describeOtherHosts, resolveTargetFromOptions, type NamedTarget } from './deployTarget';
 import { otherAppHosts, projectForHost, readProject, type HostProject } from './project';
 import { signIn, signInAgain } from './signIn';
 import { StudioApiError, studioRequest } from './studioApi';
@@ -18,7 +19,8 @@ import { isCI } from './terminal';
   it with. The environment is always named with --env, never picked for the
   user; the app can come from .modelence/project.json. The login is the
   app's, shared with `modelence deploy`, asked for in the browser when there
-  is none or Studio says it doesn't cover what the command does.
+  is none, when it wasn't approved for what the command does there (`access`:
+  read, or write for a change), or when Studio rejects it.
 */
 
 export interface EnvironmentOptions {
@@ -33,9 +35,6 @@ export interface EnvironmentSession {
   post<T>(path: string, body?: object): Promise<T>;
 }
 
-// A command takes seconds, unlike a deploy, so a login is usable to its last minute.
-const EXPIRY_MARGIN_MS = 60 * 1000;
-
 // The app as the command names it: --app, else the one in .modelence/project.json.
 export function appRefFor(options: { app?: string }, project: HostProject): AppRef {
   return options.app ? { appAlias: options.app } : { appId: project.appId };
@@ -45,7 +44,7 @@ export function resolveEnvironmentTarget(
   options: EnvironmentOptions,
   project: HostProject,
   otherHosts: string[]
-): CliTarget {
+): NamedTarget {
   if (options.env && (options.app || project.appId)) {
     const target = resolveTargetFromOptions(options, project, otherHosts);
     if (target) {
@@ -61,7 +60,10 @@ export function resolveEnvironmentTarget(
   throw new Error(`Pass ${needed.join(' and ')} to say where.${hostNote}`);
 }
 
-export async function openEnvironment(options: EnvironmentOptions): Promise<EnvironmentSession> {
+export async function openEnvironment(
+  options: EnvironmentOptions,
+  access: LoginAccess = 'read'
+): Promise<EnvironmentSession> {
   const cwd = process.cwd();
   const host = await resolveHost(options.host, cwd);
   assertEnvTokenHost(options.host, host);
@@ -71,10 +73,11 @@ export async function openEnvironment(options: EnvironmentOptions): Promise<Envi
   const target = resolveEnvironmentTarget(options, project, otherHosts);
 
   const app = appRefFor(options, project);
-  const envAlias = options.env;
+  const envAlias = target.envAlias;
   // A token from the environment can't be replaced by signing in again.
   const canSignIn = !isCI() && !process.env.MODELENCE_TOKEN;
-  let token = (await resolveLogin(host, app, EXPIRY_MARGIN_MS))?.token ?? null;
+  const saved = await resolveLogin(host, app);
+  let token = saved && loginCovers(saved, envAlias, access) ? saved.token : null;
   if (!token) {
     if (!canSignIn) {
       throw new Error('CI runs never open the browser to sign in. Set MODELENCE_TOKEN.');

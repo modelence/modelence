@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { authenticateCli, DeadCodeError, pollForToken, startSignIn } from './auth';
 import { pendingSignInKey, readLogin, readPendingSignIn } from './authCache';
+import { ActionRequiredError } from './actionRequired';
 import { signIn, SignInRequiredError } from './signIn';
 import { canWaitForSignIn } from './terminal';
 
@@ -20,7 +21,6 @@ const app = { appId: 'app-1' };
 const url = 'https://cloud.example.com/cli/auth/verify?code=ABCD-2345&purpose=cli';
 const approved = {
   token: 'tok',
-  expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
   login: {
     appId: 'app-1',
     appAlias: 'shop',
@@ -90,9 +90,10 @@ describe('in an agent shell', () => {
   });
 
   it('prints the link, remembers the sign-in and stops instead of waiting', async () => {
-    await expect(signIn(host, { app, envAlias: 'prod' })).rejects.toBeInstanceOf(
-      SignInRequiredError
-    );
+    const stopped = signIn(host, { app, envAlias: 'prod' });
+    await expect(stopped).rejects.toBeInstanceOf(SignInRequiredError);
+    // Its own exit code: "approve, then run again", not a failure.
+    await expect(stopped).rejects.toBeInstanceOf(ActionRequiredError);
     expect(authenticateCli).not.toHaveBeenCalled();
     expect(await pendingHere()).toMatchObject({
       code: 'ABCD-2345',

@@ -10,15 +10,23 @@ import { describeDeployKind, resolveDeployKind } from './deployKind';
 import { getServices, readAppSpecFile, type AppSpec } from './appSpec';
 import { describeOtherHosts, describeTargetFlags, type CliTarget } from './deployTarget';
 import { isAgentShell, isCI } from './terminal';
-import type { AppRef } from './authCache';
+import { loginAllows, type AppRef } from './authCache';
 import {
   assertEnvTokenHost,
   resolveHost,
   resolveLogin,
   rememberApp,
   isUnauthorized,
+  loginCovers,
+  type ResolvedLogin,
   type Session,
 } from './deploySession';
+import {
+  assertProductionConfirmed,
+  describeEnvironmentChoice,
+  NEVER_PICKS,
+  NEW_PROJECT_ENV,
+} from './deployEnvironment';
 import { appRefFor } from './environmentSession';
 import { runDeploy, type StartedDeploy, type UploadKind } from './deployUpload';
 import { readSourceRevision } from './revision';
@@ -38,20 +46,26 @@ import { signIn, signInAgain, SignInRequiredError } from './signIn';
   Modelence framework app that has no modelence.config.json, so projects that
   deployed before the file existed keep deploying unchanged (deployKind.ts).
 
-  Target: always named, with --env, plus --app unless .modelence/project.json
+  Target: named with --env, plus --app unless .modelence/project.json
   records the app. The environment is never remembered: project.json is
   committed, and the same code goes to several environments (staging,
-  production), so a deploy must say which.
+  production), so a deploy must say which. A new project without --env goes
+  to production; an app's deploy without it stops and lists the app's
+  environments; a production deploy in an agent's shell stops once for the
+  user to confirm (deployEnvironment.ts).
 
   Login: the app's saved login (signIn.ts), approved once in the browser for
   the environments and access chosen there. With it, deploys run without a
-  browser, which is what lets an agent deploy unattended. Without one, the
-  sign-in comes before the build, so in an agent's shell, where the command
-  stops at the link, nothing is built for nothing. A project with no app yet
-  gets one picked (or created) on that page, and recorded.
+  browser, which is what lets an agent deploy unattended. Without one, or
+  with one not approved for changes to this environment, the sign-in comes
+  before the build, so in an agent's shell, where the command stops at the
+  link, nothing is built for nothing. A project with no app yet gets one
+  picked (or created) on that page, and recorded.
 
   Studio refuses a deploy while a variable modelence.config.json requires
-  has no value, naming the ways to set it (--skip-env-check deploys anyway).
+  has no value, naming them and the ways to set them: `env push` for values
+  the agent has, `env request` for the rest, or --skip-env-check to deploy
+  without them.
 
   CI: the browser is never opened. The token comes from MODELENCE_TOKEN, and
   a missing one fails at once instead of waiting for an approval nobody will
@@ -75,6 +89,8 @@ export interface DeployOptions {
   rebuildAll?: boolean;
   // Follow the build until it is live; the default except in an agent's shell.
   wait?: boolean;
+  // The user confirmed a production deploy (needed in an agent's shell).
+  yes?: boolean;
 }
 
 export async function deploy(options: DeployOptions) {
@@ -92,20 +108,14 @@ export async function deploy(options: DeployOptions) {
   // An app saved for another Studio doesn't apply here, but say so: an app
   // picker or a "pass --app" out of the blue would be a puzzle.
   const otherHosts = project.appId ? [] : otherAppHosts(savedProject, host);
-  const envAlias = options.env;
-  if (!envAlias) {
-    throw new Error(
-      'Pass --env <environment> to say where to deploy, e.g. --env production. ' +
-        'Deploys never pick the environment for you.'
-    );
-  }
   const app = appRefFor(options, project);
+  const hasApp = Boolean(app.appId || app.appAlias);
   const ci = isCI();
   const canSignIn = !ci && !process.env.MODELENCE_TOKEN;
-  if (!app.appId && !app.appAlias && !canSignIn) {
+  if (!hasApp && !canSignIn) {
     throw new Error(nonInteractiveMessage(Boolean(process.env.MODELENCE_TOKEN), otherHosts));
   }
-  if (!app.appId && !app.appAlias && otherHosts.length > 0) {
+  if (!hasApp && otherHosts.length > 0) {
     console.log(
       `Note: ${describeOtherHosts(otherHosts)} Pick the app for ${host} in the browser, or pass --host to deploy there.`
     );
@@ -116,14 +126,18 @@ export async function deploy(options: DeployOptions) {
   // one, for its variable declarations.
   const spec: AppSpec | undefined =
     kind === 'bundle' ? ((await readAppSpecFile(cwd)) ?? undefined) : await prepareSpec(cwd);
+  const services = getDeclaredServices(kind, spec);
 
-  const login = await ensureLogin(host, {
-    app,
-    envAlias,
-    canSignIn,
-    otherHosts,
-    services: getDeclaredServices(kind, spec),
-  });
+  if (!options.env && hasApp) {
+    await stopWithEnvironmentChoice(host, { app, canSignIn, otherHosts, services });
+  }
+  const envAlias = options.env ?? NEW_PROJECT_ENV;
+  if (!options.env) {
+    console.log(`No --env given: this new project deploys to ${envAlias}.`);
+  }
+  assertProductionConfirmed(envAlias, options, app);
+
+  const login = await ensureLogin(host, { app, envAlias, canSignIn, otherHosts, services });
   const appId = app.appId ?? login.appId;
   // Also drops the environment earlier CLIs saved next to the app.
   if (login.appId && (!project.appId || project.appId === login.appId)) {
@@ -209,31 +223,71 @@ export async function deploy(options: DeployOptions) {
   }
 }
 
+interface LoginContext {
+  app: AppRef;
+  canSignIn: boolean;
+  otherHosts: string[];
+  services?: string[];
+}
+
+/*
+  The app's deploy without --env: names its environments and stops, before
+  anything is built. They come from the saved login, or from a sign-in
+  when there is none; the next deploy needs that login anyway.
+*/
+async function stopWithEnvironmentChoice(
+  host: string,
+  { app, canSignIn, otherHosts, services }: LoginContext
+): Promise<never> {
+  const saved = await resolveLogin(host, app);
+  if (saved && !saved.environments) {
+    // MODELENCE_TOKEN: only Studio knows what it covers.
+    throw new Error(`Pass --env <environment> to say where to deploy. ${NEVER_PICKS}`);
+  }
+  if (saved?.environments) {
+    throw new Error(describeEnvironmentChoice(saved.environments));
+  }
+  if (!canSignIn) {
+    throw new Error(nonInteractiveMessage(false, otherHosts));
+  }
+  const login = await signIn(host, { app, services });
+  throw new Error(describeEnvironmentChoice(login.environments));
+}
+
+/*
+  The saved login when it was approved for changes to this environment;
+  otherwise a sign-in, before anything is built, where the page offers to
+  add the environment (or create it) and allow changes there.
+*/
 async function ensureLogin(
   host: string,
-  {
-    app,
-    envAlias,
-    canSignIn,
-    otherHosts,
-    services,
-  }: {
-    app: AppRef;
-    envAlias: string;
-    canSignIn: boolean;
-    otherHosts: string[];
-    services?: string[];
-  }
-): Promise<{ token: string; appId?: string }> {
+  { app, envAlias, canSignIn, otherHosts, services }: LoginContext & { envAlias: string }
+): Promise<ResolvedLogin> {
   const saved = await resolveLogin(host, app);
-  if (saved) {
+  if (saved && loginCovers(saved, envAlias, 'write')) {
     return saved;
   }
   if (!canSignIn) {
     throw new Error(nonInteractiveMessage(false, otherHosts));
   }
+  if (saved) {
+    process.stderr.write(`${describeMissingAccess(saved, envAlias)} Signing in again.\n`);
+  }
   const login = await signIn(host, { app, envAlias, services });
-  return { token: login.token, appId: login.appId };
+  if (!loginAllows(login.environments, envAlias, 'write')) {
+    throw new Error(
+      `${describeMissingAccess(login, envAlias)} Run the command again, and on the sign-in page ` +
+        `allow changes to ${envAlias}, or create it there.`
+    );
+  }
+  return login;
+}
+
+function describeMissingAccess(login: ResolvedLogin, envAlias: string): string {
+  const readOnly = login.environments?.some((environment) => environment.alias === envAlias);
+  return readOnly
+    ? `The login for this app can only read ${envAlias}.`
+    : `The login for this app does not cover ${envAlias}.`;
 }
 
 function deployTarget(app: AppRef, appId: string | undefined, envAlias: string): CliTarget {

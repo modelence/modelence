@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import { promises as fs } from 'fs';
 import os from 'os';
 import { dirname, join } from 'path';
@@ -7,8 +8,11 @@ import { dirname, join } from 'path';
   MODELENCE_HOME changes the location (tests, sandboxes).
 
   A login covers one app on one Studio host, and lists what it may do in
-  each of that app's environments, as approved in the browser. It lasts up
-  to 30 days; it goes on `modelence logout` or when Studio rejects it.
+  each of that app's environments, as approved in the browser. Studio keeps
+  it valid for 30 days after its last use, with no limit on the total, so
+  the CLI keeps no end date: a login stays until `modelence logout`, until a
+  new sign-in for the same app replaces it, or Studio rejects it (401) and
+  the command signs in again.
 
   A pending sign-in is one started where nobody watches the terminal (an
   agent's shell): the CLI printed the link and exited, and the next run
@@ -16,22 +20,25 @@ import { dirname, join } from 'path';
 */
 
 const AUTH_FILE = 'auth.json';
+
 /*
-  A token that could expire during a deploy is treated as expired, so a
-  deploy doesn't fail halfway through its polling. That is the longest a
-  deploy waits: provisioning plus build polling (PROVISION_TIMEOUT_MS +
-  POLL_TIMEOUT_MS in deployStatus.ts).
+  Changes to the file are read, changed and written whole, so two commands
+  at once (an agent deploying two apps) would drop each other's change; a
+  lock file next to it takes turns. A holder needs milliseconds, so a lock
+  older than this was left by a command that died, and is taken over.
 */
-const EXPIRY_MARGIN_MS = 40 * 60 * 1000;
+const LOCK_STALE_MS = 10 * 1000;
+const LOCK_RETRY_MS = 25;
+
+export type LoginAccess = 'read' | 'write';
 
 export interface LoginEnvironment {
   alias: string;
-  access: 'read' | 'write';
+  access: LoginAccess;
 }
 
 export interface CachedLogin {
   token: string;
-  expiresAt: string;
   appId: string;
   appAlias: string;
   environments: LoginEnvironment[];
@@ -87,40 +94,91 @@ async function writeAuthFile(content: AuthFile): Promise<void> {
   await fs.rename(temporary, path);
 }
 
-function matchesApp(login: CachedLogin, app: AppRef): boolean {
-  return Boolean(
-    (app.appId && login.appId === app.appId) || (app.appAlias && login.appAlias === app.appAlias)
-  );
-}
-
-function isFresh(expiresAt: string, marginMs: number): boolean {
-  return new Date(expiresAt).getTime() - marginMs > Date.now();
-}
-
-// `expiryMarginMs` is how long the token still has to last.
-export async function readLogin(
-  host: string,
-  app: AppRef,
-  expiryMarginMs = EXPIRY_MARGIN_MS
-): Promise<CachedLogin | null> {
-  const { logins = {} } = await readAuthFile();
-  const login = (logins[host] ?? []).find((candidate) => matchesApp(candidate, app));
-  if (!login?.token || !login.expiresAt || !isFresh(login.expiresAt, expiryMarginMs)) {
-    return null;
+// Reads, changes and writes the file while holding the lock.
+async function updateAuthFile(change: (current: AuthFile) => AuthFile): Promise<void> {
+  const path = getAuthCachePath();
+  await fs.mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  const release = await acquireLock(`${path}.lock`);
+  try {
+    await writeAuthFile(change(await readAuthFile()));
+  } finally {
+    await release();
   }
-  return login;
 }
 
-// Replaces the host's login for the same app, and drops expired ones.
+async function acquireLock(path: string): Promise<() => Promise<void>> {
+  // Ours, so a lock taken over from us while we were stuck isn't released by us.
+  const owner = `${process.pid}-${randomBytes(8).toString('hex')}`;
+  for (;;) {
+    try {
+      await fs.writeFile(path, owner, { flag: 'wx', mode: 0o600 });
+      return async () => {
+        if ((await fs.readFile(path, 'utf8').catch(() => null)) === owner) {
+          await fs.rm(path, { force: true });
+        }
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        throw error;
+      }
+    }
+    if (await isStaleLock(path)) {
+      await fs.rm(path, { force: true });
+      continue;
+    }
+    await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
+  }
+}
+
+async function isStaleLock(path: string): Promise<boolean> {
+  try {
+    return Date.now() - (await fs.stat(path)).mtimeMs > LOCK_STALE_MS;
+  } catch {
+    // Released meanwhile: try again at once.
+    return true;
+  }
+}
+
+function isFresh(expiresAt: string): boolean {
+  return new Date(expiresAt).getTime() > Date.now();
+}
+
+/*
+  By id first: an alias can name a newer app than an old login's (an app
+  deleted and created again under the same alias).
+*/
+export async function readLogin(host: string, app: AppRef): Promise<CachedLogin | null> {
+  const { logins = {} } = await readAuthFile();
+  const saved = (logins[host] ?? []).filter((candidate) => Boolean(candidate?.token));
+  const byId = app.appId ? saved.find((candidate) => candidate.appId === app.appId) : undefined;
+  const byAlias = app.appAlias
+    ? saved.find((candidate) => candidate.appAlias === app.appAlias)
+    : undefined;
+  return byId ?? byAlias ?? null;
+}
+
+/*
+  Replaces the host's login for the same app, and any that still carries
+  its alias: one left from an app deleted and created again under that
+  alias would otherwise keep answering for --app.
+*/
 export async function writeLogin(host: string, login: CachedLogin): Promise<void> {
-  const current = await readAuthFile();
-  const others = (current.logins?.[host] ?? []).filter(
-    (candidate) => candidate.appId !== login.appId && isFresh(candidate.expiresAt, 0)
-  );
-  await writeAuthFile({
-    ...current,
-    logins: { ...current.logins, [host]: [...others, login] },
+  await updateAuthFile((current) => {
+    const others = (current.logins?.[host] ?? []).filter(
+      (candidate) => candidate.appId !== login.appId && candidate.appAlias !== login.appAlias
+    );
+    return { ...current, logins: { ...current.logins, [host]: [...others, login] } };
   });
+}
+
+// Whether the login was approved for this access to the environment.
+export function loginAllows(
+  environments: LoginEnvironment[],
+  envAlias: string,
+  access: LoginAccess
+): boolean {
+  const environment = environments.find((candidate) => candidate.alias === envAlias);
+  return Boolean(environment) && (access === 'read' || environment?.access === 'write');
 }
 
 // Every saved token, expired ones included, so logout can revoke them all
@@ -142,15 +200,15 @@ export async function listCachedTokens(host?: string): Promise<{ host: string; t
 
 // Everything saved for one host, or for all of them.
 export async function clearCachedToken(host?: string): Promise<void> {
-  if (!host) {
-    await writeAuthFile({});
-    return;
-  }
-  const current = await readAuthFile();
-  const { [host]: _legacy, ...hosts } = current.hosts ?? {};
-  const { [host]: _logins, ...logins } = current.logins ?? {};
-  const { [host]: _pending, ...pending } = current.pending ?? {};
-  await writeAuthFile({ hosts, logins, pending });
+  await updateAuthFile((current) => {
+    if (!host) {
+      return {};
+    }
+    const { [host]: _legacy, ...hosts } = current.hosts ?? {};
+    const { [host]: _logins, ...logins } = current.logins ?? {};
+    const { [host]: _pending, ...pending } = current.pending ?? {};
+    return { hosts, logins, pending };
+  });
 }
 
 /*
@@ -165,7 +223,7 @@ export function pendingSignInKey(projectDir: string, app: AppRef): string {
 export async function readPendingSignIn(host: string, key: string): Promise<PendingSignIn | null> {
   const { pending = {} } = await readAuthFile();
   const entry = pending[host]?.[key];
-  return entry && isFresh(entry.expiresAt, 0) ? entry : null;
+  return entry && isFresh(entry.expiresAt) ? entry : null;
 }
 
 export async function writePendingSignIn(
@@ -173,15 +231,15 @@ export async function writePendingSignIn(
   key: string,
   entry: PendingSignIn
 ): Promise<void> {
-  const current = await readAuthFile();
-  await writeAuthFile({
+  await updateAuthFile((current) => ({
     ...current,
     pending: { ...current.pending, [host]: { ...current.pending?.[host], [key]: entry } },
-  });
+  }));
 }
 
 export async function clearPendingSignIn(host: string, key: string): Promise<void> {
-  const current = await readAuthFile();
-  const { [key]: _removed, ...rest } = current.pending?.[host] ?? {};
-  await writeAuthFile({ ...current, pending: { ...current.pending, [host]: rest } });
+  await updateAuthFile((current) => {
+    const { [key]: _removed, ...rest } = current.pending?.[host] ?? {};
+    return { ...current, pending: { ...current.pending, [host]: rest } };
+  });
 }

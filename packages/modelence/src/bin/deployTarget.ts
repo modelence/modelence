@@ -6,6 +6,9 @@ export type CliTarget =
   | { appAlias: string; envAlias: string }
   | { appId: string; envAlias: string };
 
+// A target as the command line names it: always with the environment's alias.
+export type NamedTarget = Exclude<CliTarget, { environmentId: string }>;
+
 /*
   The target named on the command line, if any. The environment is never
   taken from .modelence/project.json: the same code goes to several
@@ -17,7 +20,7 @@ export function resolveTargetFromOptions(
   project: HostProject,
   // Studios the project has an app for, when it has none for this one.
   otherHosts: string[] = []
-): CliTarget | null {
+): NamedTarget | null {
   if (options.app && options.env) {
     return { appAlias: options.app, envAlias: options.env };
   }
