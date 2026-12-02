@@ -28,12 +28,8 @@ export interface LogLine {
 
 // Studio shares CloudWatch's read limit between everyone, so not faster.
 const FOLLOW_INTERVAL_MS = 5000;
+// Per container: one with more lines continues on the next poll.
 const FOLLOW_LINES = 1000;
-/*
-  Lines reach the log a little late and out of order between containers, so
-  each poll reads this far back again and skips what it already printed.
-*/
-const FOLLOW_OVERLAP_MS = 60 * 1000;
 
 const DURATION_MS: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
 
@@ -54,21 +50,6 @@ export function formatLogLine({ timestamp, service, containerId, message }: LogL
   return `${timestamp} ${service}/${containerId} ${message.replace(/\r?\n$/, '')}`;
 }
 
-// The lines of `batch` beyond those already counted in `printed`.
-export function selectNewLines(
-  batch: LogLine[],
-  printed: ReadonlyMap<string, number>
-): { lines: LogLine[]; counts: Map<string, number> } {
-  const counts = new Map<string, number>();
-  const lines = batch.filter((line) => {
-    const key = formatLogLine(line);
-    const count = (counts.get(key) ?? 0) + 1;
-    counts.set(key, count);
-    return count > (printed.get(key) ?? 0);
-  });
-  return { lines, counts };
-}
-
 export async function logs(options: LogsOptions): Promise<void> {
   const limit = parseCount(options.lines, '--lines');
   const since = options.since ? parseSince(options.since, new Date()) : undefined;
@@ -81,7 +62,10 @@ export async function logs(options: LogsOptions): Promise<void> {
   first.lines.forEach(print);
   noteUnread(first.unreadServices);
   if (options.follow) {
-    await follow({ read, print, first: first.lines, since });
+    if (!first.cursor) {
+      throw new Error('This Modelence Studio does not support --follow yet.');
+    }
+    await follow({ read, print, cursor: first.cursor });
   } else if (first.lines.length === 0) {
     printNote('No log lines.');
   }
@@ -91,21 +75,25 @@ interface LogQuery {
   service?: string;
   limit?: number;
   since?: string;
+  cursor?: string;
 }
 
 interface LogPage {
   lines: LogLine[];
   unreadServices: string[];
+  // Where this read left off: the next read returns exactly the lines after it.
+  cursor?: string;
 }
 
 async function fetchLines(
   session: EnvironmentSession,
-  { service, limit, since }: LogQuery
+  { service, limit, since, cursor }: LogQuery
 ): Promise<LogPage> {
   return await session.get<LogPage>('/api/cli/logs', {
     ...(service ? { service } : {}),
     ...(limit ? { limit } : {}),
     ...(since ? { since } : {}),
+    ...(cursor ? { cursor } : {}),
   });
 }
 
@@ -116,47 +104,29 @@ function noteUnread(services: string[]): void {
 }
 
 /*
-  Where the next poll reads from. Only times of lines already read count,
-  never this computer's clock, which can be ahead of Studio's. Never before
-  what was shown first: lines --lines or --since left out stay out.
+  Until interrupted. Each poll sends the cursor the previous one returned and
+  prints what Studio returns: the lines written after it, each container's
+  from where it left off, and a container that started since from its first.
+  A poll that fails keeps the cursor, so the next one loses nothing.
 */
-export function nextSince(
-  newest: string | undefined,
-  oldest: string | undefined
-): string | undefined {
-  if (!newest) {
-    return oldest;
-  }
-  const overlapped = new Date(new Date(newest).getTime() - FOLLOW_OVERLAP_MS).toISOString();
-  return oldest && oldest > overlapped ? oldest : overlapped;
-}
-
-// Until interrupted.
 async function follow({
   read,
   print,
-  first,
-  since,
+  cursor,
 }: {
   read: (query: LogQuery) => Promise<LogPage>;
   print: (line: LogLine) => void;
-  first: LogLine[];
-  since: string | undefined;
+  cursor: string;
 }): Promise<never> {
-  const oldest = first[0]?.timestamp ?? since;
-  let printed = selectNewLines(first, new Map()).counts;
-  let newest = first.at(-1)?.timestamp;
+  let position = cursor;
   let warnedUnread = false;
   let warnedOffline = false;
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, FOLLOW_INTERVAL_MS));
     try {
-      const page = await read({ limit: FOLLOW_LINES, since: nextSince(newest, oldest) });
-      const { lines, counts } = selectNewLines(page.lines, printed);
-      lines.forEach(print);
-      // A service that wasn't read this time still has its lines printed.
-      printed = page.unreadServices.length > 0 ? mergeCounts(printed, counts) : counts;
-      newest = latest(newest, page.lines.at(-1)?.timestamp);
+      const page = await read({ limit: FOLLOW_LINES, cursor: position });
+      page.lines.forEach(print);
+      position = page.cursor ?? position;
       // Each is said once, until it has cleared, rather than on every poll.
       if (!warnedUnread) {
         noteUnread(page.unreadServices);
@@ -173,16 +143,4 @@ async function follow({
       }
     }
   }
-}
-
-// A poll that missed a service can end earlier than the one before it.
-function latest(first: string | undefined, second: string | undefined): string | undefined {
-  return first && second && first > second ? first : (second ?? first);
-}
-
-function mergeCounts(
-  earlier: ReadonlyMap<string, number>,
-  later: ReadonlyMap<string, number>
-): Map<string, number> {
-  return new Map([...earlier, ...later]);
 }

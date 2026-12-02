@@ -1,18 +1,12 @@
-import { APP_SPEC_FILE_NAME, type EnvDeclaration } from './appSpec';
+import { APP_SPEC_FILE_NAME, type EnvDeclaration, type ValueEnvDeclaration } from './appSpec';
 
-export interface EnvVarFlags {
-  secret?: boolean;
-  scopes?: ('build' | 'runtime')[];
-}
-
-// One variable as /api/cli/env takes it. Studio works out the flags not given.
+/*
+  One variable as /api/cli/env takes it: a name and a value. Whether it is a
+  secret and where it is available come only from modelence.config.json.
+*/
 export interface EnvVarChange {
   key: string;
   value: string;
-  requested?: EnvVarFlags;
-  declaration?: { type?: 'text' | 'secret'; scopes?: ('build' | 'runtime')[] };
-  // Typed on the command line; Studio refuses it for a secret.
-  plainOnly?: boolean;
 }
 
 export interface EnvPushPlan {
@@ -29,30 +23,42 @@ export function findDeclaration(
 }
 
 /*
+  The declaration of a name a value is given for. Refused when there is
+  none: settings come only from modelence.config.json, so a name has to be
+  declared there first. A resource supplies its own value.
+*/
+export function requireDeclaration(
+  declarations: Record<string, EnvDeclaration> | null,
+  key: string
+): ValueEnvDeclaration {
+  const declaration = findDeclaration(declarations, key);
+  if (!declaration) {
+    throw new Error(`Declare ${key} in ${APP_SPEC_FILE_NAME} first.`);
+  }
+  if (declaration.type === 'resource') {
+    throw new Error(
+      `${key} comes from the resource "${declaration.resource}" in ${APP_SPEC_FILE_NAME} and can't be set.`
+    );
+  }
+  return declaration;
+}
+
+/*
   What `env push` sends of a local file: the variables modelence.config.json
-  declares, as it declares them. With `all` also the rest, which Studio stores
-  as secrets for the running app unless it already knows them. Empty values
-  stay behind: in a local file they mean "not filled in", and would blank the
-  value the environment has.
+  declares. Empty values stay behind: in a local file they mean "not filled
+  in", and would blank the value the environment has.
 */
 export function planEnvPush(
   values: Record<string, string>,
-  declarations: Record<string, EnvDeclaration>,
-  all: boolean
+  declarations: Record<string, EnvDeclaration>
 ): EnvPushPlan {
-  const entries = Object.entries(values).map(([key, value]) => {
-    const declaration = findDeclaration(declarations, key);
-    return { key, value, declaration, reason: skipReason(key, value, declaration, all) };
-  });
+  const entries = Object.entries(values).map(([key, value]) => ({
+    key,
+    value,
+    reason: skipReason(key, value, findDeclaration(declarations, key)),
+  }));
   return {
-    changes: entries.flatMap(({ key, value, declaration, reason }) => {
-      if (reason !== null) {
-        return [];
-      }
-      return declaration && declaration.type !== 'resource'
-        ? [{ key, value, declaration: { type: declaration.type, scopes: declaration.scopes } }]
-        : [{ key, value }];
-    }),
+    changes: entries.flatMap(({ key, value, reason }) => (reason === null ? [{ key, value }] : [])),
     skipped: entries.flatMap(({ key, reason }) => (reason === null ? [] : [{ key, reason }])),
   };
 }
@@ -60,8 +66,7 @@ export function planEnvPush(
 function skipReason(
   key: string,
   value: string,
-  declaration: EnvDeclaration | undefined,
-  all: boolean
+  declaration: EnvDeclaration | undefined
 ): string | null {
   if (key === 'PORT' || key.startsWith('MODELENCE_')) {
     return 'set by the platform';
@@ -69,8 +74,8 @@ function skipReason(
   if (declaration?.type === 'resource') {
     return `comes from the resource "${declaration.resource}"`;
   }
-  if (!declaration && !all) {
-    return `not declared in ${APP_SPEC_FILE_NAME} (--all includes it)`;
+  if (!declaration) {
+    return `not declared in ${APP_SPEC_FILE_NAME}`;
   }
   return value === '' ? 'empty' : null;
 }

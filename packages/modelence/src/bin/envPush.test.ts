@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planEnvPush } from './envPush';
+import { planEnvPush, requireDeclaration } from './envPush';
 import type { EnvDeclaration } from './appSpec';
 
 const declarations: Record<string, EnvDeclaration> = {
@@ -9,22 +9,19 @@ const declarations: Record<string, EnvDeclaration> = {
 };
 
 describe('planEnvPush', () => {
-  it('sends declared variables as the file declares them', () => {
-    const { changes } = planEnvPush({ STRIPE_KEY: 'sk', VITE_URL: 'u' }, declarations, false);
+  it('sends only names and values of declared variables', () => {
+    const { changes } = planEnvPush({ STRIPE_KEY: 'sk', VITE_URL: 'u' }, declarations);
     expect(changes).toEqual([
-      { key: 'STRIPE_KEY', value: 'sk', declaration: { type: 'secret', scopes: undefined } },
-      { key: 'VITE_URL', value: 'u', declaration: { type: undefined, scopes: ['build'] } },
+      { key: 'STRIPE_KEY', value: 'sk' },
+      { key: 'VITE_URL', value: 'u' },
     ]);
   });
 
-  it('keeps undeclared variables local unless asked for all', () => {
-    expect(planEnvPush({ DEBUG: '1' }, declarations, false)).toMatchObject({
+  it('keeps undeclared variables local', () => {
+    expect(planEnvPush({ DEBUG: '1' }, declarations)).toEqual({
       changes: [],
-      skipped: [{ key: 'DEBUG', reason: expect.stringContaining('not declared') }],
+      skipped: [{ key: 'DEBUG', reason: 'not declared in modelence.config.json' }],
     });
-    expect(planEnvPush({ DEBUG: '1' }, declarations, true).changes).toEqual([
-      { key: 'DEBUG', value: '1' },
-    ]);
   });
 
   it.each([
@@ -33,18 +30,36 @@ describe('planEnvPush', () => {
     ['DATABASE_URL', 'postgres://local', 'comes from the resource "main-db"'],
     ['STRIPE_KEY', '', 'empty'],
   ])('never sends %s=%s', (key, value, reason) => {
-    expect(planEnvPush({ [key]: value }, declarations, true)).toEqual({
+    expect(planEnvPush({ [key]: value }, declarations)).toEqual({
       changes: [],
       skipped: [{ key, reason }],
     });
   });
 
   it('does not take an inherited name for a declaration', () => {
-    expect(planEnvPush({ constructor: 'x' }, declarations, false).changes).toEqual([]);
+    expect(planEnvPush({ constructor: 'x' }, declarations).changes).toEqual([]);
   });
 
   it('never puts a value in what it reports as skipped', () => {
-    const { skipped } = planEnvPush({ DEBUG: 'hunter22', PORT: 'hunter33' }, declarations, false);
+    const { skipped } = planEnvPush({ DEBUG: 'hunter22', PORT: 'hunter33' }, declarations);
     expect(JSON.stringify(skipped)).not.toContain('hunter');
+  });
+});
+
+describe('requireDeclaration', () => {
+  it('returns the declaration of a declared name', () => {
+    expect(requireDeclaration(declarations, 'STRIPE_KEY')).toEqual({ type: 'secret' });
+  });
+
+  it('refuses a name that is not declared, or without a config', () => {
+    expect(() => requireDeclaration(declarations, 'NEW')).toThrow(
+      'Declare NEW in modelence.config.json first.'
+    );
+    expect(() => requireDeclaration(null, 'NEW')).toThrow('Declare NEW');
+    expect(() => requireDeclaration(declarations, 'constructor')).toThrow('Declare constructor');
+  });
+
+  it('refuses a name a resource supplies', () => {
+    expect(() => requireDeclaration(declarations, 'DATABASE_URL')).toThrow('resource "main-db"');
   });
 });
