@@ -205,6 +205,15 @@ describe('deploy orchestration', () => {
     );
   });
 
+  // Studio checks it before the browser opens, so a bad file starts nothing.
+  it('sends modelence.config.json with the sign-in for a source deploy', async () => {
+    await deploy(options);
+    expect(authenticateCli).toHaveBeenCalledWith(
+      options.host,
+      expect.objectContaining({ spec: expect.objectContaining({ resources: expect.anything() }) })
+    );
+  });
+
   // Studio runs a bundle as one container, whatever the file declares.
   it('sends no services to the picker for a --prebuilt deploy', async () => {
     const declared = {
@@ -214,6 +223,7 @@ describe('deploy orchestration', () => {
     vi.mocked(getProjectPath).mockImplementation((...parts: string[]) => join(project, ...parts));
     await deploy({ ...options, prebuilt: true });
     expect(vi.mocked(authenticateCli).mock.calls[0][1]?.services).toBeUndefined();
+    expect(vi.mocked(authenticateCli).mock.calls[0][1]?.spec).toBeUndefined();
   });
 
   it('reauthorizes once when the upload authorization is rejected', async () => {

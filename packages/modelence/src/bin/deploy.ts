@@ -132,6 +132,9 @@ export async function deploy(options: DeployOptions) {
         hint: namedTarget ?? undefined,
         env: spec?.env,
         services: getPickerServices(kind, spec),
+        // Checked before the browser opens; a --prebuilt deploy's file is
+        // only read for its variables.
+        spec: kind === 'source' ? spec : undefined,
       });
       token = auth.token;
       await rememberToken(host, auth.token, auth.expiresAt);

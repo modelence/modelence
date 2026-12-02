@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import open from 'open';
 import { authenticateCli } from './auth';
 
 vi.mock('open', () => ({ default: vi.fn() }));
@@ -171,6 +172,14 @@ describe('authenticateCli code creation', () => {
     );
   });
 
+  it('shows an invalid modelence.config.json as it is, not as a failed sign-in', async () => {
+    const error =
+      'Invalid modelence.config.json: env.DATABASE_URL.resource: "main-db" is not a service, postgres, redis or telemetry entry in resources';
+    failAuth(Response.json({ error, code: 'invalid-spec' }, { status: 400 }));
+    await expect(authenticateCli(host, { pick: 'deploy' })).rejects.toThrow(new Error(error));
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it('falls back to the status when the body is not a Studio error', async () => {
     failAuth(new Response('<html>Bad gateway</html>', { status: 502, statusText: 'Bad Gateway' }));
     await expect(authenticateCli(host)).rejects.toThrow(
@@ -183,6 +192,19 @@ describe('authenticateCli declared variables', () => {
   const env = { DATABASE_URL: { type: 'secret' as const } };
   const authRequest = () =>
     vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith('/api/cli/auth'))?.[1];
+
+  it('sends the whole modelence.config.json with the deploy picker, to check first', async () => {
+    const spec = { resources: { app: { type: 'service' as const } } };
+    tokenResponses.push(() => Response.json({ token: 'tok' }));
+    await authenticateCli(host, { pick: 'deploy', purpose: 'deploy', spec });
+    expect(JSON.parse(String(authRequest()?.body))).toMatchObject({ spec });
+  });
+
+  it('sends no modelence.config.json without the deploy picker', async () => {
+    tokenResponses.push(() => Response.json({ token: 'tok' }));
+    await authenticateCli(host, { purpose: 'deploy', spec: { resources: {} } });
+    expect(JSON.parse(String(authRequest()?.body))).not.toHaveProperty('spec');
+  });
 
   it('sends what modelence.config.json declares to the deploy picker', async () => {
     tokenResponses.push(() => Response.json({ token: 'tok' }));
