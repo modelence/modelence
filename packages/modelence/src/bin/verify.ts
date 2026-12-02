@@ -5,8 +5,9 @@ import { tmpdir } from 'os';
 import { delimiter, dirname, join, normalize } from 'path';
 import {
   APP_SPEC_FILE_NAME,
-  isManagedResource,
-  type ServiceResource,
+  isDockerfileService,
+  getServices,
+  type NodeServiceResource,
   type AppSpec,
   type EnvDeclaration,
 } from './appSpec';
@@ -58,15 +59,20 @@ export async function verify(options: VerifyOptions = {}): Promise<boolean> {
     );
   }
   const spec = await prepareSpec(cwd);
-  const services = Object.values(spec.resources ?? {}).filter(
-    (resource): resource is ServiceResource => !isManagedResource(resource)
-  );
+  const services = getServices(spec).map(([, resource]) => resource);
   if (services.length !== 1) {
     throw new Error(
       `${APP_SPEC_FILE_NAME} must describe exactly one service (found ${services.length}).`
     );
   }
   const resource = services[0];
+  if (isDockerfileService(resource)) {
+    throw new Error(
+      'modelence verify rehearses Node.js services only. Check a Dockerfile service with ' +
+        '`docker build` and `docker run -e PORT=<port> -p <port>:<port>`; see ' +
+        'https://docs.modelence.com/deploy/dockerfile#verifying-the-build.'
+    );
+  }
 
   /*
     Build commands and the runtime run in process groups of their own, so a
@@ -126,7 +132,7 @@ interface Run {
 }
 
 async function rehearse(
-  resource: ServiceResource,
+  resource: NodeServiceResource,
   envDeclarations: NonNullable<AppSpec['env']>,
   env: ProcessEnv,
   appRoot: string,
