@@ -72,7 +72,6 @@ beforeEach(async () => {
       env: {
         STRIPE_KEY: { type: 'secret' },
         LOG_LEVEL: {},
-        VITE_URL: { scopes: ['build', 'runtime'] },
         TODO: {},
         DATABASE_URL: { type: 'resource', resource: 'main-db', output: 'url' },
       },
@@ -116,7 +115,7 @@ describe('env set', () => {
     post.mockResolvedValue({ saved: [{ key: 'LOG_LEVEL' }], restartNeeded: false });
     await envSet(['LOG_LEVEL=a=b'], target);
     expect(sent()).toEqual([{ key: 'LOG_LEVEL', value: 'a=b' }]);
-    expect(printed).toContain('Set LOG_LEVEL (text, runtime)');
+    expect(printed).toContain('Set LOG_LEVEL\n');
   });
 
   it('never prints a value it was given', async () => {
@@ -124,15 +123,8 @@ describe('env set', () => {
     vi.mocked(readStdin).mockResolvedValue('hunter22');
     await envSet(['STRIPE_KEY'], { ...target, stdin: true });
     expect(sent()).toEqual([{ key: 'STRIPE_KEY', value: 'hunter22' }]);
-    expect(printed).toContain('Set STRIPE_KEY (secret, runtime)');
+    expect(printed).toContain('Set STRIPE_KEY\n');
     expect(printed).not.toContain('hunter22');
-  });
-
-  it('notes when a build variable waits for the next deploy', async () => {
-    post.mockResolvedValue({ saved: [{ key: 'VITE_URL' }], restartNeeded: false });
-    await envSet(['VITE_URL=https://shop'], target);
-    expect(printed).toContain('Set VITE_URL (text, build+runtime)');
-    expect(printed).toContain('next deploy');
   });
 
   it('asks in a terminal and points elsewhere without one', async () => {

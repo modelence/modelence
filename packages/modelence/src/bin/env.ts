@@ -132,7 +132,7 @@ export async function envSet(entries: string[], options: EnvSetOptions): Promise
   for (const { key, value } of parsed) {
     changes.push({ key, value: value ?? (await readValue(key, options)) });
   }
-  await save(await openEnvironment(options), changes, declarations, options);
+  await save(await openEnvironment(options), changes, options);
 }
 
 // A name without a value still has to be asked for one.
@@ -201,7 +201,7 @@ export async function envPush(options: EnvPushOptions): Promise<void> {
     throw new Error(`Nothing to push from ${options.file}.`);
   }
   const session = await openEnvironment(options);
-  await save(session, plan.changes, declarations, options);
+  await save(session, plan.changes, options);
 }
 
 export async function envRemove(keys: string[], options: EnvironmentOptions): Promise<void> {
@@ -314,30 +314,11 @@ export function isSavedSince(
 async function save(
   session: EnvironmentSession,
   variables: EnvVarChange[],
-  declarations: Record<string, EnvDeclaration> | null,
   options: EnvironmentOptions
 ): Promise<void> {
   const { saved, restartNeeded } = await session.post<EnvSaved>('/api/cli/env', { variables });
-  const settings = saved.map(({ key }) => ({ key, ...settingsOf(declarations, key) }));
-  for (const { key, type, scopes } of settings) {
-    printLine(`Set ${key} (${type}, ${scopes.join('+')})`);
-  }
-  if (settings.some(({ scopes }) => scopes.includes('build'))) {
-    printNote('Build variables reach the app with its next deploy.');
-  }
+  saved.forEach(({ key }) => printLine(`Set ${key}`));
   noteRestart(restartNeeded, options);
-}
-
-// As modelence.config.json declares a variable, with its defaults.
-function settingsOf(
-  declarations: Record<string, EnvDeclaration> | null,
-  key: string
-): { type: string; scopes: string[] } {
-  const declaration = findDeclaration(declarations, key);
-  if (!declaration || declaration.type === 'resource') {
-    return { type: 'text', scopes: ['runtime'] };
-  }
-  return { type: declaration.type ?? 'text', scopes: declaration.scopes ?? ['runtime'] };
 }
 
 function noteRestart(restartNeeded: boolean, { app, env, host }: EnvironmentOptions): void {
