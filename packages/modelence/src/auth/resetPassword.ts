@@ -14,7 +14,9 @@ import { validateEmail, validatePassword } from './validators';
 import { consumeRateLimit } from '@/server';
 import { getConfig } from '@/config/server';
 import { invalidateAllUserSessions } from './session';
+import { claimUnverifiedEmail } from './claimEmail';
 import { hashToken } from './tokenHash';
+import { requireSiteUrl } from './siteUrl';
 import { setQueryParams, resolveUrl } from './utils';
 
 // Short-lived httpOnly cookie carrying the reset token from the landing route to
@@ -92,6 +94,14 @@ export async function handleSendResetPasswordToken(args: Args, { connectionInfo 
     value: email,
   });
 
+  // Checked before the user lookup, so these errors never depend on whether the
+  // email is registered, and before the token is stored, so no orphaned token.
+  const emailProvider = getEmailConfig().provider;
+  if (!emailProvider) {
+    throw new Error('Email provider is not configured');
+  }
+  const baseUrl = requireSiteUrl('password reset link');
+
   // Find user by email
   const userDoc = await usersCollection.findOne(
     { 'emails.address': email, status: { $nin: ['deleted', 'disabled'] } },
@@ -111,11 +121,6 @@ export async function handleSendResetPasswordToken(args: Args, { connectionInfo 
   // Ownership is still proven by receiving the emailed token, and the response
   // stays generic either way, so this doesn't enable account enumeration.
 
-  const emailProvider = getEmailConfig().provider;
-  if (!emailProvider) {
-    throw new Error('Email provider is not configured');
-  }
-
   // Generate reset token
   const resetToken = randomBytes(32).toString('hex');
   const now = Date.now();
@@ -133,13 +138,6 @@ export async function handleSendResetPasswordToken(args: Args, { connectionInfo 
 
   // Point the email at the server landing route, not the SPA page, so the raw
   // token never reaches a client-rendered URL.
-  const baseUrl = (getConfig('_system.site.url') as string | undefined) || connectionInfo?.baseUrl;
-  if (!baseUrl) {
-    // Without a base URL we'd email a broken `undefined/...` link — fail loudly.
-    throw new Error(
-      'Unable to build password reset link: set _system.site.url (MODELENCE_SITE_URL)'
-    );
-  }
   const resetUrl = `${baseUrl}/api/_internal/auth/reset-password?token=${resetToken}`;
 
   // Send email
@@ -281,25 +279,21 @@ export async function handleResetPassword(args: Args, context: Context) {
   // password again — undoing the lockout below.
   await resetPasswordTokensCollection.deleteMany({ userId: userDoc._id });
 
+  // The reset token proves ownership of the email. If this is the first such
+  // proof, the claim also drops the password and linked OAuth providers that
+  // whoever pre-registered the address may have attached (the same rule as the
+  // magic link path). It must run before the new password is set, or it would
+  // wipe that too. Legacy tokens predate the `email` field, so there is no
+  // address to claim for them.
+  if (resetTokenDoc.email) {
+    await claimUnverifiedEmail(userDoc._id, resetTokenDoc.email);
+  }
+
   // Update user's password
   await usersCollection.updateOne(
     { _id: userDoc._id },
     { $set: { 'authMethods.password.hash': hash } }
   );
-
-  // Mark the email as verified since the user proved ownership via the reset token.
-  // Match with strength-2 collation: `resetTokenDoc.email` is lowercased, but the
-  // stored address may keep its original casing (e.g. OAuth-created accounts), and
-  // without the collation the positional `$` update would match nothing — leaving
-  // the email unverified after a successful reset and blocking password login when
-  // verification is required.
-  if (resetTokenDoc.email) {
-    await usersCollection.updateOne(
-      { _id: userDoc._id, 'emails.address': resetTokenDoc.email },
-      { $set: { 'emails.$.verified': true } },
-      { collation: { locale: 'en', strength: 2 } }
-    );
-  }
 
   // Invalidate all existing sessions for this user so that other browsers/devices
   // are forced to re-authenticate with the new password

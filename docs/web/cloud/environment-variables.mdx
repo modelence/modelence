@@ -1,20 +1,20 @@
 ---
-title: 'Environment Variables'
+title: 'Environment variables'
 description: 'Variables Modelence Cloud provides to every app, and how to declare your own'
 icon: 'key'
 ---
 
 An app on Modelence Cloud reads its settings and secrets from environment variables. Some are
 provided by the platform in every environment, and the rest are declared in the `env` section of
-[`modelence.config.json`](/deploy/setup#modelence-config-json-reference) and set per environment.
+[`modelence.config.json`](/deploy/config) and set per environment.
 
 ## Provided variables
 
 | Variable | Value |
 | --- | --- |
-| `PORT` | The port the web process must listen on. |
+| `PORT` | The service's main port, the first of its [`ports`](/deploy/services#ports), which the process must listen on. |
 | `SITE_URL`, `ROOT_URL` | The environment's public URL. Both hold the same value. |
-| `MONGODB_URI`, `MONGO_URL` | The connection string of the environment's MongoDB database. Both hold the same value. |
+| `MONGODB_URI`, `MONGO_URL` | The connection string of the environment's MongoDB database, when it has one (a Modelence framework app, or a `mongodb` resource in `modelence.config.json`). Both hold the same value. |
 
 Names starting with `MODELENCE_`, and `PORT`, are reserved and cannot be declared by the app.
 
@@ -36,7 +36,8 @@ Each variable the app expects is declared by name in `env`:
 - **`text`** (the default) is a plain setting. A `value` in the file is the committed default, and a
   value set for an environment overrides it.
 - **`secret`** is for keys, tokens and passwords. It never carries a `value` in the file, and its
-  value is write-only once set.
+  value is encrypted and left out of the variable list in the dashboard. Environment members can open a
+  secret to view or change it, and every view is logged.
 - **`resource`** takes its value from a managed database or cache declared in the same file. It
   can't be set by hand. See [Databases](/cloud/databases).
 
