@@ -8,8 +8,8 @@ import { build } from './build';
 import { prepareSpec } from './deploySpec';
 import { describeDeployKind, resolveDeployKind } from './deployKind';
 import { getServices, readAppSpecFile, type AppSpec } from './appSpec';
-import { describeOtherHosts, type CliTarget } from './deployTarget';
-import { isCI } from './terminal';
+import { describeOtherHosts, describeTargetFlags, type CliTarget } from './deployTarget';
+import { isAgentShell, isCI } from './terminal';
 import type { AppRef } from './authCache';
 import {
   assertEnvTokenHost,
@@ -56,6 +56,13 @@ import { signIn, signInAgain, SignInRequiredError } from './signIn';
   CI: the browser is never opened. The token comes from MODELENCE_TOKEN, and
   a missing one fails at once instead of waiting for an approval nobody will
   give.
+
+  Once started, the deploy is followed until it is live, so the exit code
+  says how it went. Not in an agent's shell: an agent reads the output only
+  when the command ends, so ten minutes of build would hold its whole
+  session. There the command ends once the build has started, printing the
+  deployment's page and the commands that check on it (--wait follows it
+  anyway).
 */
 
 export interface DeployOptions {
@@ -66,6 +73,8 @@ export interface DeployOptions {
   skipEnvCheck?: boolean;
   // Rebuild and roll out every service, not only the ones that changed.
   rebuildAll?: boolean;
+  // Follow the build until it is live; the default except in an agent's shell.
+  wait?: boolean;
 }
 
 export async function deploy(options: DeployOptions) {
@@ -177,10 +186,20 @@ export async function deploy(options: DeployOptions) {
     }
     if (started.buildId) {
       const { buildId } = started;
+      const checks = describeChecks(buildId, options, envAlias);
+      if (!(options.wait ?? !isAgentShell())) {
+        console.log(
+          [
+            'The deploy runs on in Modelence Cloud; this command does not wait for it.',
+            ...checks,
+            'Do not deploy again to check on it: that starts another build.',
+          ].join('\n')
+        );
+        return;
+      }
       await followDeploy(
         session,
-        () =>
-          renewSession().catch((error: unknown) => explainRunningBuild(error, buildId, envAlias)),
+        () => renewSession().catch((error: unknown) => explainRunningBuild(error, buildId, checks)),
         started.environmentId,
         buildId
       );
@@ -233,15 +252,34 @@ function deployTarget(app: AppRef, appId: string | undefined, envAlias: string):
   again, as a sign-in normally asks, would start a second deploy of the same
   code, so the message says to follow this one instead.
 */
-function explainRunningBuild(error: unknown, buildId: string, envAlias: string): never {
+function explainRunningBuild(error: unknown, buildId: string, checks: string[]): never {
   if (!(error instanceof SignInRequiredError)) {
     throw error;
   }
   throw new Error(
-    `The deploy already started (build ${buildId}) and keeps running; do not deploy again. ` +
-      `Sign in at ${error.verificationUrl}, then follow it with ` +
-      `\`npx modelence@latest builds logs --env ${envAlias}\`.`
+    [
+      `The deploy already started (build ${buildId}) and keeps running; do not deploy again.`,
+      `Sign in at ${error.verificationUrl}, then:`,
+      ...checks,
+    ].join('\n')
   );
+}
+
+/*
+  The commands that tell how a deploy that started is going, aimed at the
+  same app, environment and Studio as the deploy itself.
+*/
+function describeChecks(
+  buildId: string,
+  { app, host }: Pick<DeployOptions, 'app' | 'host'>,
+  envAlias: string
+): string[] {
+  const target = describeTargetFlags({ app, env: envAlias, host });
+  return [
+    `Check on it: npx modelence@latest builds logs ${buildId} ${target} --lines 30`,
+    '  It is done once the status there is deploy-completed, build-failed or deploy-failed.',
+    `Once it is live, npx modelence@latest status ${target} shows its URL.`,
+  ];
 }
 
 function nonInteractiveMessage(hasToken: boolean, otherHosts: string[]): string {

@@ -57,6 +57,13 @@ When unsure about a Modelence API or pattern, look it up instead of guessing —
 
 Some platform features require dashboard-side setup that cannot be done from code: config values, auth providers, email providers, user roles, database connections, and file storage. When one of these is involved, make the code-side change yourself, then direct the user to the relevant page of their Modelence dashboard for the rest — search the Modelence docs if unsure which page handles what.
 
+## Deploying
+
+- Before every deploy, tell the user the app and the environment it goes to (for example "app `shop`, environment `production`") and wait for them to confirm. Never pick the environment yourself, and never deploy to production unless they name it.
+- Deploy with `npx modelence@latest deploy --env <environment>`, plus `--app <app>` when `.modelence/project.json` doesn't record the app.
+- If it prints a sign-in link and stops, give the user the link, wait until they say they approved it, then run the same command again.
+- In your shell the command returns once the deploy has started. Give the user the deployment link it prints, then check on the build with the `builds logs` command it prints, every minute or so, until the status is `deploy-completed`, `build-failed` or `deploy-failed`. Never run the deploy again to check on it: that starts another build.
+
 ## Email
 
 Transactional email works out of the box via Modelence's built-in managed provider — no setup required. Connecting a third-party provider (e.g. Resend) is optional, for a custom sending domain or better deliverability, and requires both code-side configuration and dashboard-side setup in the Email tab.

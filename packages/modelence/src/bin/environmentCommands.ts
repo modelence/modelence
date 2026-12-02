@@ -55,6 +55,8 @@ function registerEnvCommands(program: Command): void {
   withTarget(env.command('request'))
     .description('Get a link where a person enters values in the browser, and wait for them')
     .argument('[names...]', 'Variable names (default: every required one without a value)')
+    // Declared before --no-wait, so leaving both out keeps it undefined (env.ts decides).
+    .option('--wait', "Wait for the values (the default, except in an agent's shell)")
     .option('--no-wait', 'Print the link and exit')
     .action((names: string[], options) => run('Env request', () => envRequest(names, options)));
   withTarget(env.command('set'))

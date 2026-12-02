@@ -80,6 +80,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
   process.stdin.isTTY = isTTY;
   await rm(dir, { recursive: true, force: true });
@@ -284,6 +285,29 @@ describe('env request', () => {
     await vi.advanceTimersByTimeAsync(9000);
     expect(String(await done)).toContain('no access');
     expect(get).toHaveBeenCalledTimes(4);
+  });
+
+  // An agent reads the output only once the command ends.
+  it('leaves it at the link in an agent shell, saying how to check for the values', async () => {
+    vi.stubEnv('CLAUDECODE', '1');
+    get.mockResolvedValue({ variables: [missing] });
+    await envRequest([], target);
+    expect(printed).toContain('Enter TODO at https://h/config?request=TODO');
+    expect(printed).toContain('npx modelence@latest env list --env prod --app shop shows them');
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits in an agent shell with --wait', async () => {
+    vi.stubEnv('CLAUDECODE', '1');
+    get
+      .mockResolvedValueOnce({ variables: [missing] })
+      .mockResolvedValueOnce({ variables: [text({ key: 'TODO' })] });
+    vi.useFakeTimers();
+    const done = envRequest(['TODO'], { ...target, wait: true });
+    await linkPrinted();
+    await vi.advanceTimersByTimeAsync(3000);
+    await done;
+    expect(printed).toContain('TODO: set');
   });
 
   it('does nothing when nothing is missing', async () => {

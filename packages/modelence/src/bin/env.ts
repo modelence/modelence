@@ -11,6 +11,8 @@ import {
 } from './environmentSession';
 import { formatTable, printJson, printLine, printNote } from './output';
 import { promptHidden, readStdin } from './secretInput';
+import { describeTargetFlags } from './deployTarget';
+import { isAgentShell } from './terminal';
 import { isTransientError } from './studioApi';
 
 /*
@@ -73,7 +75,8 @@ export interface EnvPushOptions extends EnvironmentOptions {
 }
 
 export interface EnvRequestOptions extends EnvironmentOptions {
-  wait: boolean;
+  // Wait for the values; the default except in an agent's shell.
+  wait?: boolean;
 }
 
 const REQUEST_POLL_INTERVAL_MS = 3000;
@@ -255,7 +258,13 @@ export async function envRequest(names: string[], options: EnvRequestOptions): P
     requestBody(keys, declarations)
   );
   printLine(`Enter ${keys.join(', ')} at ${url}`);
-  if (!options.wait) {
+  /*
+    An agent reads the output only once the command ends, so waiting there
+    would keep the link from the person who has to open it.
+  */
+  if (!(options.wait ?? !isAgentShell())) {
+    const check = ['npx modelence@latest env list', describeTargetFlags(options)].filter(Boolean);
+    printLine(`Once they are entered, ${check.join(' ')} shows them as set.`);
     return;
   }
   if (isOnHost(url, session.host)) {

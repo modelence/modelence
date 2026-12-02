@@ -38,3 +38,21 @@ export function resolveTargetFromOptions(
 export function describeOtherHosts(otherHosts: string[]): string {
   return `the app saved in .modelence/project.json is for ${otherHosts.join(', ')}, not this Studio.`;
 }
+
+/*
+  The flags that aim a printed follow-up command (`builds logs`, `env list`)
+  at the same app, environment and Studio as the command that printed it.
+*/
+export function describeTargetFlags({
+  app,
+  env,
+  host,
+}: {
+  app?: string;
+  env?: string;
+  host?: string;
+}): string {
+  return [env && `--env ${env}`, app && `--app ${app}`, host && `--host ${host}`]
+    .filter(Boolean)
+    .join(' ');
+}

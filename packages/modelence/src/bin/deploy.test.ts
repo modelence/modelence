@@ -10,7 +10,7 @@ import { followDeploy, waitForEnvironmentReady } from './deployStatus';
 import { build } from './build';
 import { getProjectPath } from './config';
 import { SignInRequiredError } from './signIn';
-import { canWaitForSignIn, isCI } from './terminal';
+import { canWaitForSignIn, isAgentShell, isCI } from './terminal';
 
 vi.mock('./auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./auth')>()),
@@ -19,7 +19,7 @@ vi.mock('./auth', async (importOriginal) => ({
   pollForToken: vi.fn(),
 }));
 vi.mock('./build', () => ({ build: vi.fn() }));
-vi.mock('./terminal', () => ({ isCI: vi.fn(), canWaitForSignIn: vi.fn() }));
+vi.mock('./terminal', () => ({ isCI: vi.fn(), canWaitForSignIn: vi.fn(), isAgentShell: vi.fn() }));
 vi.mock('./config', () => ({ loadEnv: vi.fn(), getProjectPath: vi.fn() }));
 vi.mock('./studioApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./studioApi')>()),
@@ -637,8 +637,12 @@ describe('deploy target and login', () => {
       if (path === '/api/deploy/status') throw new StudioApiError('Invalid token', 401);
       return original(host, path, args);
     });
-    await expect(deploy({ host: options.host, env: 'prod' })).rejects.toThrow(
+    const failure = deploy({ host: options.host, env: 'prod' });
+    await expect(failure).rejects.toThrow(
       'The deploy already started (build build-id) and keeps running; do not deploy again.'
+    );
+    await expect(failure).rejects.toThrow(
+      'npx modelence@latest builds logs build-id --env prod --host https://studio.example'
     );
     expect(request.mock.calls.filter(([, path]) => path === '/api/deploy')).toHaveLength(1);
   });
@@ -707,6 +711,52 @@ describe('deploy target and login', () => {
     expect(authenticateCli).not.toHaveBeenCalled();
     const [, , args] = request.mock.calls.find(([, path]) => path === '/api/upload-bundle')!;
     expect(args?.body).toMatchObject({ appId: 'cloud-app-id', envAlias: 'prod' });
+  });
+});
+
+describe('after the deploy starts', () => {
+  const printed = () =>
+    vi
+      .mocked(console.log)
+      .mock.calls.map(([line]) => String(line))
+      .join('\n');
+  const polled = () => request.mock.calls.some(([, path]) => path === '/api/deploy/status');
+
+  // An agent reads the output only once the command ends.
+  it('returns at once in an agent shell, with the commands that check on the deploy', async () => {
+    vi.mocked(isAgentShell).mockReturnValue(true);
+    await deploy(options);
+    expect(polled()).toBe(false);
+    expect(printed()).toContain('Deployment started: https://studio.example/build');
+    expect(printed()).toContain(
+      'npx modelence@latest builds logs build-id --env prod --app app --host https://studio.example'
+    );
+    expect(printed()).toContain('npx modelence@latest status --env prod --app app');
+    expect(process.exitCode).toBeFalsy();
+    await expect(access(join(project, '.modelence/tmp/source.zip'))).rejects.toThrow();
+  });
+
+  it('names only the flags the deploy was given', async () => {
+    vi.mocked(isAgentShell).mockReturnValue(true);
+    await deploy({ env: 'prod', app: 'app' });
+    expect(printed()).toContain('builds logs build-id --env prod --app app --lines 30');
+    expect(printed()).not.toContain('--host');
+  });
+
+  it('follows the build in an agent shell with --wait', async () => {
+    vi.mocked(isAgentShell).mockReturnValue(true);
+    await deploy({ ...options, wait: true });
+    expect(polled()).toBe(true);
+  });
+
+  it('returns at once with --no-wait, also with a person at the terminal', async () => {
+    await deploy({ ...options, wait: false });
+    expect(polled()).toBe(false);
+  });
+
+  it('follows the build by default outside an agent shell', async () => {
+    await deploy(options);
+    expect(polled()).toBe(true);
   });
 });
 

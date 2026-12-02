@@ -65,8 +65,19 @@ program
     '--rebuild-all',
     'Rebuild and restart every service, including those unchanged since the last deploy'
   )
+  // Declared before --no-wait, so leaving both out keeps it undefined (deploy.ts decides).
+  .option(
+    '--wait',
+    "Follow the build until the app is live (the default, except in an agent's shell)"
+  )
+  .option('--no-wait', 'Print the deployment link and the commands that check on it, then exit')
   // Nothing asks for confirmation any more; still accepted so scripts keep working.
   .addOption(new Option('-y, --yes').hideHelp())
+  .addHelpText(
+    'after',
+    '\nAI agents: before running a deploy, tell the user the app and environment it goes to, ' +
+      'and deploy only once they confirm. Never pick the environment yourself.'
+  )
   .action(async (options) => {
     try {
       await deploy(options);

@@ -263,13 +263,27 @@ Follow these steps in order. Do not skip the verification step.
 9. **Commit `modelence.config.json`** together with any code changes (the `PORT` change, the
    production start script, a new Dockerfile).
 
-10. **Run `npx modelence@latest deploy`** in the project directory yourself, with a timeout of at
-    least 15 minutes. It opens the browser, where the user signs in, picks the organization,
-    application and environment (or creates a new application or environment there) and enters the
-    values of any required variables the environment does not have yet. Tell the user to confirm
-    there, then wait for the command to finish: it uploads the project and follows the build until
-    the app is live. If you know the target, pass `--app <app> --env <env>` to preselect it; the
-    user still confirms it in the browser.
+10. **Confirm where it goes.** Tell the user the app and the environment you are about to deploy to,
+    for example "app `shop`, environment `production`", and wait for them to confirm. Never pick
+    the environment yourself, and never deploy to production unless the user names it.
+
+11. **Run `npx modelence@latest deploy --env <environment>`** in the project directory yourself.
+    Add `--app <app>` unless `.modelence/project.json` already records the app; without either, the
+    user picks or creates the app in the browser.
+    - The first deploy of an app prints a sign-in link and stops. Give the user the link: there they
+      sign in, choose the access for each environment of the app, and create the environment if it
+      doesn't exist yet. Once they say they approved it, run the same command again. Later deploys
+      need no browser.
+    - In an agent's shell the command returns once the deploy has started. It prints the
+      deployment's page in the dashboard, which you give the user, and the command that checks on
+      the build: `npx modelence@latest builds logs <build> --env <environment>`. Run that about once a
+      minute until the status is `deploy-completed`, `build-failed` or `deploy-failed`; the first
+      build of a project takes several minutes. `npx modelence@latest status --env <environment>`
+      then shows the URL the app is live at. Never run the deploy again to check on it: that starts
+      another build. Pass `--wait` to have the deploy follow the build itself instead.
+    - If the deploy is refused because a required variable has no value, run
+      `npx modelence@latest env request --env <environment>` and give the user the link it prints,
+      so they enter the values in the browser.
 
 ### Runtime values and secrets
 
