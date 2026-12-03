@@ -154,7 +154,9 @@ describe('env set', () => {
 
   it('refuses every name without a modelence.config.json', async () => {
     await rm(join(dir, 'modelence.config.json'));
-    await expect(envSet(['LOG_LEVEL=x'], target)).rejects.toThrow('Declare LOG_LEVEL');
+    await expect(envSet(['LOG_LEVEL=x'], target)).rejects.toThrow(
+      'There is no modelence.config.json here'
+    );
     expect(openEnvironment).not.toHaveBeenCalled();
   });
 
@@ -243,6 +245,14 @@ describe('env request', () => {
   it('refuses a name modelence.config.json does not declare before signing in', async () => {
     await expect(envRequest(['OTHER'], { ...target, wait: false })).rejects.toThrow(
       'Declare OTHER in modelence.config.json first.'
+    );
+    expect(openEnvironment).not.toHaveBeenCalled();
+  });
+
+  it('says there is no modelence.config.json before signing in', async () => {
+    await rm(join(dir, 'modelence.config.json'));
+    await expect(envRequest(['LOG_LEVEL'], { ...target, wait: false })).rejects.toThrow(
+      'There is no modelence.config.json here'
     );
     expect(openEnvironment).not.toHaveBeenCalled();
   });

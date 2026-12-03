@@ -51,12 +51,17 @@ describe('requireDeclaration', () => {
     expect(requireDeclaration(declarations, 'STRIPE_KEY')).toEqual({ type: 'secret' });
   });
 
-  it('refuses a name that is not declared, or without a config', () => {
+  it('refuses a name that is not declared', () => {
     expect(() => requireDeclaration(declarations, 'NEW')).toThrow(
       'Declare NEW in modelence.config.json first.'
     );
-    expect(() => requireDeclaration(null, 'NEW')).toThrow('Declare NEW');
     expect(() => requireDeclaration(declarations, 'constructor')).toThrow('Declare constructor');
+  });
+
+  it('says there is no config rather than asking to declare the name', () => {
+    expect(() => requireDeclaration(null, 'NEW')).toThrow(
+      'There is no modelence.config.json here to say which variables the app uses.'
+    );
   });
 
   it('refuses a name a resource supplies', () => {

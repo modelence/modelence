@@ -2,13 +2,14 @@ import { promises as fs } from 'fs';
 import { resolve } from 'path';
 import open from 'open';
 import { parse as parseDotenv } from 'dotenv';
+import { readAppSpecFile, type EnvDeclaration, type ValueEnvDeclaration } from './appSpec';
 import {
-  APP_SPEC_FILE_NAME,
-  readAppSpecFile,
-  type EnvDeclaration,
-  type ValueEnvDeclaration,
-} from './appSpec';
-import { findDeclaration, planEnvPush, requireDeclaration, type EnvVarChange } from './envPush';
+  findDeclaration,
+  NO_CONFIG_MESSAGE,
+  planEnvPush,
+  requireDeclaration,
+  type EnvVarChange,
+} from './envPush';
 import {
   openEnvironment,
   type EnvironmentOptions,
@@ -187,7 +188,7 @@ async function promptValue(key: string): Promise<string> {
 export async function envPush(options: EnvPushOptions): Promise<void> {
   const declarations = await readDeclarations();
   if (!declarations) {
-    throw new Error(`There is no ${APP_SPEC_FILE_NAME} here to say which variables the app uses.`);
+    throw new Error(NO_CONFIG_MESSAGE);
   }
   const path = resolve(process.cwd(), options.file);
   const content = await fs.readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {

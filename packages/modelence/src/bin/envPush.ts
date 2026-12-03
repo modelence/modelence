@@ -22,6 +22,9 @@ export function findDeclaration(
   return new Map(Object.entries(declarations ?? {})).get(key);
 }
 
+// No config at all usually means the command ran from the wrong folder.
+export const NO_CONFIG_MESSAGE = `There is no ${APP_SPEC_FILE_NAME} here to say which variables the app uses.`;
+
 /*
   The declaration of a name a value is given for. Refused when there is
   none: settings come only from modelence.config.json, so a name has to be
@@ -31,6 +34,9 @@ export function requireDeclaration(
   declarations: Record<string, EnvDeclaration> | null,
   key: string
 ): ValueEnvDeclaration {
+  if (!declarations) {
+    throw new Error(NO_CONFIG_MESSAGE);
+  }
   const declaration = findDeclaration(declarations, key);
   if (!declaration) {
     throw new Error(`Declare ${key} in ${APP_SPEC_FILE_NAME} first.`);
