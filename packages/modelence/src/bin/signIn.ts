@@ -8,12 +8,15 @@ import {
 } from './auth';
 import {
   clearPendingSignIn,
+  loginAllows,
   pendingSignInKey,
   readPendingSignIn,
   writeLogin,
   writePendingSignIn,
   type AppRef,
   type CachedLogin,
+  type LoginAccess,
+  type LoginEnvironment,
 } from './authCache';
 import { ActionRequiredError } from './actionRequired';
 import { canWaitForSignIn } from './terminal';
@@ -81,7 +84,7 @@ export async function signIn(
     return await saveLogin(host, app, await authenticateCli(host, options));
   }
 
-  const key = pendingSignInKey(process.cwd(), app);
+  const key = pendingSignInKey(process.cwd(), app, envAlias);
   const pending = await readPendingSignIn(host, key);
   if (pending) {
     const auth = await pollPending(host, pending.code, pending.codeVerifier);
@@ -101,6 +104,55 @@ export async function signIn(
     expiresAt: new Date(Date.now() + PENDING_SIGN_IN_MS).toISOString(),
   });
   throw new SignInRequiredError(started.verificationUrl, started.code, pending ? 'expired' : 'new');
+}
+
+/*
+  Whether this project left a sign-in for this app and environment waiting
+  in an agent's shell. One is only started when the saved login was refused
+  or didn't cover the environment, so the next run goes to that sign-in
+  first instead of building with the old login and being refused again.
+*/
+export async function hasPendingSignIn(
+  host: string,
+  { app, envAlias }: SignInRequest
+): Promise<boolean> {
+  if (canWaitForSignIn()) {
+    return false;
+  }
+  return Boolean(await readPendingSignIn(host, pendingSignInKey(process.cwd(), app, envAlias)));
+}
+
+export function describeMissingAccess(
+  environments: LoginEnvironment[] | undefined,
+  envAlias: string
+): string {
+  const readOnly = environments?.some((environment) => environment.alias === envAlias);
+  return readOnly
+    ? `The login for this app can only read ${envAlias}.`
+    : `The login for this app does not cover ${envAlias}.`;
+}
+
+/*
+  A login just approved on the sign-in page that still leaves out what the
+  command needs: the person chose so there, and only they can change it,
+  by running the command again and allowing it on the page.
+*/
+export function requireAccess(
+  login: CachedLogin,
+  envAlias: string,
+  access: LoginAccess,
+  { canCreate = false }: { canCreate?: boolean } = {}
+): CachedLogin {
+  if (loginAllows(login.environments, envAlias, access)) {
+    return login;
+  }
+  const allow = access === 'write' ? `allow changes to ${envAlias}` : `allow access to ${envAlias}`;
+  // One it lists exists already: only one it leaves out may be new.
+  const listed = login.environments.some((environment) => environment.alias === envAlias);
+  throw new ActionRequiredError(
+    `${describeMissingAccess(login.environments, envAlias)} Run the command again, and on the ` +
+      `sign-in page ${allow}${canCreate && !listed ? ', or create it there' : ''}.`
+  );
 }
 
 // The token, null while still pending, undefined once the code is gone.
@@ -164,10 +216,10 @@ export async function signInAgain(
     refusal,
     reason,
   }: SignInRequest & { canSignIn: boolean; refusal: string; reason?: string }
-): Promise<string> {
+): Promise<CachedLogin> {
   if (!canSignIn) {
     throw new Error(reason ? `${reason} ${refusal}` : refusal);
   }
   process.stderr.write(`${reason ?? 'Your login has expired.'} Signing in again.\n`);
-  return (await signIn(host, { app, envAlias })).token;
+  return await signIn(host, { app, envAlias });
 }

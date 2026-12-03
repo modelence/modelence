@@ -67,7 +67,7 @@ interface AuthFile {
   // Saved by CLIs before logins were per app: one token per host, an hour at most.
   hosts?: Record<string, LegacyToken>;
   logins?: Record<string, CachedLogin[]>;
-  // Per host, then per project directory and app (pendingSignInKey).
+  // Per host, then per project directory, app and environment (pendingSignInKey).
   pending?: Record<string, Record<string, PendingSignIn>>;
 }
 
@@ -76,13 +76,42 @@ export function getAuthCachePath(): string {
   return join(home, AUTH_FILE);
 }
 
-async function readAuthFile(): Promise<AuthFile> {
+function parseAuthFile(text: string): AuthFile | null {
   try {
-    const parsed = JSON.parse(await fs.readFile(getAuthCachePath(), 'utf8'));
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
   } catch {
-    return {};
+    return null;
   }
+}
+
+async function readAuthFile(): Promise<AuthFile> {
+  const text = await fs.readFile(getAuthCachePath(), 'utf8').catch(() => null);
+  return (text !== null && parseAuthFile(text)) || {};
+}
+
+/*
+  For a change: a file that can't be parsed is moved aside, not written
+  over, so the tokens in it can still be found (and revoked) by hand.
+*/
+async function readAuthFileForUpdate(path: string): Promise<AuthFile> {
+  let text: string;
+  try {
+    text = await fs.readFile(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return {};
+    }
+    throw error;
+  }
+  const parsed = parseAuthFile(text);
+  if (parsed) {
+    return parsed;
+  }
+  const aside = `${path}.corrupt-${Date.now()}`;
+  await fs.rename(path, aside);
+  console.warn(`${path} could not be read, so it was moved to ${aside}. Saved logins start over.`);
+  return {};
 }
 
 // Through a temporary file, so commands running side by side never read half a file.
@@ -100,7 +129,7 @@ async function updateAuthFile(change: (current: AuthFile) => AuthFile): Promise<
   await fs.mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const release = await acquireLock(`${path}.lock`);
   try {
-    await writeAuthFile(change(await readAuthFile()));
+    await writeAuthFile(change(await readAuthFileForUpdate(path)));
   } finally {
     await release();
   }
@@ -139,8 +168,8 @@ async function isStaleLock(path: string): Promise<boolean> {
   }
 }
 
-function isFresh(expiresAt: string): boolean {
-  return new Date(expiresAt).getTime() > Date.now();
+function isFresh(expiresAt: string | undefined): boolean {
+  return expiresAt !== undefined && new Date(expiresAt).getTime() > Date.now();
 }
 
 /*
@@ -215,9 +244,11 @@ export async function clearCachedToken(host?: string): Promise<void> {
   A pending sign-in belongs to the project it was started in, not only to
   the app it names. Two new projects name no app yet, and one must never
   collect the login approved for the other, then deploy into that app.
+  The environment is part of it too: the page preselects it, so a link
+  started for staging must not be collected by a production deploy.
 */
-export function pendingSignInKey(projectDir: string, app: AppRef): string {
-  return JSON.stringify([projectDir, app.appId ?? app.appAlias ?? '']);
+export function pendingSignInKey(projectDir: string, app: AppRef, envAlias?: string): string {
+  return JSON.stringify([projectDir, app.appId ?? app.appAlias ?? '', envAlias ?? '']);
 }
 
 export async function readPendingSignIn(host: string, key: string): Promise<PendingSignIn | null> {
@@ -231,10 +262,16 @@ export async function writePendingSignIn(
   key: string,
   entry: PendingSignIn
 ): Promise<void> {
-  await updateAuthFile((current) => ({
-    ...current,
-    pending: { ...current.pending, [host]: { ...current.pending?.[host], [key]: entry } },
-  }));
+  await updateAuthFile((current) => {
+    // Drops the host's expired ones too, left by sign-ins nobody approved.
+    const fresh = Object.entries(current.pending?.[host] ?? {}).filter(([, pending]) =>
+      isFresh(pending?.expiresAt)
+    );
+    return {
+      ...current,
+      pending: { ...current.pending, [host]: { ...Object.fromEntries(fresh), [key]: entry } },
+    };
+  });
 }
 
 export async function clearPendingSignIn(host: string, key: string): Promise<void> {

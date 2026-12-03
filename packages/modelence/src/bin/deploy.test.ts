@@ -3,13 +3,14 @@ import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promise
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { deploy } from './deploy';
-import { authenticateCli, startSignIn } from './auth';
+import { authenticateCli, pollForToken, startSignIn } from './auth';
 import { writeLogin } from './authCache';
 import { StudioApiError, studioRequest } from './studioApi';
 import { followDeploy, waitForEnvironmentReady } from './deployStatus';
 import { build } from './build';
 import { getProjectPath } from './config';
 import { SignInRequiredError } from './signIn';
+import { ActionRequiredError } from './actionRequired';
 import { ProductionConfirmationError } from './deployEnvironment';
 import { canWaitForSignIn, isAgentShell, isCI } from './terminal';
 
@@ -252,11 +253,12 @@ describe('deploy orchestration', () => {
     request.mockRejectedValueOnce(new StudioApiError(reason, 401));
     await deploy(options);
     expect(authenticateCli).toHaveBeenCalledTimes(2);
+    // The app as the command named it, so a sign-in left pending is found by the next run.
     expect(vi.mocked(authenticateCli).mock.calls[1][1]).toEqual({
       purpose: 'cli',
-      appId: 'app-id',
+      appId: undefined,
       services: undefined,
-      hint: { envAlias: 'prod' },
+      hint: { appAlias: 'app', envAlias: 'prod' },
     });
     expect(process.stderr.write).toHaveBeenCalledWith(`${reason} Signing in again.\n`);
     expect(request.mock.calls.filter(([, path]) => path === '/api/deploy')).toHaveLength(1);
@@ -574,8 +576,12 @@ describe('deploy target and login', () => {
   it("lists the app's environments without --env, and deploys nowhere", async () => {
     await saveProject('app-id');
     await saveLogin('saved-token', [['production', 'write']]);
-    await expect(deploy({ host: options.host })).rejects.toThrow(
-      'This app has production. Pass --env with one of them, or a new name to create a new environment. ' +
+    const stopped = deploy({ host: options.host });
+    // A stop, not a failure: exit code 2, without "Deploy failed".
+    await expect(stopped).rejects.toBeInstanceOf(ActionRequiredError);
+    await expect(stopped).rejects.toThrow(
+      'The login for this app covers production. Pass --env with the environment to deploy to. ' +
+        "Another of the app's environments, or a new name to create one, signs in again to allow it. " +
         'Deploys never pick the environment for you.'
     );
     expect(authenticateCli).not.toHaveBeenCalled();
@@ -585,8 +591,10 @@ describe('deploy target and login', () => {
 
   it('signs in to learn the environments when the app has no login yet', async () => {
     await saveProject('app-id');
-    await expect(deploy({ host: options.host })).rejects.toThrow(
-      'This app has prod, staging. Pass --env'
+    const stopped = deploy({ host: options.host });
+    await expect(stopped).rejects.toBeInstanceOf(ActionRequiredError);
+    await expect(stopped).rejects.toThrow(
+      'The login for this app covers prod, staging. Pass --env'
     );
     expect(vi.mocked(authenticateCli).mock.calls[0][1]?.hint).toEqual({});
     expect(request).not.toHaveBeenCalled();
@@ -637,10 +645,46 @@ describe('deploy target and login', () => {
 
   it('stops before building when the new sign-in still leaves the environment out', async () => {
     await saveProject('app-id');
-    await expect(deploy({ host: options.host, env: 'preview' })).rejects.toThrow(
+    const stopped = deploy({ host: options.host, env: 'preview' });
+    await expect(stopped).rejects.toBeInstanceOf(ActionRequiredError);
+    await expect(stopped).rejects.toThrow(
       'The login for this app does not cover preview. Run the command again, and on the sign-in page allow changes to preview, or create it there.'
     );
     expect(request).not.toHaveBeenCalled();
+  });
+
+  // The last run found the saved login refused and left a sign-in waiting.
+  it('collects a sign-in left pending before using the refused login again', async () => {
+    await saveProject('app-id');
+    await saveLogin('stale');
+    vi.mocked(canWaitForSignIn).mockReturnValue(false);
+    const original = request.getMockImplementation()!;
+    request.mockImplementation(async (host, path, args) => {
+      if (args?.token === 'stale') throw new StudioApiError('Invalid token', 401);
+      return original(host, path, args);
+    });
+    await expect(deploy({ host: options.host, env: 'prod' })).rejects.toBeInstanceOf(
+      SignInRequiredError
+    );
+    expect(uploads()).toHaveLength(1);
+
+    vi.mocked(pollForToken).mockResolvedValue(signedIn('fresh'));
+    await deploy({ host: options.host, env: 'prod' });
+    expect(uploads()).toHaveLength(2);
+    expect(uploads()[1][2]?.token).toBe('fresh');
+  });
+
+  it('stops for the person when signing in again still allows no changes', async () => {
+    await saveProject('app-id');
+    await saveLogin('stale');
+    vi.mocked(authenticateCli).mockResolvedValue(signedIn('read-only', [['prod', 'read']]));
+    request.mockRejectedValueOnce(new StudioApiError('Invalid token', 401));
+    const stopped = deploy({ host: options.host, env: 'prod' });
+    await expect(stopped).rejects.toBeInstanceOf(ActionRequiredError);
+    await expect(stopped).rejects.toThrow(
+      'The login for this app can only read prod. Run the command again, and on the sign-in page allow changes to prod.'
+    );
+    expect(uploads()).toHaveLength(1);
   });
 
   it("deploys with the app's saved login, without the browser", async () => {
@@ -704,6 +748,8 @@ describe('deploy target and login', () => {
       return original(host, path, args);
     });
     const failure = deploy({ host: options.host, env: 'prod' });
+    // Not "Deploy failed": the deploy goes on.
+    await expect(failure).rejects.toBeInstanceOf(ActionRequiredError);
     await expect(failure).rejects.toThrow(
       'The deploy already started (build build-id) and keeps running; do not deploy again.'
     );

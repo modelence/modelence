@@ -30,14 +30,18 @@ export function isProductionAlias(envAlias: string): boolean {
   return PRODUCTION_ALIASES.has(envAlias.toLowerCase());
 }
 
-// Where the person or agent passes --env: the app has these environments.
+/*
+  Where the person or agent passes --env. The login lists only the
+  environments approved on the sign-in page, not every one the app has, so
+  the message says what the login covers rather than what the app has.
+*/
 export function describeEnvironmentChoice(environments: LoginEnvironment[]): string {
   const aliases = environments.map((environment) => environment.alias);
-  const choice =
-    aliases.length > 0
-      ? `This app has ${aliases.join(', ')}. Pass --env with one of them, or a new name to create a new environment.`
-      : 'Pass --env with the environment to deploy to, or a new name to create a new environment.';
-  return `${choice} ${NEVER_PICKS}`;
+  const covered = aliases.length > 0 ? `The login for this app covers ${aliases.join(', ')}. ` : '';
+  return (
+    `${covered}Pass --env with the environment to deploy to. Another of the app's environments, ` +
+    `or a new name to create one, signs in again to allow it. ${NEVER_PICKS}`
+  );
 }
 
 export class ProductionConfirmationError extends ActionRequiredError {

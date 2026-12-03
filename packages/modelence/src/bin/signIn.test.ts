@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { authenticateCli, DeadCodeError, pollForToken, startSignIn } from './auth';
 import { pendingSignInKey, readLogin, readPendingSignIn } from './authCache';
 import { ActionRequiredError } from './actionRequired';
-import { signIn, SignInRequiredError } from './signIn';
+import { hasPendingSignIn, requireAccess, signIn, SignInRequiredError } from './signIn';
 import { canWaitForSignIn } from './terminal';
 
 vi.mock('./auth', async (importOriginal) => ({
@@ -31,7 +31,8 @@ const approved = {
   },
 };
 let home: string;
-const pendingHere = () => readPendingSignIn(host, pendingSignInKey(process.cwd(), app));
+const pendingHere = (envAlias?: string) =>
+  readPendingSignIn(host, pendingSignInKey(process.cwd(), app, envAlias));
 
 beforeEach(async () => {
   vi.resetAllMocks();
@@ -95,7 +96,7 @@ describe('in an agent shell', () => {
     // Its own exit code: "approve, then run again", not a failure.
     await expect(stopped).rejects.toBeInstanceOf(ActionRequiredError);
     expect(authenticateCli).not.toHaveBeenCalled();
-    expect(await pendingHere()).toMatchObject({
+    expect(await pendingHere('prod')).toMatchObject({
       code: 'ABCD-2345',
       codeVerifier: 'secret',
       verificationUrl: url,
@@ -141,10 +142,56 @@ describe('in an agent shell', () => {
     await expect(signIn(host, { app: {} })).resolves.toMatchObject({ appId: 'app-1' });
   });
 
+  // The page preselected staging; a production deploy needs its own link.
+  it('never collects a sign-in started for another environment', async () => {
+    await signIn(host, { app, envAlias: 'staging' }).catch(() => null);
+    vi.mocked(pollForToken).mockResolvedValue(approved);
+    await expect(signIn(host, { app, envAlias: 'prod' })).rejects.toThrow(
+      'Nobody is watching this terminal'
+    );
+    expect(pollForToken).not.toHaveBeenCalled();
+    expect(await hasPendingSignIn(host, { app, envAlias: 'staging' })).toBe(true);
+    expect(await hasPendingSignIn(host, { app, envAlias: 'preview' })).toBe(false);
+  });
+
   it('passes on other errors, keeping the sign-in for the next run', async () => {
     await signIn(host, { app }).catch(() => null);
     vi.mocked(pollForToken).mockRejectedValue(new TypeError('fetch failed'));
     await expect(signIn(host, { app })).rejects.toThrow('fetch failed');
     expect(await pendingHere()).not.toBeNull();
+  });
+});
+
+describe('hasPendingSignIn', () => {
+  // With a person at the terminal, nothing is left pending.
+  it('is false where the command waits for the sign-in', async () => {
+    vi.mocked(canWaitForSignIn).mockReturnValue(false);
+    await signIn(host, { app, envAlias: 'prod' }).catch(() => null);
+    vi.mocked(canWaitForSignIn).mockReturnValue(true);
+    expect(await hasPendingSignIn(host, { app, envAlias: 'prod' })).toBe(false);
+  });
+});
+
+describe('requireAccess', () => {
+  const login = {
+    token: 'tok',
+    appId: 'app-1',
+    appAlias: 'shop',
+    environments: [{ alias: 'prod', access: 'read' as const }],
+  };
+
+  it('passes a login that allows what the command does', () => {
+    expect(requireAccess(login, 'prod', 'read')).toBe(login);
+  });
+
+  // Only the person can change what they approved: a stop, not a failure.
+  it('stops for the person when the login leaves it out', () => {
+    expect(() => requireAccess(login, 'prod', 'write')).toThrow(ActionRequiredError);
+    expect(() => requireAccess(login, 'prod', 'write')).toThrow(
+      'The login for this app can only read prod. Run the command again, and on the sign-in page allow changes to prod.'
+    );
+    expect(() => requireAccess(login, 'staging', 'read', { canCreate: true })).toThrow(
+      'The login for this app does not cover staging. Run the command again, and on the sign-in page allow access to staging, or create it there.'
+    );
   });
 });

@@ -3,13 +3,12 @@ import {
   assertEnvTokenHost,
   isUnauthorized,
   loginCovers,
-  rememberApp,
   resolveHost,
   resolveLogin,
 } from './deploySession';
 import { describeOtherHosts, resolveTargetFromOptions, type NamedTarget } from './deployTarget';
 import { otherAppHosts, projectForHost, readProject, type HostProject } from './project';
-import { signIn, signInAgain } from './signIn';
+import { hasPendingSignIn, requireAccess, signIn, signInAgain } from './signIn';
 import { StudioApiError, studioRequest } from './studioApi';
 import { isCI } from './terminal';
 
@@ -20,7 +19,9 @@ import { isCI } from './terminal';
   user; the app can come from .modelence/project.json. The login is the
   app's, shared with `modelence deploy`, asked for in the browser when there
   is none, when it wasn't approved for what the command does there (`access`:
-  read, or write for a change), or when Studio rejects it.
+  read, or write for a change), or when Studio rejects it. Unlike a deploy,
+  these never record the app in .modelence/project.json: `logs --app other`
+  must not make the next deploy from this folder go to that app.
 */
 
 export interface EnvironmentOptions {
@@ -77,16 +78,15 @@ export async function openEnvironment(
   // A token from the environment can't be replaced by signing in again.
   const canSignIn = !isCI() && !process.env.MODELENCE_TOKEN;
   const saved = await resolveLogin(host, app);
-  let token = saved && loginCovers(saved, envAlias, access) ? saved.token : null;
+  const covered = saved && loginCovers(saved, envAlias, access);
+  // A sign-in an earlier run left waiting here comes first (see ensureLogin in deploy.ts).
+  const pending = canSignIn && (await hasPendingSignIn(host, { app, envAlias }));
+  let token = covered && !pending ? saved.token : null;
   if (!token) {
     if (!canSignIn) {
       throw new Error('CI runs never open the browser to sign in. Set MODELENCE_TOKEN.');
     }
-    const login = await signIn(host, { app, envAlias });
-    token = login.token;
-    if (!project.appId) {
-      await rememberApp(login.appId, host);
-    }
+    token = requireAccess(await signIn(host, { app, envAlias }), envAlias, access).token;
   }
 
   const request = async <T>(
@@ -101,13 +101,14 @@ export async function openEnvironment(
       if (!isUnauthorized(error)) {
         throw error;
       }
-      token = await signInAgain(host, {
+      const login = await signInAgain(host, {
         app,
         envAlias,
         canSignIn,
         reason: error instanceof Error ? error.message : undefined,
         refusal: 'Set a MODELENCE_TOKEN that covers this environment.',
       });
+      token = requireAccess(login, envAlias, access).token;
       return await send();
     }
   };

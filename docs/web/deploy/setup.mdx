@@ -274,14 +274,14 @@ Follow these steps in order. Do not skip the verification step.
     Add `--app <app>` unless `.modelence/project.json` already records the app; without either, the
     user picks or creates the app in the browser.
     - Without `--env`, a new project (no app yet) deploys to `production`. A project that has an
-      app stops instead and lists the app's environments; pass one of them, or a new name to create
-      a new environment.
+      app stops instead and lists the environments its sign-in covers; pass one of them, another of
+      the app's environments, or a new name to create a new environment.
     - The first deploy of an app prints a sign-in link and stops with exit code 2. Give the user the
       link: there they sign in, choose the access for each environment of the app, and create the
       environment if it doesn't exist yet. Once they say they approved it, run the same command
       again. Later deploys need no browser. A sign-in stays valid until it goes unused for 30 days.
-      Exit code 2 always means the command is waiting for the user, not that it failed: the same
-      command runs once they have done what it says.
+      Exit code 2 always means the command stopped for the user, not that it failed: do what it
+      says, which is usually to run the same command again once they have acted.
     - In an agent's shell the command returns once the deploy has started. It prints the
       deployment's page in the dashboard, which you give the user, and the command that checks on
       the build: `npx modelence@latest builds logs <build> --env <environment>`. Run that about once a

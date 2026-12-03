@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, rm, stat, readFile, utimes, writeFile } from 'node:fs/promises';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { mkdtemp, readdir, rm, stat, readFile, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -166,12 +166,48 @@ describe('auth cache', () => {
     expect(
       await readPendingSignIn(host, pendingSignInKey('/work/a', { appId: 'app-2' }))
     ).toBeNull();
+    // Nor a deploy to another environment: the page preselected this one.
+    const staging = pendingSignInKey('/work/a', { appId: 'app-1' }, 'staging');
+    await writePendingSignIn(host, staging, pending);
+    expect(
+      await readPendingSignIn(host, pendingSignInKey('/work/a', { appId: 'app-1' }, 'production'))
+    ).toBeNull();
+    expect(await readPendingSignIn(host, staging)).toEqual(pending);
 
     await clearPendingSignIn(host, projectA);
     expect(await readPendingSignIn(host, projectA)).toBeNull();
 
     await writePendingSignIn(host, projectA, { ...pending, expiresAt: inMinutes(-1) });
     expect(await readPendingSignIn(host, projectA)).toBeNull();
+  });
+
+  it('drops expired pending sign-ins when it saves another', async () => {
+    const pending = (expiresAt: string) => ({
+      code: 'ABCD-2345',
+      verificationUrl: 'https://cloud.example.com/cli/auth/verify',
+      expiresAt,
+    });
+    await writePendingSignIn(host, pendingSignInKey('/work/old', {}), pending(inMinutes(-1)));
+    await writePendingSignIn(host, pendingSignInKey('/work/live', {}), pending(inMinutes(5)));
+    await writePendingSignIn(host, pendingSignInKey('/work/new', {}), pending(inMinutes(30)));
+    const saved = JSON.parse(await readFile(getAuthCachePath(), 'utf8'));
+    expect(Object.keys(saved.pending[host])).toEqual([
+      pendingSignInKey('/work/live', {}),
+      pendingSignInKey('/work/new', {}),
+    ]);
+  });
+
+  // The tokens in it are still valid until revoked, so they must not be lost.
+  it('moves a file it cannot read aside instead of writing over it', async () => {
+    await writeFile(getAuthCachePath(), '{"logins": {', { mode: 0o600 });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await writeLogin(host, login('tok'));
+    expect((await readLogin(host, { appId: 'app-1' }))?.token).toBe('tok');
+    const aside = (await readdir(home)).filter((name) => name.startsWith('auth.json.corrupt-'));
+    expect(aside).toHaveLength(1);
+    expect(await readFile(join(home, aside[0]), 'utf8')).toBe('{"logins": {');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not be read'));
+    warn.mockRestore();
   });
 });
 

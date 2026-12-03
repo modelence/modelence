@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { authenticateCli } from './auth';
 import { readLogin, writeLogin } from './authCache';
 import { openEnvironment, resolveEnvironmentTarget } from './environmentSession';
+import { ActionRequiredError } from './actionRequired';
 import { StudioApiError, studioRequest } from './studioApi';
 
 vi.mock('./auth', async (importOriginal) => ({
@@ -29,7 +30,7 @@ beforeEach(async () => {
   vi.resetAllMocks();
   home = await mkdtemp(join(tmpdir(), 'modelence-home-'));
   vi.stubEnv('MODELENCE_HOME', home);
-  // A first sign-in records the app in the project's .modelence/project.json.
+  // The project's .modelence/project.json, which these commands never write.
   vi.spyOn(process, 'cwd').mockReturnValue(home);
   vi.stubEnv('MODELENCE_TOKEN', '');
   vi.stubEnv('CI', '');
@@ -129,9 +130,15 @@ describe('openEnvironment', () => {
     expect(usedToken()).toBe('fresh');
     expect(request.mock.calls[0][2]?.body).toEqual({ appAlias: 'shop', envAlias: 'prod', a: 1 });
     expect(await savedToken()).toBe('fresh');
-    expect(JSON.parse(await readFile(join(home, '.modelence', 'project.json'), 'utf8'))).toEqual({
-      hosts: { [host]: { appId: 'app-1' } },
-    });
+  });
+
+  // Otherwise the next deploy from this folder would go to the app named here.
+  it('never records the app named with --app in the project', async () => {
+    const session = await openEnvironment(options);
+    await session.get('/api/cli/logs');
+    await expect(readFile(join(home, '.modelence', 'project.json'), 'utf8')).rejects.toThrow(
+      'ENOENT'
+    );
   });
 
   it('signs in once more when the login was rejected, then gives up', async () => {
@@ -163,12 +170,35 @@ describe('openEnvironment', () => {
 
   it('signs in first for an environment the login does not cover', async () => {
     await save('prod-only');
-    const session = await openEnvironment({ ...options, env: 'staging' });
-    await session.get('/api/cli/status').catch(() => {});
+    const opened = openEnvironment({ ...options, env: 'staging' });
+    // The page was approved without staging: the person has to allow it there.
+    await expect(opened).rejects.toBeInstanceOf(ActionRequiredError);
+    await expect(opened).rejects.toThrow(
+      'The login for this app does not cover staging. Run the command again, and on the sign-in page allow access to staging.'
+    );
     expect(authenticateCli).toHaveBeenCalledWith(
       host,
       expect.objectContaining({ hint: { appAlias: 'shop', envAlias: 'staging' } })
     );
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('stops for the person when signing in again still allows no changes', async () => {
+    await save('revoked');
+    vi.mocked(authenticateCli).mockResolvedValue({
+      token: 'read-only',
+      login: {
+        appId: 'app-1',
+        appAlias: 'shop',
+        environments: [{ id: 'e1', alias: 'prod', access: 'read' }],
+      },
+    });
+    request.mockRejectedValueOnce(new StudioApiError('Invalid token', 401));
+    const session = await openEnvironment(options, 'write');
+    await expect(session.post('/api/cli/restart')).rejects.toThrow(
+      'The login for this app can only read prod. Run the command again, and on the sign-in page allow changes to prod.'
+    );
+    expect(request).toHaveBeenCalledTimes(1);
   });
 
   it("says why it signs in again: Studio's reason, such as access taken back", async () => {

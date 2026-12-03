@@ -10,7 +10,8 @@ import { describeDeployKind, resolveDeployKind } from './deployKind';
 import { getServices, readAppSpecFile, type AppSpec } from './appSpec';
 import { describeOtherHosts, describeTargetFlags, type CliTarget } from './deployTarget';
 import { isAgentShell, isCI } from './terminal';
-import { loginAllows, type AppRef } from './authCache';
+import type { AppRef, LoginAccess } from './authCache';
+import { ActionRequiredError } from './actionRequired';
 import {
   assertEnvTokenHost,
   resolveHost,
@@ -31,7 +32,14 @@ import { appRefFor } from './environmentSession';
 import { runDeploy, type StartedDeploy, type UploadKind } from './deployUpload';
 import { readSourceRevision } from './revision';
 import { followDeploy } from './deployStatus';
-import { signIn, signInAgain, SignInRequiredError } from './signIn';
+import {
+  describeMissingAccess,
+  hasPendingSignIn,
+  requireAccess,
+  signIn,
+  signInAgain,
+  SignInRequiredError,
+} from './signIn';
 
 /*
   `modelence deploy`: ship the current directory to a Modelence Cloud
@@ -163,11 +171,12 @@ export async function deploy(options: DeployOptions) {
       this environment (or only reads it). Sign in once more. The deploy
       itself is never repeated — an upload that failed authentication did
       not start anything, and a build already running is simply followed
-      again.
+      again. The app as the next run names it, so a sign-in left pending
+      here is the one that run collects.
     */
-    const renewSession = async (reason?: string) => {
-      session.token = await signInAgain(host, {
-        app: appId ? { appId } : app,
+    const renewSession = async ({ reason, access }: { reason?: string; access?: LoginAccess }) => {
+      const login = await signInAgain(host, {
+        app: app.appId || app.appAlias ? app : { appId },
         envAlias,
         canSignIn,
         reason,
@@ -175,6 +184,9 @@ export async function deploy(options: DeployOptions) {
           'CI deploys never sign in again in the browser. Set a MODELENCE_TOKEN that covers this environment. ' +
           'A deployment that already started keeps running; check the dashboard.',
       });
+      session.token = (
+        access ? requireAccess(login, envAlias, access, { canCreate: true }) : login
+      ).token;
     };
 
     const start = () =>
@@ -195,7 +207,10 @@ export async function deploy(options: DeployOptions) {
       if (!isUnauthorized(error)) {
         throw error;
       }
-      await renewSession(error instanceof Error ? error.message : undefined);
+      await renewSession({
+        reason: error instanceof Error ? error.message : undefined,
+        access: 'write',
+      });
       started = await start();
     }
     if (started.buildId) {
@@ -213,7 +228,8 @@ export async function deploy(options: DeployOptions) {
       }
       await followDeploy(
         session,
-        () => renewSession().catch((error: unknown) => explainRunningBuild(error, buildId, checks)),
+        () =>
+          renewSession({}).catch((error: unknown) => explainRunningBuild(error, buildId, checks)),
         started.environmentId,
         buildId
       );
@@ -245,49 +261,41 @@ async function stopWithEnvironmentChoice(
     throw new Error(`Pass --env <environment> to say where to deploy. ${NEVER_PICKS}`);
   }
   if (saved?.environments) {
-    throw new Error(describeEnvironmentChoice(saved.environments));
+    throw new ActionRequiredError(describeEnvironmentChoice(saved.environments));
   }
   if (!canSignIn) {
     throw new Error(nonInteractiveMessage(false, otherHosts));
   }
   const login = await signIn(host, { app, services });
-  throw new Error(describeEnvironmentChoice(login.environments));
+  throw new ActionRequiredError(describeEnvironmentChoice(login.environments));
 }
 
 /*
   The saved login when it was approved for changes to this environment;
   otherwise a sign-in, before anything is built, where the page offers to
-  add the environment (or create it) and allow changes there.
+  add the environment (or create it) and allow changes there. A sign-in an
+  earlier run left waiting for this target comes first: that run found the
+  saved login refused, and building with it again would only be refused.
 */
 async function ensureLogin(
   host: string,
   { app, envAlias, canSignIn, otherHosts, services }: LoginContext & { envAlias: string }
 ): Promise<ResolvedLogin> {
   const saved = await resolveLogin(host, app);
-  if (saved && loginCovers(saved, envAlias, 'write')) {
+  const covered = saved && loginCovers(saved, envAlias, 'write');
+  if (covered && !(canSignIn && (await hasPendingSignIn(host, { app, envAlias })))) {
     return saved;
   }
   if (!canSignIn) {
     throw new Error(nonInteractiveMessage(false, otherHosts));
   }
-  if (saved) {
-    process.stderr.write(`${describeMissingAccess(saved, envAlias)} Signing in again.\n`);
-  }
-  const login = await signIn(host, { app, envAlias, services });
-  if (!loginAllows(login.environments, envAlias, 'write')) {
-    throw new Error(
-      `${describeMissingAccess(login, envAlias)} Run the command again, and on the sign-in page ` +
-        `allow changes to ${envAlias}, or create it there.`
+  if (saved && !covered) {
+    process.stderr.write(
+      `${describeMissingAccess(saved.environments, envAlias)} Signing in again.\n`
     );
   }
-  return login;
-}
-
-function describeMissingAccess(login: ResolvedLogin, envAlias: string): string {
-  const readOnly = login.environments?.some((environment) => environment.alias === envAlias);
-  return readOnly
-    ? `The login for this app can only read ${envAlias}.`
-    : `The login for this app does not cover ${envAlias}.`;
+  const login = await signIn(host, { app, envAlias, services });
+  return requireAccess(login, envAlias, 'write', { canCreate: true });
 }
 
 function deployTarget(app: AppRef, appId: string | undefined, envAlias: string): CliTarget {
@@ -304,13 +312,14 @@ function deployTarget(app: AppRef, appId: string | undefined, envAlias: string):
 /*
   The login stopped working while a build runs. Running the same command
   again, as a sign-in normally asks, would start a second deploy of the same
-  code, so the message says to follow this one instead.
+  code, so the message says to follow this one instead. A stop for the
+  person, not a failure: the deploy goes on.
 */
 function explainRunningBuild(error: unknown, buildId: string, checks: string[]): never {
   if (!(error instanceof SignInRequiredError)) {
     throw error;
   }
-  throw new Error(
+  throw new ActionRequiredError(
     [
       `The deploy already started (build ${buildId}) and keeps running; do not deploy again.`,
       `Sign in at ${error.verificationUrl}, then:`,
