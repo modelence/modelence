@@ -164,6 +164,8 @@ startApp({
 
 Called when an existing account is about to sign in: after its credentials are checked, but before a session is started. Use it to block a login by policy, such as a locked or unpaid account, a tenant that must sign in through SSO, or an IP allowlist. Throw an error to reject the login. The thrown error is re-thrown to the caller, `onLoginError` fires, and no session is created.
 
+Throw a `ModelenceError`, such as `AuthError` or `ValidationError`, on every path. Its message is what the user sees. Any other error still blocks the login, but on password, magic link, one-time code and native (mobile) OAuth logins its raw message reaches the client as a 500 error, so it may expose internals.
+
 It runs for password, magic link, one-time code and OAuth logins. It runs only once the credentials are valid, so a wrong password, an unverified email (when verification is required) or a disabled account never reaches it. New accounts are signups, not logins: gate them with [`onBeforeSignup`](#onbeforesignup).
 
 ```typescript
@@ -185,9 +187,9 @@ How a rejection reaches the user depends on the provider:
 
 - **Password, magic link and one-time code:** the thrown error is returned to the client like any other login error. A rejected magic link or one-time code is not used up, so the user can try it again; each try still counts toward the magic link rate limits.
 - **OAuth:** throw a `ModelenceError` such as `ValidationError` or `AuthError` to show the user your message. It is delivered like any other OAuth error, with the error's own `status` and the `login_rejected` [error code](#oautherrorredirecturl). Any other error still blocks the login but is reported as a generic failure, since its message may expose internals. A rejected OAuth login doesn't backfill the profile, and with `oauthAccountLinking: 'auto'` it doesn't link the provider to the account.
-- **Native (mobile) OAuth:** the hook runs when the app redeems its sign-in code, where the session is created, and not at the provider callback. A rejection is returned to the app as the redemption call's error, like a password login, and the code is used up, so the user starts a new sign-in. Because the callback has already run, a rejected native login may still have backfilled the profile and, with `oauthAccountLinking: 'auto'`, linked the provider.
+- **Native (mobile) OAuth:** the hook runs when the app redeems its sign-in code, where the session is created, and not at the provider callback. A rejection is returned to the app as the redemption call's error, like a password login, and the code is used up, so the user starts a new sign-in. The callback writes nothing to an existing account: the profile backfill and, with `oauthAccountLinking: 'auto'`, the provider link are applied only once the hook passes. An account the callback has just created is a signup, so the hook doesn't run when the app redeems its code.
 
-`user` is the account as stored before this login. On a web OAuth login, profile fields that the login would backfill, and a provider that an auto-link would attach, are not on it yet. On a native login they are, since the callback has already written them.
+`user` is the account as stored before this login: profile fields that an OAuth login would backfill, and a provider that an auto-link would attach, are not on it yet.
 
 **Props:**
 

@@ -670,6 +670,47 @@ describe('auth/session', () => {
       expect(await consumeOAuthExchangeCode('auth-token', 'right-verifier')).toEqual({
         userId: 'user-id',
         provider: 'google',
+        isSignup: false,
+      });
+    });
+
+    test('issue stores a signup flag and the deferred login writes', async () => {
+      await issueOAuthExchangeCode('user-id', 'google', 'right-verifier', {
+        isSignup: true,
+        pendingLogin: { linkProviderId: 'google-id', firstName: 'Ada' },
+      });
+
+      expect(insertMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          isSignup: true,
+          pendingLogin: { linkProviderId: 'google-id', firstName: 'Ada' },
+        })
+      );
+    });
+
+    test('issue leaves both out of a plain login', async () => {
+      await issueOAuthExchangeCode('user-id', 'google', 'right-verifier');
+
+      const stored = insertMock.mock.calls[0][0];
+      expect(stored).not.toHaveProperty('isSignup');
+      expect(stored).not.toHaveProperty('pendingLogin');
+    });
+
+    test('consume returns the signup flag and the deferred login writes', async () => {
+      findOneAndDeleteMock.mockResolvedValue({
+        userId: 'user-id',
+        provider: 'google',
+        codeChallenge: 'hashed-right-verifier',
+        isSignup: true,
+        pendingLogin: { linkProviderId: 'google-id' },
+        expiresAt: new Date(Date.now() + 60_000),
+      } as never);
+
+      expect(await consumeOAuthExchangeCode('auth-token', 'right-verifier')).toEqual({
+        userId: 'user-id',
+        provider: 'google',
+        isSignup: true,
+        pendingLogin: { linkProviderId: 'google-id' },
       });
     });
 
@@ -715,7 +756,8 @@ describe('auth/session', () => {
       const result = await consumeOAuthExchangeCode('auth-token', 'right-verifier');
 
       expect(findOneAndDeleteMock).toHaveBeenCalledWith({ code: 'hashed-auth-token' });
-      expect(result).toEqual({ userId: 'user-id', provider: 'github' });
+      // A code with no signup flag, as minted before the flag existed, is a login.
+      expect(result).toEqual({ userId: 'user-id', provider: 'github', isSignup: false });
     });
 
     test('consume returns null for an unknown or already-redeemed code', async () => {

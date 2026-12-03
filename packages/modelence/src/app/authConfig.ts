@@ -165,10 +165,9 @@ export type BeforeSignupProps = {
  */
 export type BeforeLoginProps = {
   /**
-   * The existing account about to be signed in, as stored before this login.
-   * On a web OAuth login, profile fields the login would backfill, and a
-   * provider an auto-link would attach, are not on it yet. On a native (mobile)
-   * OAuth login they are, since the callback has already written them.
+   * The existing account about to be signed in, as stored before this login:
+   * profile fields an OAuth login would backfill, and a provider an auto-link
+   * would attach, are not on it yet.
    */
   user: User;
   /** Provider used for this login. */
@@ -298,13 +297,18 @@ export type AuthConfig = {
    * account never reaches it. New accounts are not logins: gate them with
    * {@link AuthConfig.onBeforeSignup}.
    *
-   * On an OAuth login, throw a `ModelenceError` such as `ValidationError` to
-   * show the user the message, delivered as an OAuth error with the error's
-   * own `status` and the `login_rejected` code. Any other error still blocks
-   * the login but is reported as a generic failure, since its message may
-   * expose internals. A native (mobile) OAuth login is checked when the app
-   * redeems its sign-in code, where its session is created, and a rejection is
-   * returned to the app as that call's error.
+   * Throw a `ModelenceError` such as `AuthError` or `ValidationError`: its
+   * message is what the user sees. Any other error still blocks the login, but
+   * on a method-based login (password, magic link, one-time code, native OAuth
+   * code redemption) its raw message reaches the client as a 500.
+   *
+   * On a web OAuth login, a `ModelenceError` is delivered as an OAuth error
+   * with its own `status` and the `login_rejected` code; any other error is
+   * reported as a generic failure. A native (mobile) OAuth login is checked
+   * when the app redeems its sign-in code, where its session is created, and a
+   * rejection is returned to the app as that call's error. The callback leaves
+   * the profile backfill and an auto-link to redemption, so a rejected login
+   * writes nothing, and a new account's first redemption is not checked.
    *
    * @example
    * ```typescript

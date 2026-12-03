@@ -1632,13 +1632,15 @@ describe('auth/providers/oauthCommon', () => {
         expect(reportedErrorCode(response)).toBe('email_exists');
       });
 
-      test('email_exists when the auto-link update matches no user', async () => {
+      // A mobile callback writes nothing, so it checks the link it would make
+      // before handing it to redemption.
+      test('email_exists when the provider is linked to a different account', async () => {
         mockUsersFindOne.mockResolvedValueOnce(null as never).mockResolvedValueOnce({
           _id: new ObjectId(),
           status: 'active',
           emails: [{ address: 'user@example.com', verified: true }],
+          authMethods: { google: { id: 'another-google-id' } },
         } as never);
-        mockUsersUpdateOne.mockResolvedValue({ matchedCount: 0 } as never);
         mockGetAuthConfig.mockReturnValue({ ...authConfig, oauthAccountLinking: 'auto' });
         const response = mobileRes();
 
