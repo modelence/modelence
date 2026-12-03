@@ -1095,6 +1095,92 @@ describe('auth/magicLink', () => {
         );
       });
 
+      describe('onBeforeLogin', () => {
+        const email = 'user@example.com';
+
+        const setupExistingLogin = (verified: boolean) => {
+          const tokenDoc = createMockToken({ email });
+          mockTokensFindOne.mockResolvedValue(tokenDoc);
+          mockTokensFindOneAndDelete.mockResolvedValue(tokenDoc);
+          const userDoc = createMockUser({ emails: [{ address: email, verified }] });
+          mockUsersFindOne.mockResolvedValue(userDoc);
+          mockUsersFindOneAndUpsert.mockResolvedValue({ doc: userDoc, isNew: false } as never);
+          return { tokenDoc, userDoc };
+        };
+
+        test('runs with the existing user before the session starts', async () => {
+          const onBeforeLogin = vi.fn();
+          mockGetAuthConfig.mockReturnValue({
+            magicLink: { enabled: true, allowSignup: true },
+            onBeforeLogin,
+          });
+          const { userDoc } = setupExistingLogin(true);
+          const { context } = createLoginContext({ cookieToken: 'raw-token' });
+
+          await handleLoginWithMagicLink({}, context);
+
+          expect(onBeforeLogin).toHaveBeenCalledWith({
+            provider: 'magicLink',
+            user: userDoc,
+            connectionInfo: context.connectionInfo,
+          });
+          expect(onBeforeLogin.mock.invocationCallOrder[0]).toBeLessThan(
+            mockStartUserSession.mock.invocationCallOrder[0]
+          );
+        });
+
+        test('a throwing hook restores the token, writes nothing and fires onLoginError', async () => {
+          const rejection = new Error('Your account is locked');
+          const onBeforeLogin = vi.fn().mockRejectedValue(rejection);
+          const onLoginError = vi.fn();
+          const onAfterLogin = vi.fn();
+          const onAfterEmailVerification = vi.fn();
+          mockGetAuthConfig.mockReturnValue({
+            magicLink: { enabled: true, allowSignup: true },
+            onBeforeLogin,
+            onLoginError,
+            onAfterLogin,
+            onAfterEmailVerification,
+          });
+          // Unverified, so an approved login would also claim the email: a veto
+          // must stop before that write.
+          const { tokenDoc } = setupExistingLogin(false);
+          const { context } = createLoginContext({ cookieToken: 'raw-token' });
+
+          await expect(handleLoginWithMagicLink({}, context)).rejects.toBe(rejection);
+
+          expect(mockTokensInsertOne).toHaveBeenCalledWith(tokenDoc);
+          expect(mockUsersFindOneAndUpdate).not.toHaveBeenCalled();
+          expect(mockStartUserSession).not.toHaveBeenCalled();
+          expect(onAfterLogin).not.toHaveBeenCalled();
+          expect(onAfterEmailVerification).not.toHaveBeenCalled();
+          expect(onLoginError).toHaveBeenCalledWith(
+            expect.objectContaining({ provider: 'magicLink', error: rejection })
+          );
+        });
+
+        test('is not called for a new account', async () => {
+          const onBeforeLogin = vi.fn();
+          mockGetAuthConfig.mockReturnValue({
+            magicLink: { enabled: true, allowSignup: true },
+            onBeforeLogin,
+          });
+          const tokenDoc = createMockToken({ email });
+          mockTokensFindOne.mockResolvedValue(tokenDoc);
+          mockTokensFindOneAndDelete.mockResolvedValue(tokenDoc);
+          mockUsersFindOne.mockResolvedValue(null);
+          mockUsersFindOneAndUpsert.mockResolvedValue({
+            doc: createMockUser({ emails: [{ address: email, verified: true }] }),
+            isNew: true,
+          } as never);
+          const { context } = createLoginContext({ cookieToken: 'raw-token' });
+
+          await handleLoginWithMagicLink({}, context);
+
+          expect(onBeforeLogin).not.toHaveBeenCalled();
+        });
+      });
+
       test('aborts without logging in when the token was already claimed (double-spend)', async () => {
         const email = 'user@example.com';
         const tokenDoc = createMockToken({ email });

@@ -157,6 +157,7 @@ export type OAuthErrorCode =
   | 'link_failed'
   | 'not_signed_in'
   | 'signup_rejected'
+  | 'login_rejected'
   | 'oauth_failed';
 
 /*
@@ -281,6 +282,50 @@ export async function authenticateUser(
   res.redirect('/');
 }
 
+/**
+ * Runs the app's `onBeforeLogin` veto before anything is written or a session
+ * exists. A veto is an expected outcome, so it is answered here with the hook's
+ * own message and reported to the login error hooks; left to propagate, the
+ * provider callback would report it as a generic 500.
+ *
+ * Only a `ModelenceError` counts as a veto. Anything else is the hook failing,
+ * so it propagates to the caller, which reports it and lets the callback answer
+ * generically.
+ *
+ * Runs on mobile too: the callback is where the account is decided, and a
+ * vetoed login must not be handed an exchange code at all.
+ *
+ * Returns `false` when the login was rejected and the response has been sent.
+ */
+async function passesBeforeLogin(
+  res: Response,
+  user: User,
+  provider: OAuthProvider,
+  session: Session | null,
+  connectionInfo: ConnectionInfo,
+  outcome: OAuthOutcome
+): Promise<boolean> {
+  const authConfig = getAuthConfig();
+
+  try {
+    await authConfig.onBeforeLogin?.({ provider, user, connectionInfo });
+    return true;
+  } catch (error) {
+    if (!(error instanceof ModelenceError)) {
+      throw error;
+    }
+
+    fireAuthHook('login.onError', () => authConfig.login?.onError?.(error));
+    fireAuthHook('onLoginError', () =>
+      authConfig.onLoginError?.({ provider, error, session, connectionInfo })
+    );
+    // Same status a method call would answer with, so a hook behaves the same
+    // on every login path.
+    sendOAuthError(res, error.status, error.message, outcome, 'login_rejected');
+    return false;
+  }
+}
+
 async function handleExistingProviderLogin(
   res: Response,
   userData: OAuthUserData,
@@ -294,6 +339,19 @@ async function handleExistingProviderLogin(
   try {
     if (existingUser.status === 'disabled' || existingUser.status === 'deleted') {
       sendOAuthError(res, 400, 'User account is not active.', outcome, 'account_inactive');
+      return;
+    }
+
+    if (
+      !(await passesBeforeLogin(
+        res,
+        existingUser,
+        userData.providerName,
+        session,
+        connectionInfo,
+        outcome
+      ))
+    ) {
       return;
     }
 
@@ -381,6 +439,20 @@ async function handleExistingEmailLogin(
     }
 
     try {
+      // Before the link below, so a vetoed login doesn't attach the provider.
+      if (
+        !(await passesBeforeLogin(
+          res,
+          existingUserByEmail,
+          userData.providerName,
+          session,
+          connectionInfo,
+          outcome
+        ))
+      ) {
+        return;
+      }
+
       // Build profile fields to backfill from provider data if missing
       const profileUpdate: Partial<Pick<OAuthUserData, 'firstName' | 'lastName' | 'avatarUrl'>> = {
         ...(existingUserByEmail.firstName === undefined &&

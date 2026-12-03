@@ -372,6 +372,158 @@ describe('auth/providers/oauthCommon', () => {
       });
     });
 
+    describe('onBeforeLogin', () => {
+      const userData = {
+        id: 'provider-id',
+        email: 'user@example.com',
+        emailVerified: true,
+        providerName: 'google' as const,
+      };
+      const linkedUser = {
+        _id: new ObjectId(),
+        handle: 'demo',
+        status: 'active',
+        firstName: 'Existing',
+        lastName: 'User',
+        avatarUrl: 'https://existing-pic.com',
+      };
+
+      test('runs with the linked user before the session is created', async () => {
+        const onBeforeLogin = vi.fn().mockResolvedValue(undefined);
+        mockGetAuthConfig.mockReturnValue({ ...authConfig, onBeforeLogin });
+        mockUsersFindOne.mockResolvedValueOnce(linkedUser as never);
+
+        await moduleExports.handleOAuthUserAuthentication(req, res, userData);
+
+        expect(onBeforeLogin).toHaveBeenCalledWith({
+          provider: 'google',
+          user: linkedUser,
+          connectionInfo: { ip: '1.1.1.1' },
+        });
+        expect(onBeforeLogin.mock.invocationCallOrder[0]).toBeLessThan(
+          mockCreateSession.mock.invocationCallOrder[0]
+        );
+      });
+
+      test('a rejecting hook creates no session and reports the message', async () => {
+        const rejection = new ValidationError('Use your company SSO to sign in');
+        const onBeforeLogin = vi.fn().mockRejectedValue(rejection);
+        mockGetAuthConfig.mockReturnValue({ ...authConfig, onBeforeLogin });
+        mockUsersFindOne.mockResolvedValueOnce({ ...linkedUser, firstName: undefined } as never);
+
+        await moduleExports.handleOAuthUserAuthentication(req, res, {
+          ...userData,
+          firstName: 'New',
+        });
+
+        expect(mockCreateSession).not.toHaveBeenCalled();
+        // Vetoed before the profile backfill, so nothing is written.
+        expect(mockUsersUpdateOne).not.toHaveBeenCalled();
+        expect(authConfig.onAfterLogin).not.toHaveBeenCalled();
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith({ error: 'Use your company SSO to sign in' });
+        expect(authConfig.onLoginError).toHaveBeenCalledTimes(1);
+        expect(authConfig.onLoginError).toHaveBeenCalledWith(
+          expect.objectContaining({ provider: 'google', error: rejection })
+        );
+        expect(authConfig.login.onError).toHaveBeenCalledWith(rejection);
+      });
+
+      test('a rejecting hook reaches a mobile app as login_rejected without minting a code', async () => {
+        const onBeforeLogin = vi
+          .fn()
+          .mockRejectedValue(new ValidationError('Use your company SSO to sign in'));
+        mockGetAuthConfig.mockReturnValue({ ...authConfig, onBeforeLogin });
+        mockUsersFindOne.mockResolvedValueOnce(linkedUser as never);
+        const mobileRes = { ...res, set: vi.fn() } as unknown as Response;
+
+        await moduleExports.handleOAuthUserAuthentication(req, mobileRes, userData, {
+          platform: 'mobile',
+          redirectUri: 'myapp://auth',
+          codeChallenge: 'challenge',
+        });
+
+        const redirectUrl = new URL(
+          vi.mocked(mobileRes.redirect).mock.calls[0][0] as unknown as string
+        );
+        expect(redirectUrl.searchParams.get('errorCode')).toBe('login_rejected');
+        expect(redirectUrl.searchParams.get('error')).toBe('Use your company SSO to sign in');
+        expect(mockIssueOAuthExchangeCode).not.toHaveBeenCalled();
+      });
+
+      test('an unexpected hook failure blocks the login and propagates to the callback', async () => {
+        const failure = new Error('connect ECONNREFUSED 10.0.0.5:27017');
+        const onBeforeLogin = vi.fn().mockRejectedValue(failure);
+        mockGetAuthConfig.mockReturnValue({ ...authConfig, onBeforeLogin });
+        mockUsersFindOne.mockResolvedValueOnce(linkedUser as never);
+
+        await expect(moduleExports.handleOAuthUserAuthentication(req, res, userData)).rejects.toBe(
+          failure
+        );
+
+        expect(mockCreateSession).not.toHaveBeenCalled();
+        expect(res.json).not.toHaveBeenCalled();
+        expect(authConfig.onLoginError).toHaveBeenCalledTimes(1);
+        expect(authConfig.onLoginError).toHaveBeenCalledWith(
+          expect.objectContaining({ provider: 'google', error: failure })
+        );
+      });
+
+      test('a rejecting hook stops an auto-link before the provider is linked', async () => {
+        const existingUser = {
+          _id: new ObjectId(),
+          handle: 'user',
+          status: 'active',
+          emails: [{ address: 'user@example.com', verified: true }],
+        };
+        const onBeforeLogin = vi
+          .fn()
+          .mockRejectedValue(new ValidationError('Use your company SSO to sign in'));
+        mockGetAuthConfig.mockReturnValue({
+          ...authConfig,
+          oauthAccountLinking: 'auto',
+          onBeforeLogin,
+        });
+        mockUsersFindOne
+          .mockResolvedValueOnce(null as never)
+          .mockResolvedValueOnce(existingUser as never);
+
+        await moduleExports.handleOAuthUserAuthentication(req, res, userData);
+
+        expect(onBeforeLogin).toHaveBeenCalledWith({
+          provider: 'google',
+          user: existingUser,
+          connectionInfo: { ip: '1.1.1.1' },
+        });
+        expect(mockUsersUpdateOne).not.toHaveBeenCalled();
+        expect(mockCreateSession).not.toHaveBeenCalled();
+        expect(res.json).toHaveBeenCalledWith({ error: 'Use your company SSO to sign in' });
+        expect(authConfig.onLoginError).toHaveBeenCalledTimes(1);
+      });
+
+      test('is not called for a new account', async () => {
+        const onBeforeLogin = vi.fn();
+        mockGetAuthConfig.mockReturnValue({ ...authConfig, onBeforeLogin });
+        mockUsersFindOne.mockResolvedValueOnce(null as never).mockResolvedValueOnce(null as never);
+        mockUsersInsertOne.mockResolvedValue({ insertedId: new ObjectId() } as never);
+
+        await moduleExports.handleOAuthUserAuthentication(req, res, userData);
+
+        expect(mockUsersInsertOne).toHaveBeenCalled();
+        expect(onBeforeLogin).not.toHaveBeenCalled();
+      });
+
+      test('is not called for an inactive account', async () => {
+        const onBeforeLogin = vi.fn();
+        mockGetAuthConfig.mockReturnValue({ ...authConfig, onBeforeLogin });
+        mockUsersFindOne.mockResolvedValueOnce({ ...linkedUser, status: 'disabled' } as never);
+
+        await moduleExports.handleOAuthUserAuthentication(req, res, userData);
+
+        expect(onBeforeLogin).not.toHaveBeenCalled();
+      });
+    });
+
     describe('Flow: Missing Data Validation', () => {
       test('returns error when provider does not supply email', async () => {
         mockUsersFindOne.mockResolvedValueOnce(null as never);

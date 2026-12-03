@@ -157,6 +157,25 @@ export type BeforeSignupProps = {
 };
 
 /**
+ * Props passed to {@link AuthConfig.onBeforeLogin}.
+ *
+ * The hook fires once the credentials have been checked, but before a session
+ * is started for the user. Throwing aborts the login: `onLoginError` fires,
+ * and no session is created.
+ */
+export type BeforeLoginProps = {
+  /**
+   * The existing account about to be signed in, as stored before this login.
+   * Profile fields an OAuth login would backfill, and a provider an OAuth
+   * auto-link would attach, are not on it yet.
+   */
+  user: User;
+  /** Provider used for this login. */
+  provider: AuthProvider;
+  connectionInfo: ConnectionInfo;
+};
+
+/**
  * Callback options for authentication operations
  */
 export type AuthOption = {
@@ -175,8 +194,8 @@ export type AuthOption = {
  * callbacks) may be async, but they are not awaited: don't rely on one
  * finishing before the client gets its response. A hook that throws or rejects
  * is logged as `Error in <hook> hook:` and does not change the response.
- * `onBeforeSignup` is the exception: it is awaited, and throwing from it aborts
- * the signup.
+ * `onBeforeSignup` and `onBeforeLogin` are the exceptions: they are awaited,
+ * and throwing from one aborts the signup or login.
  *
  * @example
  * ```typescript
@@ -263,6 +282,42 @@ export type AuthConfig = {
    * May be async.
    */
   validateProfileUpdate?: (props: UpdateProfileProps) => void | Promise<void>;
+
+  /**
+   * Hook fired when an existing account is about to sign in: after its
+   * credentials are checked, but before a session is started. Throwing aborts
+   * the login — the thrown error is re-thrown to the caller and `onLoginError`
+   * fires. Receives `{ user, provider, connectionInfo }`.
+   *
+   * Use it to block a login by policy: a locked or unpaid account, a tenant
+   * that requires SSO, an IP allowlist.
+   *
+   * Runs for password, magic link, one-time code and OAuth logins. It runs
+   * only once the credentials are valid, so a wrong password or a disabled
+   * account never reaches it. New accounts are not logins: gate them with
+   * {@link AuthConfig.onBeforeSignup}.
+   *
+   * On an OAuth login, throw a `ModelenceError` such as `ValidationError` to
+   * show the user the message, delivered as an OAuth error with the error's
+   * own `status` and the `login_rejected` code. Any other error still blocks
+   * the login but is reported as a generic failure, since its message may
+   * expose internals. A native (mobile) OAuth login is checked at the provider
+   * callback, before the app is handed a code to redeem.
+   *
+   * @example
+   * ```typescript
+   * startApp({
+   *   auth: {
+   *     onBeforeLogin: async ({ user }) => {
+   *       if (await isLocked(user._id)) {
+   *         throw new AuthError('Your account is locked');
+   *       }
+   *     },
+   *   },
+   * });
+   * ```
+   */
+  onBeforeLogin?: (props: BeforeLoginProps) => void | Promise<void>;
 
   /**
    * Fires after a successful login (email/password or OAuth) once the session
