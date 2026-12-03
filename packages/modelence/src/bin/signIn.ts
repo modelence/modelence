@@ -17,6 +17,7 @@ import {
   type CachedLogin,
   type LoginAccess,
   type LoginEnvironment,
+  type PendingSignIn,
 } from './authCache';
 import { ActionRequiredError } from './actionRequired';
 import { canWaitForSignIn } from './terminal';
@@ -84,12 +85,13 @@ export async function signIn(
     return await saveLogin(host, app, await authenticateCli(host, options));
   }
 
-  const key = pendingSignInKey(process.cwd(), app, envAlias);
-  const pending = await readPendingSignIn(host, key);
-  if (pending) {
+  const found = await findPendingSignIn(host, app, envAlias);
+  const pending = found?.pending;
+  if (found && pending) {
+    // undefined: the code expired, so a new link is started below.
     const auth = await pollPending(host, pending.code, pending.codeVerifier);
     if (auth) {
-      await clearPendingSignIn(host, key);
+      await clearPendingSignIn(host, found.key);
       return await saveLogin(host, app, auth);
     }
     if (auth === null) {
@@ -99,7 +101,7 @@ export async function signIn(
   }
 
   const started = await startSignIn(host, options);
-  await writePendingSignIn(host, key, {
+  await writePendingSignIn(host, pendingSignInKey(process.cwd(), app, envAlias), {
     ...started,
     expiresAt: new Date(Date.now() + PENDING_SIGN_IN_MS).toISOString(),
   });
@@ -107,19 +109,27 @@ export async function signIn(
 }
 
 /*
-  Whether this project left a sign-in for this app and environment waiting
-  in an agent's shell. One is only started when the saved login was refused
-  or didn't cover the environment, so the next run goes to that sign-in
-  first instead of building with the old login and being refused again.
+  The sign-in this project left waiting for this app and environment, or
+  else one started without an environment (a deploy that listed the app's
+  environments): its page preselected none, so it is good for any of them.
+  One started for another environment never is (see pendingSignInKey).
 */
-export async function hasPendingSignIn(
+async function findPendingSignIn(
   host: string,
-  { app, envAlias }: SignInRequest
-): Promise<boolean> {
-  if (canWaitForSignIn()) {
-    return false;
+  app: AppRef,
+  envAlias: string | undefined
+): Promise<{ key: string; pending: PendingSignIn } | null> {
+  const keys = [pendingSignInKey(process.cwd(), app, envAlias)];
+  if (envAlias) {
+    keys.push(pendingSignInKey(process.cwd(), app));
   }
-  return Boolean(await readPendingSignIn(host, pendingSignInKey(process.cwd(), app, envAlias)));
+  for (const key of keys) {
+    const pending = await readPendingSignIn(host, key);
+    if (pending) {
+      return { key, pending };
+    }
+  }
+  return null;
 }
 
 export function describeMissingAccess(

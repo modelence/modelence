@@ -8,7 +8,7 @@ import {
 } from './deploySession';
 import { describeOtherHosts, resolveTargetFromOptions, type NamedTarget } from './deployTarget';
 import { otherAppHosts, projectForHost, readProject, type HostProject } from './project';
-import { hasPendingSignIn, requireAccess, signIn, signInAgain } from './signIn';
+import { requireAccess, signIn, signInAgain } from './signIn';
 import { StudioApiError, studioRequest } from './studioApi';
 import { isCI } from './terminal';
 
@@ -79,9 +79,12 @@ export async function openEnvironment(
   const canSignIn = !isCI() && !process.env.MODELENCE_TOKEN;
   const saved = await resolveLogin(host, app);
   const covered = saved && loginCovers(saved, envAlias, access);
-  // A sign-in an earlier run left waiting here comes first (see ensureLogin in deploy.ts).
-  const pending = canSignIn && (await hasPendingSignIn(host, { app, envAlias }));
-  let token = covered && !pending ? saved.token : null;
+  /*
+    A saved login that allows this is used even with a sign-in left waiting
+    (one started by a command that needed more). If Studio refuses it, the
+    request below signs in again, which collects that sign-in.
+  */
+  let token = covered ? saved.token : null;
   if (!token) {
     if (!canSignIn) {
       throw new Error('CI runs never open the browser to sign in. Set MODELENCE_TOKEN.');

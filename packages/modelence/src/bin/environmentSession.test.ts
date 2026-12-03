@@ -2,19 +2,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { authenticateCli } from './auth';
+import { authenticateCli, pollForToken, startSignIn } from './auth';
 import { readLogin, writeLogin } from './authCache';
 import { openEnvironment, resolveEnvironmentTarget } from './environmentSession';
 import { ActionRequiredError } from './actionRequired';
+import { SignInRequiredError } from './signIn';
+import { canWaitForSignIn } from './terminal';
 import { StudioApiError, studioRequest } from './studioApi';
 
 vi.mock('./auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./auth')>()),
   authenticateCli: vi.fn(),
+  startSignIn: vi.fn(),
+  pollForToken: vi.fn(),
 }));
 vi.mock('./terminal', () => ({
   isCI: () => Boolean(process.env.CI),
-  canWaitForSignIn: () => true,
+  canWaitForSignIn: vi.fn(),
 }));
 vi.mock('./studioApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./studioApi')>()),
@@ -36,6 +40,7 @@ beforeEach(async () => {
   vi.stubEnv('CI', '');
   vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
   request.mockResolvedValue({ ok: true });
+  vi.mocked(canWaitForSignIn).mockReturnValue(true);
   vi.mocked(authenticateCli).mockResolvedValue({
     token: 'fresh',
     login: {
@@ -199,6 +204,32 @@ describe('openEnvironment', () => {
       'The login for this app can only read prod. Run the command again, and on the sign-in page allow changes to prod.'
     );
     expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  // In an agent's shell: `env set` left a sign-in waiting to allow changes.
+  it('reads with the saved login while a sign-in for changes waits', async () => {
+    await save('read-only', 'read');
+    vi.mocked(canWaitForSignIn).mockReturnValue(false);
+    vi.mocked(startSignIn).mockResolvedValue({ code: 'C', verificationUrl: 'https://link' });
+    await expect(openEnvironment(options, 'write')).rejects.toBeInstanceOf(SignInRequiredError);
+
+    const session = await openEnvironment(options);
+    await session.get('/api/cli/status');
+    expect(usedToken()).toBe('read-only');
+    expect(pollForToken).not.toHaveBeenCalled();
+
+    vi.mocked(pollForToken).mockResolvedValue({
+      token: 'fresh',
+      login: {
+        appId: 'app-1',
+        appAlias: 'shop',
+        environments: [{ id: 'e1', alias: 'prod', access: 'write' }],
+      },
+    });
+    const writer = await openEnvironment(options, 'write');
+    await writer.post('/api/cli/restart');
+    expect(usedToken(1)).toBe('fresh');
+    expect(startSignIn).toHaveBeenCalledTimes(1);
   });
 
   it("says why it signs in again: Studio's reason, such as access taken back", async () => {

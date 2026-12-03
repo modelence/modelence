@@ -34,7 +34,6 @@ import { readSourceRevision } from './revision';
 import { followDeploy } from './deployStatus';
 import {
   describeMissingAccess,
-  hasPendingSignIn,
   requireAccess,
   signIn,
   signInAgain,
@@ -300,9 +299,9 @@ async function stopWithEnvironmentChoice(
 /*
   The saved login when it was approved for changes to this environment;
   otherwise a sign-in, before anything is built, where the page offers to
-  add the environment (or create it) and allow changes there. A sign-in an
-  earlier run left waiting for this target comes first: that run found the
-  saved login refused, and building with it again would only be refused.
+  add the environment (or create it) and allow changes there. A saved
+  login Studio no longer accepts is found out by prepareUpload, still
+  before the build, which then collects a sign-in left waiting.
 */
 async function ensureLogin(
   host: string,
@@ -310,7 +309,7 @@ async function ensureLogin(
 ): Promise<ResolvedLogin> {
   const saved = await resolveLogin(host, app);
   const covered = saved && loginCovers(saved, envAlias, 'write');
-  if (covered && !(canSignIn && (await hasPendingSignIn(host, { app, envAlias })))) {
+  if (covered) {
     return saved;
   }
   if (!canSignIn) {

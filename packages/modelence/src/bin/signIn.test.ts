@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { authenticateCli, DeadCodeError, pollForToken, startSignIn } from './auth';
 import { pendingSignInKey, readLogin, readPendingSignIn } from './authCache';
 import { ActionRequiredError } from './actionRequired';
-import { hasPendingSignIn, requireAccess, signIn, SignInRequiredError } from './signIn';
+import { requireAccess, signIn, SignInRequiredError } from './signIn';
 import { canWaitForSignIn } from './terminal';
 
 vi.mock('./auth', async (importOriginal) => ({
@@ -150,8 +150,28 @@ describe('in an agent shell', () => {
       'Nobody is watching this terminal'
     );
     expect(pollForToken).not.toHaveBeenCalled();
-    expect(await hasPendingSignIn(host, { app, envAlias: 'staging' })).toBe(true);
-    expect(await hasPendingSignIn(host, { app, envAlias: 'preview' })).toBe(false);
+    expect(await pendingHere('staging')).not.toBeNull();
+  });
+
+  // A deploy without --env signed in to list the environments; its page preselected none.
+  it('collects a sign-in started without an environment for a named one', async () => {
+    await signIn(host, { app }).catch(() => null);
+    vi.mocked(pollForToken).mockResolvedValue(approved);
+    await expect(signIn(host, { app, envAlias: 'staging' })).resolves.toMatchObject({
+      token: 'tok',
+    });
+    expect(startSignIn).toHaveBeenCalledTimes(1);
+    expect(await pendingHere()).toBeNull();
+  });
+
+  it('shows the link started without an environment again while it waits', async () => {
+    await signIn(host, { app }).catch(() => null);
+    vi.mocked(pollForToken).mockResolvedValue(null);
+    await expect(signIn(host, { app, envAlias: 'staging' })).rejects.toThrow(
+      `Still waiting for the sign-in at ${url}`
+    );
+    expect(startSignIn).toHaveBeenCalledTimes(1);
+    expect(await pendingHere('staging')).toBeNull();
   });
 
   it('passes on other errors, keeping the sign-in for the next run', async () => {
@@ -159,16 +179,6 @@ describe('in an agent shell', () => {
     vi.mocked(pollForToken).mockRejectedValue(new TypeError('fetch failed'));
     await expect(signIn(host, { app })).rejects.toThrow('fetch failed');
     expect(await pendingHere()).not.toBeNull();
-  });
-});
-
-describe('hasPendingSignIn', () => {
-  // With a person at the terminal, nothing is left pending.
-  it('is false where the command waits for the sign-in', async () => {
-    vi.mocked(canWaitForSignIn).mockReturnValue(false);
-    await signIn(host, { app, envAlias: 'prod' }).catch(() => null);
-    vi.mocked(canWaitForSignIn).mockReturnValue(true);
-    expect(await hasPendingSignIn(host, { app, envAlias: 'prod' })).toBe(false);
   });
 });
 

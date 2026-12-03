@@ -680,7 +680,7 @@ describe('deploy target and login', () => {
   });
 
   // The last run found the saved login refused and left a sign-in waiting.
-  it('collects a sign-in left pending before using the refused login again', async () => {
+  it('collects a sign-in left pending once Studio refuses the login again, before building', async () => {
     await saveProject('app-id');
     await saveLogin('stale');
     vi.mocked(canWaitForSignIn).mockReturnValue(false);
@@ -698,7 +698,13 @@ describe('deploy target and login', () => {
 
     vi.mocked(pollForToken).mockResolvedValue(signedIn('fresh'));
     await deploy({ host: options.host, env: 'prod' });
-    expect(uploads().map(([, , args]) => args?.token)).toEqual(['stale', 'fresh', 'fresh']);
+    expect(uploads().map(([, , args]) => args?.token)).toEqual([
+      'stale',
+      'stale',
+      'fresh',
+      'fresh',
+    ]);
+    expect(startSignIn).toHaveBeenCalledTimes(1);
   });
 
   it('stops for the person when signing in again still allows no changes', async () => {
