@@ -362,15 +362,37 @@ describe('data/store', () => {
         { key: { a: 1 }, unique: false },
         { key: { b: 1 }, hidden: false },
         { key: { c: 1 }, collation: { locale: 'simple' } },
-        { key: { d: 1 }, sparse: false },
       ],
     });
-    // listIndexes leaves out unique: false, hidden: false, sparse: false and a simple collation
+    // listIndexes leaves out unique: false, hidden: false and a simple collation
     const collectionMock = createListingMock([
       { name: '_modelence_a_1', key: { a: 1 } },
       { name: '_modelence_b_1', key: { b: 1 } },
       { name: '_modelence_c_1', key: { c: 1 } },
-      { name: '_modelence_d_1', key: { d: 1 } },
+    ]);
+    (store as unknown as { collection: typeof collectionMock }).collection = collectionMock;
+
+    await store.createIndexes();
+
+    expect(collectionMock.dropIndex).not.toHaveBeenCalled();
+    expect(collectionMock.createIndexes).not.toHaveBeenCalled();
+  });
+
+  test('createIndexes treats sparse: false and omitted sparse as equivalent in both directions', async () => {
+    const store = createStore({
+      indexes: [
+        // Case 1: existing non-sparse index built without sparse; declaration gains sparse: false
+        { key: { a: 1 }, sparse: false },
+        // Case 2: existing index stored with sparse: false; declaration omits sparse
+        { key: { b: 1 } },
+        // MongoDB keeps sparse: false once created with it
+        { key: { c: 1 }, sparse: false },
+      ],
+    });
+    const collectionMock = createListingMock([
+      { name: '_modelence_a_1', key: { a: 1 } },
+      { name: '_modelence_b_1', key: { b: 1 }, sparse: false },
+      { name: '_modelence_c_1', key: { c: 1 }, sparse: false },
     ]);
     (store as unknown as { collection: typeof collectionMock }).collection = collectionMock;
 
@@ -381,14 +403,27 @@ describe('data/store', () => {
   });
 
   test('createIndexes rebuilds an index when unique, sparse, or a non-simple collation is added', async () => {
-    const changedIndexes: IndexDescription[] = [
-      { key: { a: 1 }, unique: true },
-      { key: { a: 1 }, sparse: true },
-      { key: { a: 1 }, collation: { locale: 'en', strength: 2 } },
+    const scenarios: Array<{ existing: Record<string, unknown>; desired: IndexDescription }> = [
+      {
+        existing: { name: '_modelence_a_1', key: { a: 1 } },
+        desired: { key: { a: 1 }, unique: true },
+      },
+      {
+        existing: { name: '_modelence_a_1', key: { a: 1 } },
+        desired: { key: { a: 1 }, sparse: true },
+      },
+      {
+        existing: { name: '_modelence_a_1', key: { a: 1 }, sparse: false },
+        desired: { key: { a: 1 }, sparse: true },
+      },
+      {
+        existing: { name: '_modelence_a_1', key: { a: 1 } },
+        desired: { key: { a: 1 }, collation: { locale: 'en', strength: 2 } },
+      },
     ];
-    for (const index of changedIndexes) {
-      const store = createStore({ indexes: [index] });
-      const collectionMock = createListingMock([{ name: '_modelence_a_1', key: { a: 1 } }]);
+    for (const { existing, desired } of scenarios) {
+      const store = createStore({ indexes: [desired] });
+      const collectionMock = createListingMock([existing]);
       (store as unknown as { collection: typeof collectionMock }).collection = collectionMock;
 
       await store.createIndexes();
@@ -398,19 +433,22 @@ describe('data/store', () => {
     }
   });
 
-  test('createIndexes rebuilds an index when sparse is changed from true to false', async () => {
-    const store = createStore({
-      indexes: [{ key: { a: 1 }, sparse: false }],
-    });
-    const collectionMock = createListingMock([
-      { name: '_modelence_a_1', key: { a: 1 }, sparse: true },
-    ]);
-    (store as unknown as { collection: typeof collectionMock }).collection = collectionMock;
+  test('createIndexes rebuilds an index when sparse is removed or changed from true to false', async () => {
+    for (const desired of [
+      { key: { a: 1 }, sparse: false },
+      { key: { a: 1 } },
+    ] as IndexDescription[]) {
+      const store = createStore({ indexes: [desired] });
+      const collectionMock = createListingMock([
+        { name: '_modelence_a_1', key: { a: 1 }, sparse: true },
+      ]);
+      (store as unknown as { collection: typeof collectionMock }).collection = collectionMock;
 
-    await store.createIndexes();
+      await store.createIndexes();
 
-    expect(collectionMock.dropIndex).toHaveBeenCalledWith('_modelence_a_1');
-    expect(collectionMock.createIndexes).toHaveBeenCalled();
+      expect(collectionMock.dropIndex).toHaveBeenCalledWith('_modelence_a_1');
+      expect(collectionMock.createIndexes).toHaveBeenCalled();
+    }
   });
 
   test('createIndexes keeps a text index that declares weights for only some fields', async () => {

@@ -268,7 +268,14 @@ const SERVER_DEFAULTED_INDEX_OPTION_FIELDS = [
 /**
  * Options MongoDB leaves out of the stored index when they are declared `false`.
  */
-const SERVER_OMITTED_FALSE_OPTION_FIELDS = ['hidden', 'unique', 'sparse'] as const;
+const SERVER_OMITTED_FALSE_OPTION_FIELDS = ['hidden', 'unique'] as const;
+
+/**
+ * Options MongoDB stores even when declared `false`, even though `false` has the same behavior as
+ * omitting the option. Normalize `false` to `undefined` on both sides so toggling `sparse: false`
+ * does not trigger a pointless rebuild.
+ */
+const FALSE_DEFAULT_OPTION_FIELDS = ['sparse'] as const;
 
 const isSameIndexDefinition = (existing: ExistingIndex, desired: IndexDescription): boolean => {
   if (!isSameIndexKey(toDeclaredIndexKey(existing, desired.key), desired.key)) {
@@ -286,6 +293,14 @@ const isSameIndexDefinition = (existing: ExistingIndex, desired: IndexDescriptio
   for (const field of SERVER_OMITTED_FALSE_OPTION_FIELDS) {
     if (desiredOptions[field] === false && existingOptions[field] === undefined) {
       delete desiredOptions[field];
+    }
+  }
+  for (const field of FALSE_DEFAULT_OPTION_FIELDS) {
+    if (desiredOptions[field] === false) {
+      delete desiredOptions[field];
+    }
+    if (existingOptions[field] === false) {
+      delete existingOptions[field];
     }
   }
   // MongoDB stores weight 1 for every text field without a declared weight.
