@@ -29,7 +29,7 @@ import {
   NEW_PROJECT_ENV,
 } from './deployEnvironment';
 import { appRefFor } from './environmentSession';
-import { runDeploy, type StartedDeploy, type UploadKind } from './deployUpload';
+import { prepareUpload, runDeploy, type UploadKind } from './deployUpload';
 import { readSourceRevision } from './revision';
 import { followDeploy } from './deployStatus';
 import {
@@ -67,8 +67,10 @@ import {
   browser, which is what lets an agent deploy unattended. Without one, or
   with one not approved for changes to this environment, the sign-in comes
   before the build, so in an agent's shell, where the command stops at the
-  link, nothing is built for nothing. A project with no app yet gets one
-  picked (or created) on that page, and recorded.
+  link, nothing is built for nothing. Studio also checks the login against
+  the target before the build (deployUpload.ts), which catches one that
+  expired or was revoked since it was saved. A project with no app yet gets
+  one picked (or created) on that page, and recorded.
 
   Studio refuses a deploy while a variable modelence.config.json requires
   has no value, naming them and the ways to set them: `env push` for values
@@ -154,6 +156,12 @@ export async function deploy(options: DeployOptions) {
     await rememberApp(login.appId, host);
   }
   const target = deployTarget(app, appId, envAlias);
+  const session: Session = { host, token: login.token };
+  const renewSession = sessionRenewal(session, { app, appId, envAlias, canSignIn });
+  // Before the build, so a login Studio refuses, or a missing environment, costs no build.
+  const environmentId = await withRenewal(renewSession, () =>
+    prepareUpload({ session, target, kind })
+  );
 
   // Before the build and archive are written into the project.
   const revision = await readSourceRevision(cwd);
@@ -167,54 +175,19 @@ export async function deploy(options: DeployOptions) {
   }
 
   try {
-    const session: Session = { host, token: login.token };
-    /*
-      Studio rejected the login: it expired, was revoked, or doesn't cover
-      this environment (or only reads it). Sign in once more. The deploy
-      itself is never repeated — an upload that failed authentication did
-      not start anything, and a build already running is simply followed
-      again. The app as the next run names it, so a sign-in left pending
-      here is the one that run collects.
-    */
-    const renewSession = async ({ reason, access }: { reason?: string; access?: LoginAccess }) => {
-      const login = await signInAgain(host, {
-        app: app.appId || app.appAlias ? app : { appId },
-        envAlias,
-        canSignIn,
-        reason,
-        refusal:
-          'CI deploys never sign in again in the browser. Set a MODELENCE_TOKEN that covers this environment. ' +
-          'A deployment that already started keeps running; check the dashboard.',
-      });
-      session.token = (
-        access ? requireAccess(login, envAlias, access, { canCreate: true }) : login
-      ).token;
-    };
-
-    const start = () =>
+    const started = await withRenewal(renewSession, () =>
       runDeploy({
         session,
         target,
         kind,
+        environmentId,
         archivePath,
         spec,
         checkEnv: !options.skipEnvCheck,
         rebuildAll: options.rebuildAll ?? false,
         revision,
-      });
-    let started: StartedDeploy;
-    try {
-      started = await start();
-    } catch (error) {
-      if (!isUnauthorized(error)) {
-        throw error;
-      }
-      await renewSession({
-        reason: error instanceof Error ? error.message : undefined,
-        access: 'write',
-      });
-      started = await start();
-    }
+      })
+    );
     if (started.buildId) {
       const { buildId } = started;
       const checks = describeChecks(buildId, options, envAlias);
@@ -238,6 +211,58 @@ export async function deploy(options: DeployOptions) {
     }
   } finally {
     await fs.rm(archivePath, { force: true });
+  }
+}
+
+type RenewSession = (options: { reason?: string; access?: LoginAccess }) => Promise<void>;
+
+/*
+  Studio rejected the login: it expired, was revoked, or doesn't cover this
+  environment (or only reads it). Sign in once more, into the session every
+  later request reads its token from. The app as the next run names it, so
+  a sign-in left pending here is the one that run collects.
+*/
+function sessionRenewal(
+  session: Session,
+  {
+    app,
+    appId,
+    envAlias,
+    canSignIn,
+  }: { app: AppRef; appId?: string; envAlias: string; canSignIn: boolean }
+): RenewSession {
+  return async ({ reason, access }) => {
+    const login = await signInAgain(session.host, {
+      app: app.appId || app.appAlias ? app : { appId },
+      envAlias,
+      canSignIn,
+      reason,
+      refusal:
+        'CI deploys never sign in again in the browser. Set a MODELENCE_TOKEN that covers this environment. ' +
+        'A deployment that already started keeps running; check the dashboard.',
+    });
+    session.token = (
+      access ? requireAccess(login, envAlias, access, { canCreate: true }) : login
+    ).token;
+  };
+}
+
+/*
+  A step Studio refused the login for runs once more, after signing in
+  again. Never a deploy twice: a refused request started nothing.
+*/
+async function withRenewal<T>(renewSession: RenewSession, step: () => Promise<T>): Promise<T> {
+  try {
+    return await step();
+  } catch (error) {
+    if (!isUnauthorized(error)) {
+      throw error;
+    }
+    await renewSession({
+      reason: error instanceof Error ? error.message : undefined,
+      access: 'write',
+    });
+    return await step();
   }
 }
 

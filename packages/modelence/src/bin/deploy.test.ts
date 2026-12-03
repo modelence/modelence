@@ -318,15 +318,39 @@ describe('deploy orchestration', () => {
       return original(host, path, args);
     });
     await deploy(options);
-    // Signed once before the wait to resolve the target, once after it.
+    // Once before the build to check the login and resolve the target, once after the wait.
     expect(request.mock.calls.filter(([, path]) => path === '/api/upload-bundle')).toHaveLength(2);
     expect(upload).toHaveBeenCalledTimes(1);
     expect(upload.mock.calls[0][0]).toBe('https://upload.example/source?sig=1');
   });
 
-  it('signs the upload URL once when the environment is already ready', async () => {
+  // The first URL lasts minutes, which a long build can outlast.
+  it('signs the upload URL before the build and again after it', async () => {
+    const order: string[] = [];
+    const original = request.getMockImplementation()!;
+    request.mockImplementation(async (host, path, args) => {
+      order.push(path);
+      return original(host, path, args);
+    });
+    vi.mocked(console.log).mockImplementation((line: unknown) => {
+      if (String(line).startsWith('Packed ')) order.push('packed');
+    });
     await deploy(options);
-    expect(request.mock.calls.filter(([, path]) => path === '/api/upload-bundle')).toHaveLength(1);
+    expect(order.slice(0, 4)).toEqual([
+      '/api/upload-bundle',
+      'packed',
+      '/api/environment/status',
+      '/api/upload-bundle',
+    ]);
+  });
+
+  // A refused login or a missing environment costs no build.
+  it('builds nothing when Studio refuses the target before the build', async () => {
+    vi.mocked(isCI).mockReturnValue(true);
+    request.mockRejectedValueOnce(new StudioApiError('No environment prod in app', 404, true));
+    await expect(deploy(options)).rejects.toThrow('No environment prod in app');
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringMatching(/^Packed /));
+    expect(upload).not.toHaveBeenCalled();
   });
 
   it('reports the storage error code when an upload is rejected', async () => {
@@ -518,8 +542,11 @@ describe('in CI', () => {
     const bodies = request.mock.calls
       .filter(([, path]) => path === '/api/upload-bundle')
       .map(([, , args]) => args?.body);
+    // Each deploy asks twice: before the build and before the upload.
     expect(bodies).toEqual([
       { appId: 'app-id', envAlias: 'staging', kind: 'source' },
+      { appId: 'app-id', envAlias: 'staging', kind: 'source' },
+      { appId: 'app-id', envAlias: 'prod', kind: 'source' },
       { appId: 'app-id', envAlias: 'prod', kind: 'source' },
     ]);
   });
@@ -639,8 +666,7 @@ describe('deploy target and login', () => {
       options.host,
       expect.objectContaining({ appId: 'app-id', hint: { envAlias: 'staging' } })
     );
-    expect(uploads()).toHaveLength(1);
-    expect(uploads()[0][2]?.token).toBe('browser-token');
+    expect(uploads().map(([, , args]) => args?.token)).toEqual(['browser-token', 'browser-token']);
   });
 
   it('stops before building when the new sign-in still leaves the environment out', async () => {
@@ -663,15 +689,16 @@ describe('deploy target and login', () => {
       if (args?.token === 'stale') throw new StudioApiError('Invalid token', 401);
       return original(host, path, args);
     });
+    // Expired or revoked: Studio says so before anything is built.
     await expect(deploy({ host: options.host, env: 'prod' })).rejects.toBeInstanceOf(
       SignInRequiredError
     );
     expect(uploads()).toHaveLength(1);
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringMatching(/^Packed /));
 
     vi.mocked(pollForToken).mockResolvedValue(signedIn('fresh'));
     await deploy({ host: options.host, env: 'prod' });
-    expect(uploads()).toHaveLength(2);
-    expect(uploads()[1][2]?.token).toBe('fresh');
+    expect(uploads().map(([, , args]) => args?.token)).toEqual(['stale', 'fresh', 'fresh']);
   });
 
   it('stops for the person when signing in again still allows no changes', async () => {
