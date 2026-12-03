@@ -1,4 +1,5 @@
 import type { Command } from 'commander';
+import { exitWithError } from './actionRequired';
 import { buildLogs, listBuilds } from './builds';
 import { envList, envPush, envRemove, envRequest, envSet } from './env';
 import { logs } from './logs';
@@ -55,6 +56,8 @@ function registerEnvCommands(program: Command): void {
   withTarget(env.command('request'))
     .description('Get a link where a person enters values in the browser, and wait for them')
     .argument('[names...]', 'Variable names (default: every required one without a value)')
+    // Declared before --no-wait, so leaving both out keeps it undefined (env.ts decides).
+    .option('--wait', "Wait for the values (the default, except in an agent's shell)")
     .option('--no-wait', 'Print the link and exit')
     .action((names: string[], options) => run('Env request', () => envRequest(names, options)));
   withTarget(env.command('set'))
@@ -90,7 +93,6 @@ async function run(name: string, action: () => Promise<void>): Promise<void> {
   try {
     await action();
   } catch (error) {
-    printNote(`${name} failed: ${error instanceof Error ? error.message : String(error)}`);
-    process.exit(1);
+    exitWithError(name, error, printNote);
   }
 }
