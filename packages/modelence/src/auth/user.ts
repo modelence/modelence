@@ -3,8 +3,6 @@ import { MongoServerError } from 'mongodb';
 
 import type { AuthRateLimitsConfig } from '../app/authConfig';
 import { Module } from '../app/module';
-import type { ConnectionInfo } from '../methods/types';
-import { consumeRateLimit } from '../rate-limit/rules';
 import { RateLimitRule } from '../rate-limit/types';
 import { time } from '../time';
 import {
@@ -148,12 +146,7 @@ export function buildAuthRateLimits(config: AuthRateLimitsConfig = {}): RateLimi
   return merged;
 }
 
-export async function createGuestUser(connectionInfo?: ConnectionInfo) {
-  if (connectionInfo?.ip) {
-    await consumeRateLimit({ bucket: 'signupAttempt', type: 'ip', value: connectionInfo.ip });
-    await consumeRateLimit({ bucket: 'signup', type: 'ip', value: connectionInfo.ip });
-  }
-
+export async function createGuestUser() {
   const maxAttempts = 5;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const guestId = randomBytes(9)
@@ -173,10 +166,7 @@ export async function createGuestUser(connectionInfo?: ConnectionInfo) {
       return result.insertedId;
     } catch (err: unknown) {
       if (err instanceof MongoServerError && err.code === 11000) {
-        if (attempt < maxAttempts - 1) {
-          continue;
-        }
-        throw new Error('Could not generate unique guest handle after exhausting all attempts.');
+        continue;
       }
       throw err;
     }

@@ -3,7 +3,6 @@ import { MongoServerError } from 'mongodb';
 
 const mockRandomBytes = vi.fn();
 const mockInsertOne = vi.fn();
-const mockConsumeRateLimit = vi.fn();
 const mockDbDisposableEmailDomains = { name: 'disposable' };
 const mockEmailVerificationTokensCollection = { name: 'verification' };
 const mockResetPasswordTokensCollection = { name: 'reset' };
@@ -95,10 +94,6 @@ vi.doMock('../time', () => ({
   time: mockTime,
 }));
 
-vi.doMock('../rate-limit/rules', () => ({
-  consumeRateLimit: mockConsumeRateLimit,
-}));
-
 class ModuleMock {
   name: string;
   config: unknown;
@@ -119,7 +114,6 @@ describe('auth/user', () => {
   beforeEach(() => {
     mockRandomBytes.mockReset();
     mockInsertOne.mockReset();
-    mockConsumeRateLimit.mockReset();
   });
 
   test('createGuestUser inserts guest account and returns id', async () => {
@@ -137,30 +131,6 @@ describe('auth/user', () => {
       status: 'active',
       createdAt: expect.any(Date),
       authMethods: {},
-    });
-    expect(mockConsumeRateLimit).not.toHaveBeenCalled();
-    expect(result).toBe(insertedId);
-  });
-
-  test('createGuestUser consumes signup rate limits when IP is provided', async () => {
-    mockRandomBytes.mockReturnValue({
-      toString: () => 'validguest12',
-    });
-    const insertedId = 'guest-id-2';
-    mockInsertOne.mockResolvedValue({ insertedId } as never);
-
-    const result = await createGuestUser({ ip: '192.168.1.100' });
-
-    expect(mockConsumeRateLimit).toHaveBeenCalledTimes(2);
-    expect(mockConsumeRateLimit).toHaveBeenNthCalledWith(1, {
-      bucket: 'signupAttempt',
-      type: 'ip',
-      value: '192.168.1.100',
-    });
-    expect(mockConsumeRateLimit).toHaveBeenNthCalledWith(2, {
-      bucket: 'signup',
-      type: 'ip',
-      value: '192.168.1.100',
     });
     expect(result).toBe(insertedId);
   });
@@ -208,6 +178,16 @@ describe('auth/user', () => {
       'Could not generate unique guest handle after exhausting all attempts.'
     );
     expect(mockInsertOne).toHaveBeenCalledTimes(5);
+  });
+
+  test('createGuestUser rethrows non-collision errors without retrying', async () => {
+    mockRandomBytes.mockReturnValue({
+      toString: () => 'guest123',
+    });
+    mockInsertOne.mockRejectedValueOnce(new Error('database connection lost'));
+
+    await expect(createGuestUser()).rejects.toThrow('database connection lost');
+    expect(mockInsertOne).toHaveBeenCalledTimes(1);
   });
 
   test('module registers stores, handlers, and rate limits', () => {

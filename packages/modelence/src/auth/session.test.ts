@@ -639,10 +639,11 @@ describe('auth/session', () => {
   });
 
   describe('_system.session.init rate limiting', () => {
-    test('consumes sessionInit rate limit for anonymous sessions when IP is present', async () => {
-      const session = { authToken: 'anon-token', expiresAt: new Date(), userId: null };
+    test('consumes sessionInit rate limit and saves when session is unsaved and IP is present', async () => {
+      insertOneMock.mockResolvedValue({ acknowledged: true } as never);
+      const session = await obtainSession(null, { persistNewSession: false });
 
-      await sessionSystemModule.mutations.init.call(
+      const result = (await sessionSystemModule.mutations.init.call(
         sessionSystemModule,
         {},
         {
@@ -653,7 +654,7 @@ describe('auth/session', () => {
           connectionInfo: { ip: '203.0.113.1' } as never,
           res: null,
         }
-      );
+      )) as { session: typeof session };
 
       expect(mockConsumeRateLimit).toHaveBeenCalledTimes(1);
       expect(mockConsumeRateLimit).toHaveBeenCalledWith({
@@ -661,6 +662,28 @@ describe('auth/session', () => {
         type: 'ip',
         value: '203.0.113.1',
       });
+      expect(insertOneMock).toHaveBeenCalledTimes(1);
+      expect(isSessionSaved(result.session)).toBe(true);
+    });
+
+    test('skips sessionInit rate limit when anonymous session is already saved', async () => {
+      const savedAnonSession = { authToken: 'anon-token', expiresAt: new Date(), userId: null };
+
+      await sessionSystemModule.mutations.init.call(
+        sessionSystemModule,
+        {},
+        {
+          session: savedAnonSession,
+          user: null,
+          roles: [],
+          clientInfo: {} as never,
+          connectionInfo: { ip: '203.0.113.1' } as never,
+          res: null,
+        }
+      );
+
+      expect(mockConsumeRateLimit).not.toHaveBeenCalled();
+      expect(insertOneMock).not.toHaveBeenCalled();
     });
 
     test('skips sessionInit rate limit when session is null (no-database / setup mode)', async () => {
@@ -699,10 +722,11 @@ describe('auth/session', () => {
       expect(mockConsumeRateLimit).not.toHaveBeenCalled();
     });
 
-    test('skips sessionInit rate limit when connectionInfo or IP is missing', async () => {
-      const session = { authToken: 'anon-token', expiresAt: new Date(), userId: null };
+    test('skips sessionInit rate limit when connectionInfo or IP is missing and still saves unsaved session', async () => {
+      insertOneMock.mockResolvedValue({ acknowledged: true } as never);
+      const session = await obtainSession(null, { persistNewSession: false });
 
-      await sessionSystemModule.mutations.init.call(
+      const result = (await sessionSystemModule.mutations.init.call(
         sessionSystemModule,
         {},
         {
@@ -713,17 +737,42 @@ describe('auth/session', () => {
           connectionInfo: {} as never,
           res: null,
         }
-      );
+      )) as { session: typeof session };
 
       expect(mockConsumeRateLimit).not.toHaveBeenCalled();
+      expect(insertOneMock).toHaveBeenCalledTimes(1);
+      expect(isSessionSaved(result.session)).toBe(true);
     });
 
-    test('throws RateLimitError when sessionInit rate limit is exceeded', async () => {
+    test('skips saving unsaved session without throwing when sessionInit rate limit is exceeded', async () => {
       mockConsumeRateLimit.mockRejectedValueOnce(
         new RateLimitError('Too many session initialization requests.')
       );
+      const session = await obtainSession(null, { persistNewSession: false });
 
-      const session = { authToken: 'anon-token', expiresAt: new Date(), userId: null };
+      const result = (await sessionSystemModule.mutations.init.call(
+        sessionSystemModule,
+        {},
+        {
+          session,
+          user: null,
+          roles: [],
+          clientInfo: {} as never,
+          connectionInfo: { ip: '203.0.113.99' } as never,
+          res: null,
+        }
+      )) as { session: typeof session; user: unknown; configs: unknown };
+
+      expect(insertOneMock).not.toHaveBeenCalled();
+      expect(isSessionSaved(result.session)).toBe(false);
+      expect(result.session).toBe(session);
+      expect(result.user).toBeNull();
+      expect(result.configs).toEqual({});
+    });
+
+    test('rethrows unexpected non-RateLimitError failures from consumeRateLimit', async () => {
+      mockConsumeRateLimit.mockRejectedValueOnce(new Error('rate limit store unavailable'));
+      const session = await obtainSession(null, { persistNewSession: false });
 
       await expect(
         sessionSystemModule.mutations.init.call(
@@ -738,7 +787,9 @@ describe('auth/session', () => {
             res: null,
           }
         )
-      ).rejects.toThrow(RateLimitError);
+      ).rejects.toThrow('rate limit store unavailable');
+
+      expect(insertOneMock).not.toHaveBeenCalled();
     });
   });
 
