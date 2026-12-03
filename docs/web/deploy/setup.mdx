@@ -72,7 +72,7 @@ A `docker-compose.yml` is not read, but it shows the processes. Each entry built
 
 ```json modelence.config.json
 {
-  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
     "api": {
       "type": "service",
@@ -88,7 +88,7 @@ A `docker-compose.yml` is not read, but it shows the processes. Each entry built
 
 ```json modelence.config.json
 {
-  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
     "web": {
       "type": "service",
@@ -106,7 +106,7 @@ Vite inlines it while building:
 
 ```json modelence.config.json
 {
-  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
     "api": {
       "type": "service",
@@ -119,7 +119,7 @@ Vite inlines it while building:
     }
   },
   "env": {
-    "VITE_API_URL": { "value": "/api", "scopes": ["build", "runtime"] },
+    "VITE_API_URL": { "type": "text", "value": "/api", "scopes": ["build", "runtime"] },
     "STRIPE_SECRET_KEY": { "type": "secret" }
   }
 }
@@ -130,7 +130,7 @@ app reads them from `DATABASE_URL` and `REDIS_URL`:
 
 ```json modelence.config.json
 {
-  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
     "api": {
       "type": "service",
@@ -155,7 +155,7 @@ output, so `OTEL_LOGS_EXPORTER` turns off the SDK's own log export. The project 
 
 ```json modelence.config.json
 {
-  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
     "api": {
       "type": "service",
@@ -170,8 +170,8 @@ output, so `OTEL_LOGS_EXPORTER` turns off the SDK's own log export. The project 
   "env": {
     "OTEL_EXPORTER_OTLP_ENDPOINT": { "type": "resource", "resource": "otel", "output": "endpoint" },
     "OTEL_EXPORTER_OTLP_HEADERS": { "type": "resource", "resource": "otel", "output": "headers" },
-    "OTEL_SERVICE_NAME": { "value": "api" },
-    "OTEL_LOGS_EXPORTER": { "value": "none" }
+    "OTEL_SERVICE_NAME": { "type": "text", "value": "api" },
+    "OTEL_LOGS_EXPORTER": { "type": "text", "value": "none" }
   }
 }
 ```
@@ -248,7 +248,9 @@ Follow these steps in order. Do not skip the verification step.
      uses OpenTelemetry: a deploy fails on a plan without monitoring. Tie
      `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` to its outputs instead of a
      hardcoded collector.
-   - Add `"$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1"`.
+   - Add `"$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2"`. If the
+     file already exists with `?version=1`, change it to `?version=2` and give every `env` entry a
+     `type`.
 
 8. **Verify locally**, each service on its own:
    - A Node.js service: run its build commands, then its start commands with `PORT=3000` set, in
@@ -274,9 +276,10 @@ Follow these steps in order. Do not skip the verification step.
 ### Runtime values and secrets
 
 When the app needs a value that must not be committed (an API key, an OAuth secret, a third-party
-URL), declare it by name in the file's `env` section, without a `value` and with `"type": "secret"`
-for anything sensitive. The deploy asks the user for it in the browser; it can be changed later in
-the Modelence Cloud dashboard under **Environment variables**. A value only the build needs (a
+URL), declare it by name in the file's `env` section, without a `value`. Every declaration needs a
+`type`: `"secret"` for anything sensitive, `"text"` only for a value anyone with dashboard access
+may see. When unsure, use `"secret"`. The deploy asks the user for it in the browser; it can be
+changed later in the Modelence Cloud dashboard under **Environment variables**. A value only the build needs (a
 `VITE_*` or `NEXT_PUBLIC_*` variable that is inlined into the frontend) gets
 `"scopes": ["build", "runtime"]`; never give a build scope to anything the browser must not see. Mark
 a variable the app runs without `"required": false`. Read the values from the environment as usual
@@ -325,7 +328,7 @@ the `mongodb` resource below. Match
 
 ```json modelence.config.json
 {
-  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
     "app": {
       "type": "service",

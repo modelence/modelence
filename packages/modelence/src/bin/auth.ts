@@ -37,7 +37,8 @@ import type { CliTarget } from './deployTarget';
   `env` is what modelence.config.json declares. With the deploy picker, the
   page asks for those variables' values as a separate step after the target,
   so a new environment has them before its first build. Studio versions
-  without that step ignore the body.
+  without that step ignore the body. `schema` is the file's $schema, sent
+  with them so Studio checks them by the file's format version.
 */
 
 export type CliAuthPick = 'environment' | 'deploy';
@@ -66,6 +67,7 @@ export async function authenticateCli(
     appId,
     hint,
     env,
+    schema,
     services,
   }: {
     pick?: CliAuthPick;
@@ -75,6 +77,8 @@ export async function authenticateCli(
     appId?: string;
     hint?: CliTarget;
     env?: Record<string, EnvDeclaration>;
+    // The file's $schema, which names its format version.
+    schema?: string;
     // The services modelence.config.json declares, by name.
     services?: string[];
   } = {}
@@ -93,6 +97,7 @@ export async function authenticateCli(
     body: JSON.stringify({
       codeChallenge,
       ...(declaredEnv ? { env: declaredEnv } : {}),
+      ...(declaredEnv && schema ? { $schema: schema } : {}),
       ...(declaredServices ? { services: declaredServices } : {}),
     }),
   });

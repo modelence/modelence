@@ -25,7 +25,7 @@ Each variable the app expects is declared by name in `env`:
 ```json modelence.config.json
 {
   "env": {
-    "API_BASE_PATH": { "value": "/api" },
+    "API_BASE_PATH": { "type": "text", "value": "/api" },
     "STRIPE_SECRET_KEY": { "type": "secret" },
     "SLACK_WEBHOOK_URL": { "type": "secret", "required": false },
     "DATABASE_URL": { "type": "resource", "resource": "main-db", "output": "url" }
@@ -33,8 +33,11 @@ Each variable the app expects is declared by name in `env`:
 }
 ```
 
-- **`text`** (the default) is a plain setting. A `value` in the file is the committed default, and a
-  value set for an environment overrides it.
+From format version 2 (`?version=2` in `$schema`), every declaration names its `type`. In a
+version 1 file a declaration without one is `text`.
+
+- **`text`** is a plain setting, shown in the dashboard variable list. A `value` in the file is the
+  committed default, and a value set for an environment overrides it.
 - **`secret`** is for keys, tokens and passwords. It never carries a `value` in the file, and its
   value is encrypted and left out of the variable list in the dashboard. Environment members can open a
   secret to view or change it, and every view is logged.

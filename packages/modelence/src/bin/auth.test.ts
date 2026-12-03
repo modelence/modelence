@@ -190,11 +190,21 @@ describe('authenticateCli declared variables', () => {
     expect(JSON.parse(String(authRequest()?.body))).toMatchObject({ env });
   });
 
+  // Studio checks the declarations by the file's version: from version 2 an untyped one is refused.
+  it("sends the file's $schema with the declarations", async () => {
+    const $schema = 'https://cloud.modelence.com/schema/modelence.config.json?version=2';
+    tokenResponses.push(() => Response.json({ token: 'tok' }));
+    await authenticateCli(host, { pick: 'deploy', purpose: 'deploy', env, schema: $schema });
+    expect(JSON.parse(String(authRequest()?.body))).toMatchObject({ env, $schema });
+  });
+
   // No picker, no variables step to fill.
   it('sends nothing when the page only authorizes', async () => {
     tokenResponses.push(() => Response.json({ token: 'tok' }));
-    await authenticateCli(host, { purpose: 'deploy', env });
-    expect(JSON.parse(String(authRequest()?.body)).env).toBeUndefined();
+    await authenticateCli(host, { purpose: 'deploy', env, schema: 'https://x/schema' });
+    const body = JSON.parse(String(authRequest()?.body));
+    expect(body.env).toBeUndefined();
+    expect(body.$schema).toBeUndefined();
   });
 
   it('sends the declared services to the deploy picker', async () => {
