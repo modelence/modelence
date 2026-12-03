@@ -39,7 +39,15 @@ vi.doMock('../session', () => ({
 vi.doMock('@/app/authConfig', () => ({ getAuthConfig: mockGetAuthConfig }));
 vi.doMock('@/app/server', () => ({ getCallContext: mockGetCallContext }));
 vi.doMock('@/config/server', () => ({ getConfig: mockGetConfig }));
-vi.doMock('../utils', () => ({ resolveUniqueHandle: mockResolveUniqueHandle }));
+vi.doMock('../utils', async () => ({
+  fireAuthHook: (await vi.importActual<typeof import('../utils')>('../utils')).fireAuthHook,
+  resolveUniqueHandle: mockResolveUniqueHandle,
+}));
+
+const mockLogError = vi.fn();
+vi.doMock('@/telemetry', () => ({
+  logError: mockLogError,
+}));
 
 const oauth = await import('./oauthCommon');
 
@@ -376,6 +384,10 @@ describe('auth/providers/oauthCommon — mobile', () => {
 
       expect(result).toEqual({ ok: false });
       expect(res.status).toHaveBeenCalledWith(400);
+      expect(mockLogError).toHaveBeenCalledWith('[modelence] Rejected mobile OAuth redirectUri', {
+        redirectUri: 'evil://auth',
+        allowed: [ALLOWED_DEEP_LINK],
+      });
     });
 
     /**
@@ -521,7 +533,7 @@ describe('auth/providers/oauthCommon — mobile', () => {
       );
 
       expect(res.redirect).toHaveBeenCalledWith(
-        'myapp://auth?error=User+account+is+not+active.&errorCode=oauth_failed'
+        'myapp://auth?error=User+account+is+not+active.&errorCode=account_inactive'
       );
       expect(mockIssueOAuthExchangeCode).not.toHaveBeenCalled();
     });

@@ -14,11 +14,19 @@
         "tab": "Cloud",
         "groups": [
           {
-            "group": "Get Started",
+            "group": "Get started",
             "pages": [
               "index",
               "deploy/setup",
               "setup"
+            ]
+          },
+          {
+            "group": "Deploy",
+            "pages": [
+              "deploy/config",
+              "deploy/dockerfile",
+              "deploy/services"
             ]
           },
           {
@@ -47,7 +55,7 @@
         "tab": "Framework",
         "groups": [
           {
-            "group": "Get Started",
+            "group": "Get started",
             "pages": [
               "quickstart",
               "ai-coding-agents",
@@ -55,7 +63,7 @@
             ]
           },
           {
-            "group": "Core Concepts",
+            "group": "Core concepts",
             "pages": [
               "core-concepts/project-structure",
               "core-concepts/modules",
@@ -156,6 +164,7 @@
                       "api-reference/modelence/server/functions/getFileUrl",
                       "api-reference/modelence/server/functions/getUploadUrl",
                       "api-reference/modelence/server/functions/invalidateAllUserSessions",
+                      "api-reference/modelence/server/functions/isSessionSaved",
                       "api-reference/modelence/server/functions/obtainSession",
                       "api-reference/modelence/server/functions/sendEmail",
                       "api-reference/modelence/server/functions/setAuthTokenCookie",
@@ -484,7 +493,7 @@
       },
       {
         "label": "Blog",
-        "href": "https://modelence.medium.com"
+        "href": "https://modelence.com/blog"
       }
     ],
     "primary": {
@@ -511,6 +520,34 @@
     {
       "source": "/core-concepts/configuration",
       "destination": "/core-concepts/environment-and-setup"
+    },
+    {
+      "source": "/api-reference/modelence/client/functions/getFileUrl",
+      "destination": "/api-reference/modelence/server/functions/getFileUrl"
+    },
+    {
+      "source": "/api-reference/modelence/client/functions/downloadFile",
+      "destination": "/api-reference/modelence/server/functions/downloadFile"
+    },
+    {
+      "source": "/api-reference/modelence/client/functions/deleteFile",
+      "destination": "/api-reference/modelence/server/functions/deleteFile"
+    },
+    {
+      "source": "/api-reference/modelence/client/functions/uploadFile",
+      "destination": "/files"
+    },
+    {
+      "source": "/modules",
+      "destination": "/core-concepts/modules"
+    },
+    {
+      "source": "/api-reference/store",
+      "destination": "/api-reference/modelence/server/classes/Store"
+    },
+    {
+      "source": "/auth",
+      "destination": "/authentication"
     }
   ]
 }

@@ -14,7 +14,9 @@ import { consumeRateLimit } from '@/server';
 import { getConfig } from '@/config/server';
 import { isDisposableEmail } from './disposableEmails';
 import { setAuthTokenCookie, startUserSession } from './session';
+import { claimUnverifiedEmail } from './claimEmail';
 import { hashToken } from './tokenHash';
+import { requireSiteUrl } from './siteUrl';
 import { magicLinkTemplate } from './templates/magicLinkTemplate';
 import {
   setQueryParams,
@@ -22,6 +24,7 @@ import {
   resolveUniqueHandle,
   serializeUserForClient,
   isDuplicateEmailError,
+  fireAuthHook,
 } from './utils';
 import { Session, User } from './types';
 
@@ -52,27 +55,6 @@ const ONE_TIME_CODE_LENGTH = 6;
 // A 6-digit code is guessable in a way a 32-byte token is not, so each doc
 // tolerates only a few wrong guesses before it can no longer be used.
 const MAX_CODE_ATTEMPTS = 5;
-
-/**
- * Invokes a notify-only auth hook (onAfterLogin, onLoginError, ...) without
- * letting it affect the auth flow. These hooks are typed `() => void`, but a
- * user can still pass an async function — a rejection from it, never awaited,
- * would be an unhandled promise rejection (which can crash the process). A sync
- * throw is contained the same way. Deliberately NOT awaited: a failing
- * analytics hook must not fail an otherwise-successful login, and in error
- * paths it must not mask the real error being propagated.
- */
-function fireAuthHook(name: string, invoke: (() => void | Promise<void>) | undefined) {
-  const reportHookError = (error: unknown) => {
-    logError(`Error in ${name} hook:`, { error });
-    captureError(error);
-  };
-  try {
-    Promise.resolve(invoke?.()).catch(reportHookError);
-  } catch (hookError) {
-    reportHookError(hookError);
-  }
-}
 
 function isMagicLinkEnabled(): boolean {
   return Boolean(getAuthConfig().magicLink?.enabled);
@@ -152,9 +134,8 @@ export async function handleSendMagicLink(args: Args, { connectionInfo }: Contex
     value: email,
   });
 
-  // Checked up front (unlike password reset): with `allowSignup` on, unknown
-  // emails also get a real email, so there is no guaranteed early-out path
-  // that could otherwise skip this.
+  // Checked before the user lookup, so the error never depends on whether the
+  // email is registered.
   const emailProvider = getEmailConfig().provider;
   if (!emailProvider) {
     throw new Error('Email provider is not configured');
@@ -173,10 +154,7 @@ export async function handleSendMagicLink(args: Args, { connectionInfo }: Contex
   // Config ONLY — no fallback to the request's Host-derived base URL: the
   // emailed link IS the credential, and a request-derived base would let a
   // spoofed Host header poison the link's destination (login-link poisoning).
-  const baseUrl = getConfig('_system.site.url') as string | undefined;
-  if (!baseUrl) {
-    throw new Error('Unable to build magic link: set _system.site.url (MODELENCE_SITE_URL)');
-  }
+  const baseUrl = requireSiteUrl('magic link');
 
   // Runs identically for known and unknown emails, so the thrown error reveals
   // only a property of the email domain, never account existence.
@@ -256,9 +234,9 @@ export async function handleSendMagicLink(args: Args, { connectionInfo }: Contex
 export async function handleMagicLinkLanding(params: RouteParams): Promise<RouteResponse> {
   // Config ONLY — no fallback to the request's Host header, which is
   // attacker-controlled and must never decide where an auth flow redirects.
-  // A link can only have been emailed with `_system.site.url` set, so this is
-  // normally present; if it was unset since, fall back to a same-origin
-  // relative redirect rather than trusting the request.
+  // Set on any deployed server that emailed a link; unset under the dev server,
+  // or if it was removed since. Fall back to a same-origin relative redirect
+  // rather than trusting the request.
   const baseUrl = (getConfig('_system.site.url') as string | undefined) || '';
   const magicLinkPageUrl = resolveUrl(baseUrl, getEmailConfig().magicLink?.redirectUrl) || '/';
 
@@ -440,18 +418,20 @@ async function authenticateMagicLinkUser(params: MagicLinkAuthParams) {
     // signup may have left it unverified — this link is the proof that verifies
     // it. Skip the redundant write when already verified.
     const emailDoc = userDoc.emails?.find((e) => e.address.toLowerCase() === email);
-    const wasUnverified = !isNew && !emailDoc?.verified;
-    if (wasUnverified) {
-      // Same strength-2 collation as the lookups: the stored address may keep
-      // its original casing (e.g. OAuth-created accounts) while `email` is
-      // lowercased, or the positional update silently matches nothing. Return
-      // the updated doc so hooks and the response see `verified: true`.
-      const verifiedDoc = await usersCollection.findOneAndUpdate(
-        { _id: userDoc._id, 'emails.address': email },
-        { $set: { 'emails.$.verified': true } },
-        { collation: USER_COLLATION, returnDocument: 'after' }
-      );
-      currentUserDoc = verifiedDoc ?? userDoc;
+    let claimedEmail = false;
+    if (!isNew && !emailDoc?.verified) {
+      // First proof of ownership: the claim also drops the password, linked
+      // OAuth providers and sessions the pre-registering party may hold. It
+      // signs out every session, so it must run before the new one starts.
+      const claimedDoc = await claimUnverifiedEmail(userDoc._id, email);
+      if (claimedDoc) {
+        currentUserDoc = claimedDoc;
+        claimedEmail = true;
+      } else {
+        // A concurrent verification, reset or link proved ownership first and
+        // its credentials stand. Re-read so hooks and the response see them.
+        currentUserDoc = (await usersCollection.findOne({ _id: userDoc._id })) ?? userDoc;
+      }
     }
 
     const userSession = await startUserSession(session.authToken, currentUserDoc._id);
@@ -470,7 +450,7 @@ async function authenticateMagicLinkUser(params: MagicLinkAuthParams) {
         })
       );
     } else {
-      if (wasUnverified) {
+      if (claimedEmail) {
         fireAuthHook('onAfterEmailVerification', () =>
           authConfig.onAfterEmailVerification?.({
             provider: 'magicLink',

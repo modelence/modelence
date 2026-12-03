@@ -1,5 +1,5 @@
 ---
-title: 'Live Queries'
+title: 'Live queries'
 description: 'Real-time data synchronization with automatic updates using LiveData and TanStack Query. Available since modelence@0.15.1 and @modelence/react-query@1.2.1.'
 icon: 'rotate'
 ---
@@ -338,6 +338,13 @@ With this setup, when any client creates or updates a todo, all connected client
 | **Best for** | Lists, dashboards, any data-driven UI | Chat, notifications, collaborative editing |
 
 Live queries are built on top of WebSockets internally, but provide a higher-level abstraction for the common pattern of keeping query data in sync.
+
+Before each live query update, Modelence checks that the subscriber still has
+the same user and roles and that the session remains valid. If any of these
+change, the server stops the subscription with an `Access revoked` error.
+`modelenceLiveQuery` then subscribes again with the current session, so a role
+change takes effect on the next update. If the new subscription is refused, the
+query reports the error through `isError` and `error`.
 
 ## Common Pitfalls
 

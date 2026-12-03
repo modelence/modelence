@@ -8,6 +8,7 @@ const createObjectId = (value: string): ObjectId =>
 
 const mockConsumeRateLimit = vi.fn();
 const mockSendVerificationEmail = vi.fn();
+const mockAssertVerificationEmailConfigured = vi.fn();
 const mockValidateEmail = vi.fn();
 const mockValidatePassword = vi.fn();
 const mockValidateHandle = vi.fn();
@@ -19,12 +20,21 @@ const mockFindOne = vi.fn();
 const mockInsertOne = vi.fn();
 const mockResolveUniqueHandle = vi.fn();
 
+const mockLogError = vi.fn();
+const mockCaptureError = vi.fn();
+vi.doMock('@/telemetry', async () => ({
+  ...(await vi.importActual<typeof import('@/telemetry')>('@/telemetry')),
+  logError: mockLogError,
+  captureError: mockCaptureError,
+}));
+
 vi.doMock('../rate-limit/rules', () => ({
   consumeRateLimit: mockConsumeRateLimit,
 }));
 
 vi.doMock('./verification', () => ({
   sendVerificationEmail: mockSendVerificationEmail,
+  assertVerificationEmailConfigured: mockAssertVerificationEmailConfigured,
 }));
 
 vi.doMock('./validators', () => ({
@@ -56,7 +66,8 @@ vi.doMock('./db', () => ({
   },
 }));
 
-vi.doMock('./utils', () => ({
+vi.doMock('./utils', async () => ({
+  fireAuthHook: (await vi.importActual<typeof import('./utils')>('./utils')).fireAuthHook,
   resolveUniqueHandle: mockResolveUniqueHandle,
   isDuplicateEmailError: (error: unknown) =>
     error instanceof MongoServerError &&
@@ -155,16 +166,56 @@ describe('auth/signup', () => {
       value: '1.1.1.1',
     });
     expect(mockHash).toHaveBeenCalled();
+    // The request-derived baseUrl is caller controlled; the link is built from
+    // _system.site.url alone.
     expect(mockSendVerificationEmail).toHaveBeenCalledWith({
       userId: insertedId,
       email: 'test@example.com',
-      baseUrl: baseContext.connectionInfo?.baseUrl,
     });
     expect(authConfig.onAfterSignup).toHaveBeenCalled();
     expect(result).toBe(insertedId);
 
     // The inserted document should use the email-derived handle
     expect(mockInsertOne).toHaveBeenCalledWith(expect.objectContaining({ handle: 'test' }));
+  });
+
+  test('a failing signup hook does not fail the signup', async () => {
+    const insertedId = createObjectId('user-1');
+    mockInsertOne.mockResolvedValue({ insertedId } as never);
+    mockFindOne.mockResolvedValueOnce(null as never).mockResolvedValueOnce({
+      _id: insertedId,
+      handle: 'test',
+      createdAt: new Date(),
+      authMethods: {},
+      emails: [{ address: 'test@example.com', verified: false }],
+    } as never);
+    authConfig.onAfterSignup.mockImplementationOnce(() => {
+      throw new Error('analytics down');
+    });
+    authConfig.signup.onSuccess.mockRejectedValueOnce(new Error('async analytics down'));
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const result = await handleSignupWithPassword(
+        { email: 'test@example.com', password: 'Secret123' },
+        baseContext
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+
+      // The account exists, so the caller must not be told the signup failed.
+      expect(result).toBe(insertedId);
+      expect(authConfig.onSignupError).not.toHaveBeenCalled();
+      expect(authConfig.signup.onError).not.toHaveBeenCalled();
+      expect(mockLogError).toHaveBeenCalledWith('Error in onAfterSignup hook:', {
+        error: expect.any(Error),
+      });
+      expect(mockLogError).toHaveBeenCalledWith('Error in signup.onSuccess hook:', {
+        error: expect.any(Error),
+      });
+      expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
   });
 
   test('runs the validatePassword hook with the signup context', async () => {
@@ -204,6 +255,24 @@ describe('auth/signup', () => {
     expect(mockSendVerificationEmail).not.toHaveBeenCalled();
     // A rejected password is a signup failure like any other.
     expect(authConfig.onSignupError).toHaveBeenCalled();
+  });
+
+  test('rejects the signup before creating a user when the verification link cannot be built', async () => {
+    mockAssertVerificationEmailConfigured.mockImplementationOnce(() => {
+      throw new Error(
+        'Unable to build verification link: set _system.site.url (MODELENCE_SITE_URL)'
+      );
+    });
+
+    await expect(
+      handleSignupWithPassword({ email: 'test@example.com', password: 'Secret123' }, baseContext)
+    ).rejects.toThrow(/site\.url/);
+
+    // Runs before the duplicate check, so the error never depends on whether
+    // the email is registered, and no unverifiable account is left behind.
+    expect(mockFindOne).not.toHaveBeenCalled();
+    expect(mockInsertOne).not.toHaveBeenCalled();
+    expect(mockSendVerificationEmail).not.toHaveBeenCalled();
   });
 
   test('uses provided handle when supplied', async () => {

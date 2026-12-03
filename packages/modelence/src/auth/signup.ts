@@ -3,10 +3,10 @@ import { SignupProps, Context, Args, UpdateProfileProps } from '../methods/types
 import { usersCollection } from './db';
 import { isDisposableEmail } from './disposableEmails';
 import { consumeRateLimit } from '../rate-limit/rules';
-import { sendVerificationEmail } from './verification';
+import { assertVerificationEmailConfigured, sendVerificationEmail } from './verification';
 import { validateEmail, validatePassword, validateProfileFields } from './validators';
 import { getAuthConfig } from '@/app/authConfig';
-import { resolveUniqueHandle, isDuplicateEmailError } from './utils';
+import { resolveUniqueHandle, isDuplicateEmailError, fireAuthHook } from './utils';
 import { ValidationError } from '../error';
 
 export async function handleSignupWithPassword(
@@ -65,6 +65,11 @@ export async function handleSignupWithPassword(
       email,
       context: 'signup',
     });
+
+    // A config error, the same for every email, so it can't reveal whether the
+    // address is registered. Checked before insert so a misconfigured server
+    // doesn't leave behind an account whose verification email never went out.
+    assertVerificationEmailConfigured();
 
     const resolvedHandle = await resolveSignupHandle(profileFields, email);
 
@@ -141,29 +146,32 @@ export async function handleSignupWithPassword(
     await sendVerificationEmail({
       userId: result?.insertedId,
       email,
-      baseUrl: connectionInfo?.baseUrl,
     });
 
-    authConfig.onAfterSignup?.({
-      provider: 'email',
-      user: userDocument,
-      session,
-      connectionInfo,
-    });
+    fireAuthHook('onAfterSignup', () =>
+      authConfig.onAfterSignup?.({
+        provider: 'email',
+        user: userDocument,
+        session,
+        connectionInfo,
+      })
+    );
 
-    authConfig.signup?.onSuccess?.(userDocument);
+    fireAuthHook('signup.onSuccess', () => authConfig.signup?.onSuccess?.(userDocument));
 
     return result.insertedId;
   } catch (error) {
     if (error instanceof Error) {
-      authConfig.onSignupError?.({
-        provider: 'email',
-        error,
-        session,
-        connectionInfo,
-      });
+      fireAuthHook('onSignupError', () =>
+        authConfig.onSignupError?.({
+          provider: 'email',
+          error,
+          session,
+          connectionInfo,
+        })
+      );
 
-      authConfig.signup?.onError?.(error);
+      fireAuthHook('signup.onError', () => authConfig.signup?.onError?.(error));
     }
     throw error;
   }

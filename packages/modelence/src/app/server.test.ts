@@ -359,7 +359,7 @@ describe('app/server getCallContext', () => {
 
     const ctx = await getCallContext(req, {} as Response);
 
-    expect(mockAuthenticate).toHaveBeenCalledWith('cookie-token');
+    expect(mockAuthenticate).toHaveBeenCalledWith('cookie-token', { persistNewSession: false });
     expect(ctx.session?.authToken).toBe('session-token');
     expect(ctx.connectionInfo).toMatchObject({
       baseUrl: 'https://localhost:3000',
@@ -367,6 +367,82 @@ describe('app/server getCallContext', () => {
       referrer: 'http://example.com',
     });
     expect(ctx.clientInfo.screenWidth).toBe(100);
+  });
+
+  test('clears authToken cookie when database returns an unauthenticated or expired session', async () => {
+    const clearCookie = vi.fn();
+    const res = { clearCookie } as unknown as Response;
+    const req = createRequest({
+      cookies: { authToken: 'stale-cookie-token' },
+      body: {},
+      headers: { host: 'localhost:3000' },
+      protocol: 'https',
+    });
+    mockGetMongodbUri.mockReturnValue('mongodb://localhost');
+    mockAuthenticate.mockResolvedValue({
+      session: { authToken: 'new-anon-token', expiresAt: new Date(), userId: null },
+      user: null,
+      roles: ['guest'],
+    } as never);
+
+    await getCallContext(req, res);
+
+    expect(mockAuthenticate).toHaveBeenCalledWith('stale-cookie-token', {
+      persistNewSession: false,
+    });
+    expect(clearCookie).toHaveBeenCalledWith(
+      'authToken',
+      expect.objectContaining({ httpOnly: true, path: '/' })
+    );
+  });
+
+  test('does NOT clear authToken cookie when request resolves with an authenticated user', async () => {
+    const clearCookie = vi.fn();
+    const res = { clearCookie } as unknown as Response;
+    const req = createRequest({
+      cookies: { authToken: 'valid-user-cookie' },
+      body: {},
+      headers: { host: 'localhost:3000' },
+      protocol: 'https',
+    });
+    mockGetMongodbUri.mockReturnValue('mongodb://localhost');
+    mockAuthenticate.mockResolvedValue({
+      session: {
+        authToken: 'valid-session-token',
+        expiresAt: new Date(Date.now() + 60_000),
+        userId: 'user-1',
+      },
+      user: { id: 'user-1', handle: 'demo' },
+      roles: ['user'],
+    } as never);
+
+    await getCallContext(req, res);
+
+    expect(mockAuthenticate).toHaveBeenCalledWith('valid-user-cookie', {
+      persistNewSession: false,
+    });
+    expect(clearCookie).not.toHaveBeenCalled();
+  });
+
+  test('does NOT clear authToken cookie when request has no authToken cookie', async () => {
+    const clearCookie = vi.fn();
+    const res = { clearCookie } as unknown as Response;
+    const req = createRequest({
+      cookies: {},
+      body: {},
+      headers: { host: 'localhost:3000' },
+      protocol: 'https',
+    });
+    mockGetMongodbUri.mockReturnValue('mongodb://localhost');
+    mockAuthenticate.mockResolvedValue({
+      session: { authToken: 'new-anon-token', expiresAt: new Date(), userId: null },
+      user: null,
+      roles: ['guest'],
+    } as never);
+
+    await getCallContext(req, res);
+
+    expect(clearCookie).not.toHaveBeenCalled();
   });
 
   test('does not trust X-Forwarded-For when the request IP is direct', async () => {
@@ -416,7 +492,7 @@ describe('app/server getCallContext', () => {
 
     const ctx = await getCallContext(req, {} as Response);
 
-    expect(mockAuthenticate).toHaveBeenCalledWith('body-token');
+    expect(mockAuthenticate).toHaveBeenCalledWith('body-token', { persistNewSession: false });
     expect(ctx.session?.authToken).toBe('body-token');
   });
 
@@ -609,6 +685,8 @@ describe('app/server getCallContext', () => {
       // Express resolves `protocol` from X-Forwarded-Proto for a trusted proxy.
       protocol: 'https',
     });
+    req.socket = { remoteAddress: '10.0.0.5' } as unknown as Request['socket'];
+    req.app = createTrustingApp(['10.0.0.0/8']);
     mockGetMongodbUri.mockReturnValue('');
 
     const ctx = await getCallContext(req, {} as Response);
@@ -626,11 +704,44 @@ describe('app/server getCallContext', () => {
       // Express already takes the left-most X-Forwarded-Proto value itself.
       protocol: 'https',
     });
+    req.socket = { remoteAddress: '10.0.0.5' } as unknown as Request['socket'];
+    req.app = createTrustingApp(['10.0.0.0/8']);
     mockGetMongodbUri.mockReturnValue('');
 
     const ctx = await getCallContext(req, {} as Response);
 
     expect(ctx.connectionInfo.baseUrl).toBe('https://public.example.com');
+  });
+
+  test('ignores X-Forwarded-Host from a peer that is not a trusted proxy', async () => {
+    const req = createRequest({
+      headers: {
+        host: 'app.example.com',
+        // A direct caller can send this to poison links built from baseUrl.
+        'x-forwarded-host': 'attacker.example',
+      },
+      protocol: 'http',
+    });
+    req.socket = { remoteAddress: '203.0.113.9' } as unknown as Request['socket'];
+    req.app = createTrustingApp(['10.0.0.0/8']);
+    mockGetMongodbUri.mockReturnValue('');
+
+    const ctx = await getCallContext(req, {} as Response);
+
+    expect(ctx.connectionInfo.baseUrl).toBe('http://app.example.com');
+  });
+
+  test('ignores X-Forwarded-Host when the peer address is unknown', async () => {
+    const req = createRequest({
+      headers: { host: 'app.example.com', 'x-forwarded-host': 'attacker.example' },
+      protocol: 'http',
+    });
+    req.app = createTrustingApp(['10.0.0.0/8']);
+    mockGetMongodbUri.mockReturnValue('');
+
+    const ctx = await getCallContext(req, {} as Response);
+
+    expect(ctx.connectionInfo.baseUrl).toBe('http://app.example.com');
   });
 
   test('ignores X-Forwarded-Proto that Express did not trust', async () => {

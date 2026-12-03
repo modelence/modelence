@@ -34,6 +34,7 @@ const mockGetConfig = vi.fn();
 const mockInvalidateAllUserSessions = vi.fn();
 const mockMagicLinkTokensDeleteMany = vi.fn();
 const mockResetTokensDeleteMany = vi.fn();
+const mockClaimUnverifiedEmail = vi.fn(async (_userId: unknown, _email: string) => null);
 
 const mockLogError = vi.fn();
 const mockCaptureError = vi.fn();
@@ -45,6 +46,10 @@ vi.doMock('@/telemetry', async () => ({
 
 vi.doMock('./session', () => ({
   invalidateAllUserSessions: mockInvalidateAllUserSessions,
+}));
+
+vi.doMock('./claimEmail', () => ({
+  claimUnverifiedEmail: mockClaimUnverifiedEmail,
 }));
 
 vi.doMock('@/server', () => ({
@@ -388,6 +393,21 @@ describe('auth/resetPassword', () => {
       ).rejects.toThrow('Email provider is not configured');
     });
 
+    test('fails the same way for unknown emails when the provider is not configured', async () => {
+      mockValidateEmail.mockReturnValue('nobody@example.com');
+      mockGetEmailConfig.mockReturnValue({ provider: null });
+      mockUsersFindOne.mockResolvedValue(null);
+
+      await expect(
+        handleSendResetPasswordToken(
+          { email: 'nobody@example.com' },
+          createContext({ connectionInfo: { baseUrl: 'https://example.com' } })
+        )
+      ).rejects.toThrow('Email provider is not configured');
+
+      expect(mockUsersFindOne).not.toHaveBeenCalled();
+    });
+
     test('uses default email template if custom template not provided', async () => {
       const email = 'user@example.com';
       const resetToken = 'token123';
@@ -497,12 +517,13 @@ describe('auth/resetPassword', () => {
       );
     });
 
-    test('uses connection info baseUrl as fallback', async () => {
+    test('never builds the link from the request host when _system.site.url is unset', async () => {
+      // The request-derived base URL comes from Host / X-Forwarded-Host, which
+      // an anonymous caller controls. Using it would email a genuine reset token
+      // inside a link to the caller's host (password reset poisoning).
       const email = 'user@example.com';
-      const resetToken = 'token789';
 
-      mockGetConfig.mockReturnValue(undefined);
-
+      mockGetConfig.mockReturnValue(undefined); // no _system.site.url
       mockValidateEmail.mockReturnValue(email);
       mockUsersFindOne.mockResolvedValue(
         createMockUser({
@@ -511,22 +532,34 @@ describe('auth/resetPassword', () => {
           status: 'active',
         })
       );
-      mockRandomBytes.mockReturnValue({
-        toString: () => resetToken,
-      });
+      mockRandomBytes.mockReturnValue({ toString: () => 'tok' });
 
-      await handleSendResetPasswordToken(
-        { email },
-        createContext({ connectionInfo: { baseUrl: 'https://connection.com' } })
-      );
+      await expect(
+        handleSendResetPasswordToken(
+          { email },
+          createContext({ connectionInfo: { baseUrl: 'http://attacker.example' } })
+        )
+      ).rejects.toThrow(/site\.url|MODELENCE_SITE_URL/);
 
-      expect(mockEmailProvider.sendEmail).toHaveBeenCalledWith(
-        expect.objectContaining({
-          html: expect.stringContaining(
-            'https://connection.com/api/_internal/auth/reset-password?token='
-          ),
-        })
-      );
+      expect(mockResetTokensInsertOne).not.toHaveBeenCalled();
+      expect(mockEmailProvider.sendEmail).not.toHaveBeenCalled();
+    });
+
+    test('fails the same way for unknown emails when _system.site.url is unset', async () => {
+      // The config check runs before the user lookup, so the error never
+      // depends on whether the address is registered.
+      mockGetConfig.mockReturnValue(undefined);
+      mockValidateEmail.mockReturnValue('nobody@example.com');
+      mockUsersFindOne.mockResolvedValue(null);
+
+      await expect(
+        handleSendResetPasswordToken(
+          { email: 'nobody@example.com' },
+          createContext({ connectionInfo: { baseUrl: 'https://example.com' } })
+        )
+      ).rejects.toThrow(/site\.url|MODELENCE_SITE_URL/);
+
+      expect(mockUsersFindOne).not.toHaveBeenCalled();
     });
 
     test('throws (no email sent) when no base URL can be resolved', async () => {
@@ -544,11 +577,11 @@ describe('auth/resetPassword', () => {
       mockRandomBytes.mockReturnValue({ toString: () => 'tok' });
 
       await expect(
-        // connectionInfo.baseUrl also absent
         handleSendResetPasswordToken({ email }, createContext({ connectionInfo: {} }))
       ).rejects.toThrow(/site\.url|MODELENCE_SITE_URL/);
 
-      // A broken link must never be emailed.
+      // Neither an orphaned token nor a broken link.
+      expect(mockResetTokensInsertOne).not.toHaveBeenCalled();
       expect(mockEmailProvider.sendEmail).not.toHaveBeenCalled();
     });
 
@@ -676,18 +709,11 @@ describe('auth/resetPassword', () => {
       expect(mockResetTokensFindOneAndDelete).toHaveBeenCalledWith({ _id: tokenDoc!._id });
       expect(mockUsersFindOne).toHaveBeenCalledWith({ _id: userId });
       expect(mockBcryptHash).toHaveBeenCalledWith(password, 10);
-      expect(mockUsersUpdateOne).toHaveBeenNthCalledWith(
-        1,
+      expect(mockClaimUnverifiedEmail).toHaveBeenCalledWith(userId, email);
+      expect(mockUsersUpdateOne).toHaveBeenCalledTimes(1);
+      expect(mockUsersUpdateOne).toHaveBeenCalledWith(
         { _id: userId },
         { $set: { 'authMethods.password.hash': hashedPassword } }
-      );
-      // The verify write uses strength-2 collation so a lowercased token email
-      // still matches a stored address that kept its original casing.
-      expect(mockUsersUpdateOne).toHaveBeenNthCalledWith(
-        2,
-        { _id: userId, 'emails.address': email },
-        { $set: { 'emails.$.verified': true } },
-        { collation: { locale: 'en', strength: 2 } }
       );
       expect(mockInvalidateAllUserSessions).toHaveBeenCalledWith(userId);
       expect(mockResetTokensDeleteOne).not.toHaveBeenCalled();
@@ -810,36 +836,40 @@ describe('auth/resetPassword', () => {
       expect(mockUsersUpdateOne).not.toHaveBeenCalled();
     });
 
-    test('verifies the email with strength-2 collation so mixed-case stored addresses still match', async () => {
+    test('claims the address before setting the new password, so the claim cannot wipe it', async () => {
+      // A reset can be the first proof that someone owns the address. The claim
+      // then drops the password and OAuth providers whoever pre-registered it
+      // attached; run after the password write, it would drop the new one too.
       const token = 'validtoken123';
       const password = 'NewP@ssw0rd!';
       const userId = new ObjectId();
-      // Token email is lowercased; the stored address kept its original casing
-      // (e.g. an OAuth-created account). Without collation the positional update
-      // would miss and leave the email unverified after a successful reset.
-      const tokenEmail = 'user@example.com';
+      const email = 'user@example.com';
 
       mockValidatePassword.mockReturnValue(password);
       mockUsersFindOne.mockResolvedValue(
         createMockUser({
           _id: userId,
-          emails: [{ address: 'User@Example.com', verified: false }],
-          authMethods: { password: { hash: 'oldHash' } },
+          emails: [{ address: email, verified: false }],
+          authMethods: {
+            password: { hash: 'attacker-hash' },
+            google: { id: 'attacker-google-id' },
+          },
         })
       );
       mockBcryptHash.mockResolvedValue('hashedNewPassword');
 
-      const tokenDoc = createMockResetToken({ userId, email: tokenEmail, token });
+      const tokenDoc = createMockResetToken({ userId, email, token });
       mockResetTokensFindOne.mockResolvedValue(tokenDoc);
       mockResetTokensFindOneAndDelete.mockResolvedValue(tokenDoc);
 
       await handleResetPassword({ token, password }, createContext());
 
-      expect(mockUsersUpdateOne).toHaveBeenCalledWith(
-        { _id: userId, 'emails.address': tokenEmail },
-        { $set: { 'emails.$.verified': true } },
-        { collation: { locale: 'en', strength: 2 } }
+      expect(mockClaimUnverifiedEmail).toHaveBeenCalledWith(userId, email);
+      expect(mockClaimUnverifiedEmail.mock.invocationCallOrder[0]).toBeLessThan(
+        mockUsersUpdateOne.mock.invocationCallOrder[0]
       );
+      // Sessions are signed out whether or not the claim ran.
+      expect(mockInvalidateAllUserSessions).toHaveBeenCalledWith(userId);
     });
 
     test('revokes outstanding magic link tokens for all of the user emails, lowercased', async () => {
@@ -996,6 +1026,7 @@ describe('auth/resetPassword', () => {
 
       await handleResetPassword({ token, password }, createContext());
 
+      expect(mockClaimUnverifiedEmail).not.toHaveBeenCalled();
       expect(mockUsersUpdateOne).toHaveBeenCalledTimes(1);
       expect(mockUsersUpdateOne).toHaveBeenCalledWith(
         { _id: userId },
