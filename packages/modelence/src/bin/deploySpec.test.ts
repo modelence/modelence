@@ -56,6 +56,70 @@ describe('modelence.config.json presence', () => {
   });
 });
 
+describe('Modelence framework apps', () => {
+  const service = { app: { type: 'service', start: { commands: ['npm start'] } } };
+  const dependOnModelence = () =>
+    writeFile(
+      join(dir, 'package.json'),
+      JSON.stringify({ dependencies: { modelence: '^0.18.0' } })
+    );
+
+  it('adds the MongoDB and Elastic the file leaves out, without touching the file', async () => {
+    await dependOnModelence();
+    await writeFile(join(dir, 'modelence.config.json'), JSON.stringify({ resources: service }));
+    expect(await prepareSpec(dir)).toEqual({
+      resources: { ...service, db: { type: 'mongodb' }, metrics: { type: 'elastic' } },
+    });
+    expect(logged).toContain('  db:      db (mongodb)');
+    expect(logged).toContain('  metrics: metrics (elastic)');
+    expect(logged).toContain('  (db and metrics added: a Modelence app always needs them)');
+    expect(await readAppSpecFile(dir)).toEqual({ resources: service });
+  });
+
+  it('keeps the ones the file declares, under their own names', async () => {
+    await dependOnModelence();
+    const spec = { resources: { ...service, main: { type: 'mongodb' }, db: { type: 'redis' } } };
+    await writeFile(join(dir, 'modelence.config.json'), JSON.stringify(spec));
+    expect(await prepareSpec(dir)).toEqual({
+      resources: { ...spec.resources, metrics: { type: 'elastic' } },
+    });
+  });
+
+  it('picks a free name when db is taken', async () => {
+    await dependOnModelence();
+    const spec = {
+      resources: { ...service, db: { type: 'postgres' }, metrics: { type: 'telemetry' } },
+    };
+    await writeFile(join(dir, 'modelence.config.json'), JSON.stringify(spec));
+    expect(await prepareSpec(dir)).toEqual({
+      resources: {
+        ...spec.resources,
+        'db-2': { type: 'mongodb' },
+        'metrics-2': { type: 'elastic' },
+      },
+    });
+  });
+
+  it('finds the framework in a service root', async () => {
+    await mkdir(join(dir, 'apps/web'), { recursive: true });
+    await writeFile(
+      join(dir, 'apps/web/package.json'),
+      JSON.stringify({ dependencies: { modelence: '^0.18.0' } })
+    );
+    const resources = { web: { type: 'service', root: 'apps/web' } };
+    await writeFile(join(dir, 'modelence.config.json'), JSON.stringify({ resources }));
+    expect(await prepareSpec(dir)).toEqual({
+      resources: { ...resources, db: { type: 'mongodb' }, metrics: { type: 'elastic' } },
+    });
+  });
+
+  it('adds nothing to an app that does not depend on modelence', async () => {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ dependencies: { express: '^4' } }));
+    await writeFile(join(dir, 'modelence.config.json'), JSON.stringify({ resources: service }));
+    expect(await prepareSpec(dir)).toEqual({ resources: service });
+  });
+});
+
 describe('modelence.config.json parsing', () => {
   it('accepts comments and trailing commas', async () => {
     await writeFile(
@@ -96,6 +160,50 @@ describe('modelence.config.json parsing', () => {
     await writeFile(join(dir, 'modelence.config.json'), JSON.stringify({ builds: {}, web: {} }));
     await expect(prepareSpec(dir)).rejects.toThrow('unknown key "builds"');
   });
+
+  it("accepts a service's watch paths and prints them in the plan", async () => {
+    const spec = {
+      resources: {
+        app: { type: 'service', watchPaths: ['apps/api', 'shared', 'package-lock.json'] },
+      },
+    };
+    await writeFile(join(dir, 'modelence.config.json'), JSON.stringify(spec));
+    expect(await prepareSpec(dir)).toEqual(spec);
+    expect(logged).toContain('  watch:   apps/api, shared, package-lock.json');
+  });
+
+  it.each([[], 'shared', ['shared', 42], ['  ']])(
+    'rejects watch paths that are not a list of paths (%j)',
+    async (watchPaths) => {
+      await writeFile(
+        join(dir, 'modelence.config.json'),
+        JSON.stringify({ resources: { app: { type: 'service', watchPaths } } })
+      );
+      await expect(prepareSpec(dir)).rejects.toThrow(
+        '"resources.app.watchPaths" must be a non-empty list of paths'
+      );
+    }
+  );
+
+  it("accepts a service's ports and prints them in the plan", async () => {
+    const spec = { resources: { app: { type: 'service', ports: [3000, 9090] } } };
+    await writeFile(join(dir, 'modelence.config.json'), JSON.stringify(spec));
+    expect(await prepareSpec(dir)).toEqual(spec);
+    expect(logged).toContain('  ports:   3000, 9090');
+  });
+
+  it.each([8000, [], ['8000'], [80.5], [0], [65536]])(
+    'rejects ports that are not a list of port numbers (%j)',
+    async (ports) => {
+      await writeFile(
+        join(dir, 'modelence.config.json'),
+        JSON.stringify({ resources: { app: { type: 'service', ports } } })
+      );
+      await expect(prepareSpec(dir)).rejects.toThrow(
+        '"resources.app.ports" must be a non-empty list of port numbers'
+      );
+    }
+  );
 
   it('rejects sections of the wrong kind', async () => {
     await writeFile(join(dir, 'modelence.config.json'), JSON.stringify({ env: ['A'] }));
@@ -210,6 +318,38 @@ describe('plan formatting', () => {
     expect(lines).toContain('  env:     API_KEY (secret)');
   });
 
+  // The Dockerfile defines the image and build, and its CMD runs without start.
+  it("prints a Dockerfile service's Dockerfile and ports instead of the Node.js defaults", () => {
+    expect(
+      formatAppSpec({
+        resources: {
+          worker: {
+            type: 'service',
+            root: 'worker',
+            dockerfile: 'Dockerfile',
+            ports: [8080, 9090],
+          },
+        },
+      })
+    ).toEqual([
+      '  root:    worker',
+      '  dockerfile: Dockerfile',
+      "  start:   (the Dockerfile's CMD)",
+      '  ports:   8080, 9090',
+    ]);
+    expect(
+      formatAppSpec({
+        resources: {
+          worker: {
+            type: 'service',
+            dockerfile: 'worker/Dockerfile',
+            start: { commands: ['python -m worker'] },
+          },
+        },
+      })
+    ).toEqual(['  dockerfile: worker/Dockerfile', '  start:   python -m worker']);
+  });
+
   it('labels each resource only when there is more than one', () => {
     expect(formatAppSpec({ resources: { api: { type: 'service' } } })).not.toContain(
       '  resource: api'
@@ -219,6 +359,24 @@ describe('plan formatting', () => {
     });
     expect(lines).toContain('  resource: api');
     expect(lines).toContain('  resource: web');
+  });
+
+  it("lists the platform's mongodb and elastic apart from the service", () => {
+    expect(
+      formatAppSpec({
+        resources: {
+          api: { type: 'service', start: { commands: ['node server.js'] } },
+          db: { type: 'mongodb' },
+          metrics: { type: 'elastic' },
+        },
+      })
+    ).toEqual([
+      '  image:   default (node-22-slim)',
+      '  build:   default (npm install)',
+      '  start:   node server.js',
+      '  db:      db (mongodb)',
+      '  metrics: metrics (elastic)',
+    ]);
   });
 
   it('lists managed resources apart from the service, with what each variable takes', () => {
