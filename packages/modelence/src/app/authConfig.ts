@@ -166,8 +166,9 @@ export type BeforeSignupProps = {
 export type BeforeLoginProps = {
   /**
    * The existing account about to be signed in, as stored before this login.
-   * Profile fields an OAuth login would backfill, and a provider an OAuth
-   * auto-link would attach, are not on it yet.
+   * On a web OAuth login, profile fields the login would backfill, and a
+   * provider an auto-link would attach, are not on it yet. On a native (mobile)
+   * OAuth login they are, since the callback has already written them.
    */
   user: User;
   /** Provider used for this login. */
@@ -301,8 +302,9 @@ export type AuthConfig = {
    * show the user the message, delivered as an OAuth error with the error's
    * own `status` and the `login_rejected` code. Any other error still blocks
    * the login but is reported as a generic failure, since its message may
-   * expose internals. A native (mobile) OAuth login is checked at the provider
-   * callback, before the app is handed a code to redeem.
+   * expose internals. A native (mobile) OAuth login is checked when the app
+   * redeems its sign-in code, where its session is created, and a rejection is
+   * returned to the app as that call's error.
    *
    * @example
    * ```typescript

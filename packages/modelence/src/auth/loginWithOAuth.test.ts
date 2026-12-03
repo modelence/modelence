@@ -1,6 +1,8 @@
 import { ObjectId } from 'mongodb';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { ValidationError } from '../error';
+
 const mockConsumeOAuthExchangeCode = vi.fn();
 const FRESH_AUTH_TOKEN = 'fresh-auth-token';
 const mockStartUserSession = vi.fn(async (_previousAuthToken: string | null, userId: unknown) => ({
@@ -222,5 +224,63 @@ describe('auth/loginWithOAuth', () => {
     await expect(handleLoginWithOAuth({ code: 'spent' }, makeContext())).rejects.toThrow();
 
     expect(onLoginError).not.toHaveBeenCalled();
+  });
+
+  describe('onBeforeLogin', () => {
+    test('runs with the redeemed user before the session is created', async () => {
+      const onBeforeLogin = vi.fn();
+      mockGetAuthConfig.mockReturnValue({ onBeforeLogin });
+
+      await handleLoginWithOAuth({ code: 'valid-code' }, makeContext());
+
+      expect(onBeforeLogin).toHaveBeenCalledTimes(1);
+      expect(onBeforeLogin).toHaveBeenCalledWith({
+        provider: 'google',
+        user: userDoc,
+        connectionInfo: { ip: '1.2.3.4' },
+      });
+      expect(onBeforeLogin.mock.invocationCallOrder[0]).toBeLessThan(
+        mockStartUserSession.mock.invocationCallOrder[0]
+      );
+    });
+
+    test('a rejecting hook creates no session and reports the error once', async () => {
+      const rejection = new ValidationError('Use your company SSO to sign in');
+      const onBeforeLogin = vi.fn().mockRejectedValue(rejection);
+      const onAfterLogin = vi.fn();
+      const onLoginError = vi.fn();
+      const loginOnError = vi.fn();
+      mockGetAuthConfig.mockReturnValue({
+        onBeforeLogin,
+        onAfterLogin,
+        onLoginError,
+        login: { onError: loginOnError },
+      });
+      const res = {};
+
+      await expect(handleLoginWithOAuth({ code: 'valid-code' }, makeContext({ res }))).rejects.toBe(
+        rejection
+      );
+
+      expect(mockStartUserSession).not.toHaveBeenCalled();
+      expect(mockSetAuthTokenCookie).not.toHaveBeenCalled();
+      expect(onAfterLogin).not.toHaveBeenCalled();
+      expect(onLoginError).toHaveBeenCalledTimes(1);
+      expect(onLoginError).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: 'google', error: rejection })
+      );
+      expect(loginOnError).toHaveBeenCalledWith(rejection);
+    });
+
+    test('is not called when the account is no longer active', async () => {
+      const onBeforeLogin = vi.fn();
+      mockGetAuthConfig.mockReturnValue({ onBeforeLogin });
+      mockFindOne.mockResolvedValue(null);
+
+      await expect(handleLoginWithOAuth({ code: 'valid-code' }, makeContext())).rejects.toThrow(
+        'Invalid or expired sign-in code'
+      );
+      expect(onBeforeLogin).not.toHaveBeenCalled();
+    });
   });
 });

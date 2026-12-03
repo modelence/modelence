@@ -429,7 +429,9 @@ describe('auth/providers/oauthCommon', () => {
         expect(authConfig.login.onError).toHaveBeenCalledWith(rejection);
       });
 
-      test('a rejecting hook reaches a mobile app as login_rejected without minting a code', async () => {
+      // A native login is checked when the app redeems its code, where the
+      // session is created; running it here too would fire the hook twice.
+      test('is left to code redemption on a mobile login', async () => {
         const onBeforeLogin = vi
           .fn()
           .mockRejectedValue(new ValidationError('Use your company SSO to sign in'));
@@ -443,12 +445,9 @@ describe('auth/providers/oauthCommon', () => {
           codeChallenge: 'challenge',
         });
 
-        const redirectUrl = new URL(
-          vi.mocked(mobileRes.redirect).mock.calls[0][0] as unknown as string
-        );
-        expect(redirectUrl.searchParams.get('errorCode')).toBe('login_rejected');
-        expect(redirectUrl.searchParams.get('error')).toBe('Use your company SSO to sign in');
-        expect(mockIssueOAuthExchangeCode).not.toHaveBeenCalled();
+        expect(onBeforeLogin).not.toHaveBeenCalled();
+        expect(mockIssueOAuthExchangeCode).toHaveBeenCalled();
+        expect(authConfig.onLoginError).not.toHaveBeenCalled();
       });
 
       test('an unexpected hook failure blocks the login and propagates to the callback', async () => {
@@ -463,10 +462,12 @@ describe('auth/providers/oauthCommon', () => {
 
         expect(mockCreateSession).not.toHaveBeenCalled();
         expect(res.json).not.toHaveBeenCalled();
+        // Reported by the veto helper alone, not again by the caller's catch.
         expect(authConfig.onLoginError).toHaveBeenCalledTimes(1);
         expect(authConfig.onLoginError).toHaveBeenCalledWith(
           expect.objectContaining({ provider: 'google', error: failure })
         );
+        expect(authConfig.login.onError).toHaveBeenCalledTimes(1);
       });
 
       test('a rejecting hook stops an auto-link before the provider is linked', async () => {

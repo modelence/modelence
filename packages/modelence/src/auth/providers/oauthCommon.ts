@@ -282,18 +282,39 @@ export async function authenticateUser(
   res.redirect('/');
 }
 
+/** Reports a failed OAuth login to both the `login.onError` and `onLoginError` hooks. */
+function reportLoginError(
+  error: unknown,
+  provider: OAuthProvider,
+  session: Session | null,
+  connectionInfo: ConnectionInfo
+): void {
+  if (!(error instanceof Error)) {
+    return;
+  }
+
+  const authConfig = getAuthConfig();
+  fireAuthHook('login.onError', () => authConfig.login?.onError?.(error));
+  fireAuthHook('onLoginError', () =>
+    authConfig.onLoginError?.({ provider, error, session, connectionInfo })
+  );
+}
+
 /**
  * Runs the app's `onBeforeLogin` veto before anything is written or a session
- * exists. A veto is an expected outcome, so it is answered here with the hook's
- * own message and reported to the login error hooks; left to propagate, the
- * provider callback would report it as a generic 500.
+ * exists. A veto is an expected outcome rather than a failed flow, so it is
+ * answered here with the hook's own message: left to propagate, the provider
+ * callback would report it as a generic 500.
  *
- * Only a `ModelenceError` counts as a veto. Anything else is the hook failing,
- * so it propagates to the caller, which reports it and lets the callback answer
- * generically.
+ * Every error is reported to the login error hooks here, so call this outside
+ * the caller's `try`, the way `passesBeforeSignup` is called: a `catch` that
+ * reports login errors would report it a second time. Only a `ModelenceError`
+ * counts as a veto; anything else is the hook failing and is re-thrown, so the
+ * callback answers generically.
  *
- * Runs on mobile too: the callback is where the account is decided, and a
- * vetoed login must not be handed an exchange code at all.
+ * Skipped on mobile: the callback only mints an exchange code, and the session
+ * is created when the app redeems it, so `handleLoginWithOAuth` runs the hook
+ * there, next to `onAfterLogin` and the account status re-check.
  *
  * Returns `false` when the login was rejected and the response has been sent.
  */
@@ -305,24 +326,23 @@ async function passesBeforeLogin(
   connectionInfo: ConnectionInfo,
   outcome: OAuthOutcome
 ): Promise<boolean> {
-  const authConfig = getAuthConfig();
+  if (outcome.platform === 'mobile') {
+    return true;
+  }
 
   try {
-    await authConfig.onBeforeLogin?.({ provider, user, connectionInfo });
+    await getAuthConfig().onBeforeLogin?.({ provider, user, connectionInfo });
     return true;
   } catch (error) {
-    if (!(error instanceof ModelenceError)) {
-      throw error;
-    }
+    reportLoginError(error, provider, session, connectionInfo);
 
-    fireAuthHook('login.onError', () => authConfig.login?.onError?.(error));
-    fireAuthHook('onLoginError', () =>
-      authConfig.onLoginError?.({ provider, error, session, connectionInfo })
-    );
-    // Same status a method call would answer with, so a hook behaves the same
-    // on every login path.
-    sendOAuthError(res, error.status, error.message, outcome, 'login_rejected');
-    return false;
+    if (error instanceof ModelenceError) {
+      // Same status a method call would answer with, so a hook behaves the
+      // same on every login path.
+      sendOAuthError(res, error.status, error.message, outcome, 'login_rejected');
+      return false;
+    }
+    throw error;
   }
 }
 
@@ -336,25 +356,26 @@ async function handleExistingProviderLogin(
 ) {
   const authConfig = getAuthConfig();
 
+  if (existingUser.status === 'disabled' || existingUser.status === 'deleted') {
+    sendOAuthError(res, 400, 'User account is not active.', outcome, 'account_inactive');
+    return;
+  }
+
+  // Outside the `try`: it reports its own errors to the login error hooks.
+  if (
+    !(await passesBeforeLogin(
+      res,
+      existingUser,
+      userData.providerName,
+      session,
+      connectionInfo,
+      outcome
+    ))
+  ) {
+    return;
+  }
+
   try {
-    if (existingUser.status === 'disabled' || existingUser.status === 'deleted') {
-      sendOAuthError(res, 400, 'User account is not active.', outcome, 'account_inactive');
-      return;
-    }
-
-    if (
-      !(await passesBeforeLogin(
-        res,
-        existingUser,
-        userData.providerName,
-        session,
-        connectionInfo,
-        outcome
-      ))
-    ) {
-      return;
-    }
-
     //Add User FirstName,LastName, AvatarURL if not exists
     const update: Partial<Pick<OAuthUserData, 'firstName' | 'lastName' | 'avatarUrl'>> = {};
 
@@ -389,18 +410,7 @@ async function handleExistingProviderLogin(
       fireAuthHook('login.onSuccess', () => authConfig.login?.onSuccess?.(user));
     }
   } catch (error) {
-    if (error instanceof Error) {
-      fireAuthHook('login.onError', () => authConfig.login?.onError?.(error));
-
-      fireAuthHook('onLoginError', () =>
-        authConfig.onLoginError?.({
-          provider: userData.providerName,
-          error,
-          session,
-          connectionInfo,
-        })
-      );
-    }
+    reportLoginError(error, userData.providerName, session, connectionInfo);
     throw error;
   }
 }
@@ -438,21 +448,22 @@ async function handleExistingEmailLogin(
       return;
     }
 
-    try {
-      // Before the link below, so a vetoed login doesn't attach the provider.
-      if (
-        !(await passesBeforeLogin(
-          res,
-          existingUserByEmail,
-          userData.providerName,
-          session,
-          connectionInfo,
-          outcome
-        ))
-      ) {
-        return;
-      }
+    // Before the link below, so a vetoed login doesn't attach the provider.
+    // Outside the `try`: it reports its own errors to the login error hooks.
+    if (
+      !(await passesBeforeLogin(
+        res,
+        existingUserByEmail,
+        userData.providerName,
+        session,
+        connectionInfo,
+        outcome
+      ))
+    ) {
+      return;
+    }
 
+    try {
       // Build profile fields to backfill from provider data if missing
       const profileUpdate: Partial<Pick<OAuthUserData, 'firstName' | 'lastName' | 'avatarUrl'>> = {
         ...(existingUserByEmail.firstName === undefined &&
@@ -523,18 +534,7 @@ async function handleExistingEmailLogin(
 
       return;
     } catch (error) {
-      if (error instanceof Error) {
-        fireAuthHook('login.onError', () => authConfig.login?.onError?.(error));
-
-        fireAuthHook('onLoginError', () =>
-          authConfig.onLoginError?.({
-            provider: userData.providerName,
-            error,
-            session,
-            connectionInfo,
-          })
-        );
-      }
+      reportLoginError(error, userData.providerName, session, connectionInfo);
       throw error;
     }
   }

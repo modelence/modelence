@@ -88,6 +88,16 @@ export async function handleLoginWithOAuth(
       throw invalidCodeError();
     }
 
+    // The mobile callback skips this hook and leaves it to here, where the
+    // session is created, like every other login path. A veto reaches the app
+    // as this method's error, and the code is already spent: the user starts
+    // a new sign-in.
+    await getAuthConfig().onBeforeLogin?.({
+      provider: claimed.provider,
+      user: userDoc,
+      connectionInfo,
+    });
+
     const userSession = await startUserSession(session.authToken, userDoc._id);
 
     // The pre-login token is gone now. A same-tab web redemption may still

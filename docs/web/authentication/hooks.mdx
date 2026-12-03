@@ -185,9 +185,9 @@ How a rejection reaches the user depends on the provider:
 
 - **Password, magic link and one-time code:** the thrown error is returned to the client like any other login error. A rejected magic link or one-time code is not used up, so the user can try it again; each try still counts toward the magic link rate limits.
 - **OAuth:** throw a `ModelenceError` such as `ValidationError` or `AuthError` to show the user your message. It is delivered like any other OAuth error, with the error's own `status` and the `login_rejected` [error code](#oautherrorredirecturl). Any other error still blocks the login but is reported as a generic failure, since its message may expose internals. A rejected OAuth login doesn't backfill the profile, and with `oauthAccountLinking: 'auto'` it doesn't link the provider to the account.
-- **Native (mobile) OAuth:** the hook runs at the provider callback, before the app is given a code to redeem, and is not run again when the app redeems it. A rejection reaches the app's deep link with `errorCode=login_rejected`.
+- **Native (mobile) OAuth:** the hook runs when the app redeems its sign-in code, where the session is created, and not at the provider callback. A rejection is returned to the app as the redemption call's error, like a password login, and the code is used up, so the user starts a new sign-in. Because the callback has already run, a rejected native login may still have backfilled the profile and, with `oauthAccountLinking: 'auto'`, linked the provider.
 
-`user` is the account as stored before this login. Profile fields that an OAuth login would backfill, and a provider that an auto-link would attach, are not on it yet.
+`user` is the account as stored before this login. On a web OAuth login, profile fields that the login would backfill, and a provider that an auto-link would attach, are not on it yet. On a native login they are, since the callback has already written them.
 
 **Props:**
 
@@ -327,7 +327,7 @@ function LoginPage() {
 | `email_exists` | A user with this email already exists and the provider account can't be attached to it automatically. Sign in another way first, then link the provider. |
 | `email_required` | The provider didn't return a usable (verified) email address. |
 | `signup_rejected` | Your `onBeforeSignup` hook threw a `ModelenceError` for the new account. |
-| `login_rejected` | Your `onBeforeLogin` hook threw a `ModelenceError` for the existing account. |
+| `login_rejected` | Your `onBeforeLogin` hook threw a `ModelenceError` for the existing account. Web only: a native login is checked when the app redeems its code. |
 | `not_signed_in` | A provider link was started without a signed-in user. |
 | `link_failed` | The provider account couldn't be linked, for example because it is already linked to a different user. |
 | `oauth_failed` | Any other failure, such as an error talking to the provider. |
