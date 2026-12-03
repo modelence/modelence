@@ -7,6 +7,7 @@ import { getResponseTypeMap, sanitizeResult } from '../methods/serialize';
 import { ACCESS_REVOKED_ERROR } from './constants';
 import { LiveQueryCleanup } from './context';
 import { Context } from '@/methods/types';
+import { logError } from '@/telemetry';
 
 interface ActiveSubscription {
   cleanup: LiveQueryCleanup | null;
@@ -61,7 +62,10 @@ export async function handleSubscribeLiveQuery(socket: Socket, payload: unknown,
       try {
         existingSub.cleanup();
       } catch (err) {
-        console.error('[LiveQuery] Error cleaning up existing subscription:', err);
+        logError('[LiveQuery] Error cleaning up existing subscription', {
+          subscriptionId,
+          error: err,
+        });
       }
     } else {
       // Subscription is still initializing - mark it for abort so it cleans up when ready
@@ -106,7 +110,10 @@ export async function handleSubscribeLiveQuery(socket: Socket, payload: unknown,
       try {
         subscription.cleanup?.();
       } catch (error) {
-        console.error('[LiveQuery] Error cleaning up revoked subscription:', error);
+        logError('[LiveQuery] Error cleaning up revoked subscription', {
+          subscriptionId,
+          error,
+        });
       }
       // A replacement may now own the same subscription ID.
       if (subs.get(subscriptionId) === subscription) {
@@ -155,7 +162,11 @@ export async function handleSubscribeLiveQuery(socket: Socket, payload: unknown,
           if (subscription.aborted) {
             return;
           }
-          console.error(`[LiveQuery] Error fetching data for ${method}:`, err);
+          logError('[LiveQuery] Error fetching data', {
+            method,
+            subscriptionId,
+            error: err,
+          });
           socket.emit('liveQueryError', {
             subscriptionId,
             error: err instanceof Error ? err.message : String(err),
@@ -186,7 +197,10 @@ export async function handleSubscribeLiveQuery(socket: Socket, payload: unknown,
         try {
           cleanup();
         } catch (err) {
-          console.error('[LiveQuery] Error cleaning up after disconnect during setup:', err);
+          logError('[LiveQuery] Error cleaning up after disconnect during setup', {
+            subscriptionId,
+            error: err,
+          });
         }
       }
       return;
@@ -198,7 +212,7 @@ export async function handleSubscribeLiveQuery(socket: Socket, payload: unknown,
     processPendingPublish();
   } catch (error) {
     subs.delete(subscriptionId);
-    console.error(`[LiveQuery] Error in ${method}:`, error);
+    logError('[LiveQuery] Error in method', { method, subscriptionId, error });
     socket.emit('liveQueryError', {
       subscriptionId,
       error: error instanceof Error ? error.message : String(error),
@@ -227,7 +241,7 @@ export function handleUnsubscribeLiveQuery(socket: Socket, payload: unknown) {
       try {
         sub.cleanup();
       } catch (err) {
-        console.error('[LiveQuery] Error in cleanup:', err);
+        logError('[LiveQuery] Error in cleanup', { subscriptionId, error: err });
       }
     } else {
       sub.aborted = true;
@@ -240,14 +254,18 @@ export function handleLiveQueryDisconnect(socket: Socket) {
   const subs = socketSubscriptions.get(socket.id);
   if (subs) {
     // Clean up all subscriptions for this socket
-    for (const sub of subs.values()) {
+    for (const [subscriptionId, sub] of subs.entries()) {
       // Also drops an update that was queued before the disconnect.
       sub.aborted = true;
       if (sub.cleanup) {
         try {
           sub.cleanup();
         } catch (err) {
-          console.error('[LiveQuery] Error in cleanup on disconnect:', err);
+          logError('[LiveQuery] Error in cleanup on disconnect', {
+            socketId: socket.id,
+            subscriptionId,
+            error: err,
+          });
         }
       }
     }
