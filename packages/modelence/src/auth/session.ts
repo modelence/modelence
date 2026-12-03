@@ -7,6 +7,7 @@ import { getPublicConfigs } from '../config/server';
 import { Store } from '../data/store';
 import { schema } from '../data/types';
 import { time } from '../time';
+import { revalidateUserConnections } from './revocation';
 import { hashToken } from './tokenHash';
 import { OAuthProvider, Session } from './types';
 
@@ -43,7 +44,9 @@ export async function consumeLinkNonce(nonce: string): Promise<string | null> {
     // copied from the db from matching its own doc. Remove once no unmarked
     // docs remain (nonces expire 10 minutes after issue).
     (await linkNoncesCollection.findOneAndDelete({ nonce, hashed: { $ne: true } }));
-  if (!entry) return null;
+  // MongoDB's TTL cleanup is asynchronous; a nonce must be rejected even if
+  // its expired document has not been removed yet.
+  if (!entry || !(new Date(entry.expiresAt).getTime() > Date.now())) return null;
   return entry.userId;
 }
 
@@ -181,6 +184,7 @@ export async function obtainSession(
   if (authToken) {
     const hashedToken = hashToken(authToken);
     let existingSession = await sessionsCollection.findOne({ authToken: hashedToken });
+    let isLegacy = false;
 
     // Legacy fallback: try raw token lookup (pre-hash sessions)
     // Ensure the authToken is not a hex-encoded SHA-256 hash to prevent
@@ -188,20 +192,30 @@ export async function obtainSession(
     const isHex64 = /^[0-9a-f]{64}$/i.test(authToken);
     if (!existingSession && !isHex64) {
       existingSession = await sessionsCollection.findOne({ authToken });
-      if (existingSession) {
-        await sessionsCollection.updateOne(
-          { _id: existingSession._id as ObjectId },
-          { $set: { authToken: hashedToken } }
-        );
-      }
+      isLegacy = !!existingSession;
     }
 
     if (existingSession) {
-      return {
-        authToken,
-        expiresAt: new Date(existingSession.expiresAt),
-        userId: existingSession.userId ?? null,
-      };
+      const expiresAt = new Date(existingSession.expiresAt);
+      if (!(expiresAt.getTime() > Date.now())) {
+        await sessionsCollection.deleteOne({
+          _id: existingSession._id as ObjectId,
+          expiresAt: { $lte: new Date() },
+        });
+        existingSession = null;
+      } else {
+        if (isLegacy) {
+          await sessionsCollection.updateOne(
+            { _id: existingSession._id as ObjectId },
+            { $set: { authToken: hashedToken } }
+          );
+        }
+        return {
+          authToken,
+          expiresAt,
+          userId: existingSession.userId ?? null,
+        };
+      }
     }
   }
 
@@ -259,32 +273,48 @@ export async function startUserSession(
   const session = await createSession(userId);
 
   if (previousAuthToken) {
-    await sessionsCollection.deleteOne({ authToken: hashToken(previousAuthToken) });
+    const previousSession = await sessionsCollection.findOneAndDelete({
+      authToken: hashToken(previousAuthToken),
+    });
+    // Set when the client was already signed in.
+    if (previousSession?.userId) {
+      await revalidateUserConnections(previousSession.userId);
+    }
   }
 
   return session;
 }
 
 export async function setSessionUser(authToken: string, userId: ObjectId) {
-  await sessionsCollection.updateOne(
+  const previousSession = await sessionsCollection.findOneAndUpdate(
     { authToken: hashToken(authToken) },
     {
       $set: { userId },
-    }
+    },
+    { returnDocument: 'before' }
   );
+  // Moved from one user to another.
+  if (previousSession?.userId && !previousSession.userId.equals(userId)) {
+    await revalidateUserConnections(previousSession.userId);
+  }
 }
 
 export async function clearSessionUser(authToken: string) {
-  await sessionsCollection.updateOne(
+  const previousSession = await sessionsCollection.findOneAndUpdate(
     { authToken: hashToken(authToken) },
     {
       $set: { userId: null },
-    }
+    },
+    { returnDocument: 'before' }
   );
+  if (previousSession?.userId) {
+    await revalidateUserConnections(previousSession.userId);
+  }
 }
 
 export async function invalidateAllUserSessions(userId: ObjectId) {
   await sessionsCollection.deleteMany({ userId });
+  await revalidateUserConnections(userId);
 }
 
 export async function createSession(userId: ObjectId | null = null): Promise<Session> {
@@ -313,7 +343,7 @@ async function processSessionHeartbeat(session: Session) {
   const newExpiresAt = new Date(now + time.days(7));
 
   await sessionsCollection.updateOne(
-    { authToken: hashToken(session.authToken) },
+    { authToken: hashToken(session.authToken), expiresAt: { $gt: new Date(now) } },
     {
       $set: {
         lastActiveDate: new Date(now),

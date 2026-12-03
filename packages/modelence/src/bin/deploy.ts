@@ -9,7 +9,7 @@ import { packSource } from './source';
 import { build } from './build';
 import { prepareSpec } from './deploySpec';
 import { describeDeployKind, resolveDeployKind } from './deployKind';
-import { readAppSpecFile, type AppSpec } from './appSpec';
+import { getServices, readAppSpecFile, type AppSpec } from './appSpec';
 import { describeOtherHosts, resolveTargetFromOptions } from './deployTarget';
 import { isCI } from './terminal';
 import {
@@ -31,8 +31,9 @@ import { followDeploy } from './deployStatus';
 
   Default path — any Node.js app: the source tree is uploaded and built
   remotely as the project's modelence.config.json describes. Studio resolves that
-  file against the defaults of its runtime and nothing else; the CLI neither
-  inspects nor amends anything. `--prebuilt` keeps the historical
+  file against the defaults of its runtime and nothing else. The CLI amends
+  it in one case only: a Modelence framework app gets the MongoDB and
+  Elastic it always needs when the file leaves them out (deploySpec.ts). `--prebuilt` keeps the historical
   Modelence path: build locally, upload .modelence/build — and so does a
   Modelence framework app that has no modelence.config.json, so projects that
   deployed before the file existed keep deploying unchanged (deployKind.ts).
@@ -130,6 +131,7 @@ export async function deploy(options: DeployOptions) {
         appId: project.appId,
         hint: namedTarget ?? undefined,
         env: spec?.env,
+        services: getPickerServices(kind, spec),
       });
       token = auth.token;
       await rememberToken(host, auth.token, auth.expiresAt);
@@ -301,4 +303,11 @@ async function pathExists(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+// The picker sizes a new environment for these. Studio builds a --prebuilt
+// bundle as one service whatever the file declares, so a bundle sends none
+// and the picker counts one container, as it did before.
+function getPickerServices(kind: UploadKind, spec: AppSpec | undefined): string[] | undefined {
+  return kind === 'source' && spec ? getServices(spec).map(([name]) => name) : undefined;
 }

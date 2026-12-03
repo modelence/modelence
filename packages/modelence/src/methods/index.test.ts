@@ -68,6 +68,22 @@ describe('methods/index', () => {
     );
   });
 
+  test('allows method names that match Object.prototype members', async () => {
+    const { createQuery, runMethod } = await import('./index');
+    const handler = vi.fn(async () => 'ok');
+
+    expect(() => createQuery('constructor', handler as never)).not.toThrow();
+    await expect(runMethod('constructor', {}, { roles: [] } as never)).resolves.toBe('ok');
+  });
+
+  test('reports an undefined method for names that match Object.prototype members', async () => {
+    const { runMethod } = await import('./index');
+
+    await expect(runMethod('toString', {}, { roles: [] } as never)).rejects.toThrow(
+      "Method with name 'toString' is not defined."
+    );
+  });
+
   test('validateMethodName rejects reserved prefix', async () => {
     const { createQuery } = await import('./index');
     const handler: Handler = async () => undefined;
