@@ -26,6 +26,10 @@ const AUTH_FILE = 'auth.json';
   at once (an agent deploying two apps) would drop each other's change; a
   lock file next to it takes turns. A holder needs milliseconds, so a lock
   older than this was left by a command that died, and is taken over.
+  Two commands that find the same stale lock at once can, rarely, both take
+  it over. That only loses one of their changes, never the file: each write
+  is whole, through a temporary file, so the worst case is a login or a
+  pending sign-in that is asked for again.
 */
 const LOCK_STALE_MS = 10 * 1000;
 const LOCK_RETRY_MS = 25;
@@ -190,6 +194,12 @@ export async function readLogin(host: string, app: AppRef): Promise<CachedLogin 
   Replaces the host's login for the same app, and any that still carries
   its alias: one left from an app deleted and created again under that
   alias would otherwise keep answering for --app.
+
+  A replaced login is only dropped, not revoked in Studio: another command
+  may still be running with it (a deploy following its build while an
+  agent signs in for another environment), and revoking it would cut that
+  command off. Once dropped nothing uses it, so Studio ends it 30 days
+  after its last use.
 */
 export async function writeLogin(host: string, login: CachedLogin): Promise<void> {
   await updateAuthFile((current) => {

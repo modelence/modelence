@@ -265,10 +265,11 @@ Follow these steps in order. Do not skip the verification step.
 
 10. **Confirm where it goes.** Tell the user the app and the environment you are about to deploy to,
     for example "app `shop`, environment `production`", and wait for them to confirm. Never pick
-    the environment yourself, and never deploy to production unless the user names it. For
-    production, also tell them what the deploy changes: the commits since the version running there
-    (`npx modelence@latest builds list --env production` shows its commit). In an agent's shell a
-    production deploy stops until you pass `--yes`, which you do only once the user has confirmed.
+    the environment yourself, and never deploy to production unless the user names it. Also tell
+    them what the deploy changes: the commits since the version running there
+    (`npx modelence@latest builds list --env <environment>` shows its commit). In an agent's shell
+    every deploy stops until you pass `--confirm`, which you do only once the user has confirmed.
+    `--yes` does not confirm a deploy.
 
 11. **Run `npx modelence@latest deploy --env <environment>`** in the project directory yourself.
     Add `--app <app>` unless `.modelence/project.json` already records the app; without either, the

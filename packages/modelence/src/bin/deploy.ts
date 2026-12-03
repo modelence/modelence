@@ -23,7 +23,7 @@ import {
   type Session,
 } from './deploySession';
 import {
-  assertProductionConfirmed,
+  assertDeployConfirmed,
   describeEnvironmentChoice,
   NEVER_PICKS,
   NEW_PROJECT_ENV,
@@ -59,8 +59,8 @@ import {
   committed, and the same code goes to several environments (staging,
   production), so a deploy must say which. A new project without --env goes
   to production; an app's deploy without it stops and lists the app's
-  environments; a production deploy in an agent's shell stops once for the
-  user to confirm (deployEnvironment.ts).
+  environments; a deploy in an agent's shell stops once for the user to
+  confirm (deployEnvironment.ts).
 
   Login: the app's saved login (signIn.ts), approved once in the browser for
   the environments and access chosen there. With it, deploys run without a
@@ -97,7 +97,9 @@ export interface DeployOptions {
   rebuildAll?: boolean;
   // Follow the build until it is live; the default except in an agent's shell.
   wait?: boolean;
-  // The user confirmed a production deploy (needed in an agent's shell).
+  // The user confirmed where the deploy goes (needed in an agent's shell).
+  confirm?: boolean;
+  // Accepted for released CLIs; confirms nothing.
   yes?: boolean;
 }
 
@@ -143,7 +145,7 @@ export async function deploy(options: DeployOptions) {
   if (!options.env) {
     console.log(`No --env given: this new project deploys to ${envAlias}.`);
   }
-  assertProductionConfirmed(envAlias, options, app);
+  assertDeployConfirmed(envAlias, options, app);
 
   const login = await ensureLogin(host, { app, envAlias, canSignIn, otherHosts, services });
   const appId = app.appId ?? login.appId;

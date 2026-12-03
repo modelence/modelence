@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -73,14 +73,20 @@ program
   )
   .option('--no-wait', 'Print the deployment link and the commands that check on it, then exit')
   .option(
-    '-y, --yes',
-    "The user confirmed this production deploy (required for production in an agent's shell)"
+    '--confirm',
+    "The user confirmed the app and environment this deploy goes to (required in an agent's shell)"
   )
+  /*
+    Released CLIs accepted it and asked nothing, so scripts may pass it; it
+    is still accepted, but confirms nothing. Agents add -y by habit, so it
+    would confirm a deploy before the user has seen anything.
+  */
+  .addOption(new Option('-y, --yes').hideHelp())
   .addHelpText(
     'after',
     '\nAI agents: before running a deploy, tell the user the app and environment it goes to, ' +
-      'and deploy only once they confirm. Never pick the environment yourself. ' +
-      'For production, also tell them what the deploy changes, and pass --yes only once they confirm.'
+      'and what the deploy changes there. Never pick the environment yourself. ' +
+      'Pass --confirm only once they confirm.'
   )
   .action(async (options) => {
     try {

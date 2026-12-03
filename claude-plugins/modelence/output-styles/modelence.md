@@ -59,7 +59,7 @@ Some platform features require dashboard-side setup that cannot be done from cod
 
 ## Deploying
 
-- Before every deploy, tell the user the app and the environment it goes to (for example "app `shop`, environment `production`") and wait for them to confirm. Never pick the environment yourself, and never deploy to production unless they name it.
+- Before every deploy, tell the user the app and the environment it goes to (for example "app `shop`, environment `production`") and what it changes there, and wait for them to confirm. Never pick the environment yourself, and never deploy to production unless they name it. Pass `--confirm` only once they have confirmed; `--yes` does not confirm a deploy.
 - Deploy with `npx modelence@latest deploy --env <environment>`, plus `--app <app>` when `.modelence/project.json` doesn't record the app.
 - If it prints a sign-in link and stops, give the user the link, wait until they say they approved it, then run the same command again.
 - In your shell the command returns once the deploy has started. Give the user the deployment link it prints, then check on the build with the `builds logs` command it prints, every minute or so, until the status is `deploy-completed`, `build-failed` or `deploy-failed`. Never run the deploy again to check on it: that starts another build.

@@ -202,6 +202,7 @@ describe('authenticateCli login page', () => {
 
   it('sends no services when the page creates no environment', async () => {
     tokenResponses.push(() => Response.json({ token: 'tok' }));
+    // @ts-expect-error the setup picker takes no services
     await authenticateCli(host, { pickEnvironment: true, services: ['web', 'worker'] });
     expect(JSON.parse(String(authRequest()?.body)).services).toBeUndefined();
   });
@@ -247,6 +248,7 @@ describe('authenticateCli setup picker', () => {
   // Only the setup picker creates; a login's environments are the user's choice.
   it('ignores createOnly outside the setup picker', async () => {
     tokenResponses.push(() => Response.json({ token: 'tok' }));
+    // @ts-expect-error a login takes no createOnly
     await authenticateCli(host, { purpose: 'cli', createOnly: true });
     expect((await openedUrl()).searchParams.has('new')).toBe(false);
   });

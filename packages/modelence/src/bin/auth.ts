@@ -41,15 +41,29 @@ export interface CliAuthResult {
   login?: CliAuthLogin;
 }
 
-export interface CliAuthOptions {
-  purpose?: 'cli';
-  pickEnvironment?: boolean;
-  createOnly?: boolean;
+// `modelence deploy` and the environment commands: a login for one app.
+export interface CliLoginRequest {
+  purpose: 'cli';
   appId?: string;
   hint?: { appAlias?: string; envAlias?: string };
   // The services modelence.config.json declares, by name.
   services?: string[];
+  pickEnvironment?: never;
+  createOnly?: never;
 }
+
+// `modelence setup`: the local environment to connect the project to.
+export interface SetupPickerRequest {
+  pickEnvironment: true;
+  createOnly?: boolean;
+  appId?: string;
+  purpose?: never;
+  hint?: never;
+  services?: never;
+}
+
+// One kind of sign-in or the other, never a mix of their fields.
+export type CliAuthOptions = CliLoginRequest | SetupPickerRequest;
 
 // A sign-in waiting for approval in the browser.
 export interface StartedSignIn {
@@ -62,7 +76,7 @@ export interface StartedSignIn {
 // Opens the browser too, for a person at the terminal; waits for the approval.
 export async function authenticateCli(
   host: string,
-  options: CliAuthOptions = {}
+  options?: CliAuthOptions
 ): Promise<CliAuthResult> {
   const started = await startSignIn(host, options);
   try {
@@ -82,21 +96,13 @@ export async function authenticateCli(
   stdout may be piped through something that holds it until the command
   exits (`| tail`), and an agent then never sees the link it has to pass on.
 */
-export async function startSignIn(
-  host: string,
-  {
-    purpose,
-    pickEnvironment = false,
-    createOnly = false,
-    appId,
-    hint,
-    services,
-  }: CliAuthOptions = {}
-): Promise<StartedSignIn> {
+export async function startSignIn(host: string, options?: CliAuthOptions): Promise<StartedSignIn> {
+  const login = options?.purpose === 'cli' ? options : undefined;
+  const picker = options?.pickEnvironment ? options : undefined;
   // A new environment created on the page is sized for every service, so a
   // free size that can't hold them all isn't offered.
   const declaredServices =
-    purpose === 'cli' && services && services.length > 0 ? services : undefined;
+    login?.services && login.services.length > 0 ? login.services : undefined;
   const codeVerifier = randomBytes(32).toString('base64url');
   const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
   const response = await fetch(`${host}/api/cli/auth`, {
@@ -118,22 +124,22 @@ export async function startSignIn(
 
   const { code, verificationUrl, codeChallengeAccepted } = await response.json();
   const url = new URL(verificationUrl);
-  if (pickEnvironment) {
+  if (picker) {
     url.searchParams.set('pick', 'environment');
-    if (createOnly) {
+    if (picker.createOnly) {
       url.searchParams.set('new', '1');
     }
   }
-  if (purpose) {
-    url.searchParams.set('purpose', purpose);
-  }
-  if (appId) {
-    url.searchParams.set('appId', appId);
-  }
-  for (const [key, value] of Object.entries(hint ?? {})) {
-    if (value) {
-      url.searchParams.set(key, value);
+  if (login) {
+    url.searchParams.set('purpose', login.purpose);
+    for (const [key, value] of Object.entries(login.hint ?? {})) {
+      if (value) {
+        url.searchParams.set(key, value);
+      }
     }
+  }
+  if (options?.appId) {
+    url.searchParams.set('appId', options.appId);
   }
 
   process.stderr.write(`Sign in to Modelence Cloud: ${url}\nCode: ${code}\n`);

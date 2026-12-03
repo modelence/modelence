@@ -11,7 +11,7 @@ import { build } from './build';
 import { getProjectPath } from './config';
 import { SignInRequiredError } from './signIn';
 import { ActionRequiredError } from './actionRequired';
-import { ProductionConfirmationError } from './deployEnvironment';
+import { DeployConfirmationError } from './deployEnvironment';
 import { canWaitForSignIn, isAgentShell, isCI } from './terminal';
 
 vi.mock('./auth', async (importOriginal) => ({
@@ -837,7 +837,7 @@ describe('after the deploy starts', () => {
   // An agent reads the output only once the command ends.
   it('returns at once in an agent shell, with the commands that check on the deploy', async () => {
     vi.mocked(isAgentShell).mockReturnValue(true);
-    await deploy({ ...options, yes: true });
+    await deploy({ ...options, confirm: true });
     expect(polled()).toBe(false);
     expect(printed()).toContain('Deployment started: https://studio.example/build');
     expect(printed()).toContain(
@@ -850,14 +850,14 @@ describe('after the deploy starts', () => {
 
   it('names only the flags the deploy was given', async () => {
     vi.mocked(isAgentShell).mockReturnValue(true);
-    await deploy({ env: 'prod', app: 'app', yes: true });
+    await deploy({ env: 'prod', app: 'app', confirm: true });
     expect(printed()).toContain('builds logs build-id --env prod --app app --lines 30');
     expect(printed()).not.toContain('--host');
   });
 
   it('follows the build in an agent shell with --wait', async () => {
     vi.mocked(isAgentShell).mockReturnValue(true);
-    await deploy({ ...options, wait: true, yes: true });
+    await deploy({ ...options, wait: true, confirm: true });
     expect(polled()).toBe(true);
   });
 
@@ -872,47 +872,60 @@ describe('after the deploy starts', () => {
   });
 });
 
-describe('production deploys in an agent shell', () => {
+describe('deploys in an agent shell', () => {
   beforeEach(() => {
     vi.mocked(isAgentShell).mockReturnValue(true);
     vi.mocked(canWaitForSignIn).mockReturnValue(false);
     vi.stubEnv('MODELENCE_TOKEN', '');
   });
 
+  const deploys = () => request.mock.calls.filter(([, path]) => path === '/api/deploy');
+
   it('stop for the user to confirm, before signing in or building', async () => {
     const stopped = deploy(options);
-    await expect(stopped).rejects.toBeInstanceOf(ProductionConfirmationError);
+    await expect(stopped).rejects.toBeInstanceOf(DeployConfirmationError);
     await expect(stopped).rejects.toThrow(
-      'This deploys to prod, the production environment of app. Nothing was built or uploaded.'
+      'This deploys to prod of app. Nothing was built or uploaded.'
     );
     await expect(stopped).rejects.toThrow(
       'npx modelence@latest builds list --env prod --app app --host https://studio.example shows its commit'
     );
     await expect(stopped).rejects.toThrow(
-      'Once they confirm, run the same command again with --yes.'
+      'Once they confirm, run the same command again with --confirm.'
     );
     expect(startSignIn).not.toHaveBeenCalled();
     expect(build).not.toHaveBeenCalled();
     expect(request).not.toHaveBeenCalled();
   });
 
-  it('also for the production environment a new project defaults to', async () => {
-    await expect(deploy({ host: options.host })).rejects.toThrow(
-      'This deploys to production, the production environment of a new app.'
+  // A name tells nothing: production may be called live or main.
+  it.each(['staging', 'live', 'production'])('stop for %s too', async (env) => {
+    await expect(deploy({ ...options, env })).rejects.toThrow(
+      `This deploys to ${env} of app. Nothing was built or uploaded.`
     );
     expect(startSignIn).not.toHaveBeenCalled();
   });
 
-  it('go ahead once confirmed with --yes', async () => {
-    vi.stubEnv('MODELENCE_TOKEN', 'token');
-    await deploy({ ...options, yes: true });
-    expect(request.mock.calls.filter(([, path]) => path === '/api/deploy')).toHaveLength(1);
+  it('also for the production environment a new project defaults to', async () => {
+    await expect(deploy({ host: options.host })).rejects.toThrow(
+      'This deploys to production of a new app.'
+    );
+    expect(startSignIn).not.toHaveBeenCalled();
   });
 
-  it('are the only ones that stop', async () => {
+  it('go ahead once confirmed with --confirm', async () => {
     vi.stubEnv('MODELENCE_TOKEN', 'token');
-    await deploy({ ...options, env: 'staging' });
-    expect(request.mock.calls.filter(([, path]) => path === '/api/deploy')).toHaveLength(1);
+    await deploy({ ...options, confirm: true });
+    expect(deploys()).toHaveLength(1);
+  });
+
+  // Agents add -y by habit; released CLIs accepted it without asking anything.
+  it('are not confirmed by --yes, and say so', async () => {
+    vi.stubEnv('MODELENCE_TOKEN', 'token');
+    const stopped = deploy({ ...options, yes: true });
+    await expect(stopped).rejects.toBeInstanceOf(DeployConfirmationError);
+    await expect(stopped).rejects.toThrow('--yes does not confirm a deploy; only --confirm does.');
+    expect(deploys()).toHaveLength(0);
   });
 
   // A person at the terminal typed the target; CI deploys what its pipeline approved.
@@ -920,7 +933,7 @@ describe('production deploys in an agent shell', () => {
     vi.mocked(isAgentShell).mockReturnValue(false);
     vi.stubEnv('MODELENCE_TOKEN', 'token');
     await deploy({ ...options, env: 'production' });
-    expect(request.mock.calls.filter(([, path]) => path === '/api/deploy')).toHaveLength(1);
+    expect(deploys()).toHaveLength(1);
   });
 });
 

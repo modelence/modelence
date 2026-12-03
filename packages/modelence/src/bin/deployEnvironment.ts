@@ -13,22 +13,17 @@ import { isAgentShell } from './terminal';
   one, since an agent setting up staging that forgets --env would overwrite
   production.
 
-  In an agent's shell a production deploy also stops once, before anything
-  is built, until the user has confirmed it (--yes): the agent tells them
-  where it goes and what it changes first. That is a rule for the agent to
-  follow, not a lock; for one, approve production as read only on the
-  sign-in page, and Studio refuses every deploy there.
+  In an agent's shell every deploy also stops once, before anything is
+  built, until the user has confirmed it (--confirm): the agent tells them
+  where it goes and what it changes first. Every environment, since a name
+  tells nothing (production may be called `live` or `main`). That is a rule
+  for the agent to follow, not a lock; for one, approve an environment as
+  read only on the sign-in page, and Studio refuses every deploy there.
 */
 
 export const NEW_PROJECT_ENV = 'production';
 
-const PRODUCTION_ALIASES = new Set(['production', 'prod']);
-
 export const NEVER_PICKS = 'Deploys never pick the environment for you.';
-
-export function isProductionAlias(envAlias: string): boolean {
-  return PRODUCTION_ALIASES.has(envAlias.toLowerCase());
-}
 
 /*
   Where the person or agent passes --env. The login lists only the
@@ -44,39 +39,46 @@ export function describeEnvironmentChoice(environments: LoginEnvironment[]): str
   );
 }
 
-export class ProductionConfirmationError extends ActionRequiredError {
-  constructor(
-    envAlias: string,
-    { app, host, appRef }: { app?: string; host?: string; appRef: AppRef }
-  ) {
+export interface ConfirmOptions {
+  app?: string;
+  host?: string;
+  // The user confirmed this deploy's app and environment.
+  confirm?: boolean;
+  // Accepted by released CLIs and still, but it confirms nothing (see modelence.ts).
+  yes?: boolean;
+}
+
+export class DeployConfirmationError extends ActionRequiredError {
+  constructor(envAlias: string, { app, host, yes }: ConfirmOptions, appRef: AppRef) {
     const target = describeTargetFlags({ app, env: envAlias, host });
     const appName = app ?? (appRef.appId ? 'the app in .modelence/project.json' : 'a new app');
     super(
       [
-        `This deploys to ${envAlias}, the production environment of ${appName}. Nothing was built or uploaded.`,
+        `This deploys to ${envAlias} of ${appName}. Nothing was built or uploaded.`,
         'Before deploying, tell the user:',
         `  - where it goes: ${appName}, environment ${envAlias};`,
-        '  - what it changes: the commits and files since the version running there.',
+        '  - what it changes: the commits and files since the version running there, if any.',
         `    npx modelence@latest builds list ${target} shows its commit; git log <commit>..HEAD lists what is new.`,
-        'Once they confirm, run the same command again with --yes.',
+        'Once they confirm, run the same command again with --confirm.',
+        ...(yes ? ['--yes does not confirm a deploy; only --confirm does.'] : []),
       ].join('\n')
     );
-    this.name = 'ProductionConfirmationError';
+    this.name = 'DeployConfirmationError';
   }
 }
 
 /*
-  Before any sign-in or build, so an unconfirmed production deploy costs
-  nothing. Only in an agent's shell: a person at the terminal typed the
-  target themselves, and CI deploys what its pipeline was approved to.
+  Before any sign-in or build, so an unconfirmed deploy costs nothing. Only
+  in an agent's shell: a person at the terminal typed the target
+  themselves, and CI deploys what its pipeline was approved to.
 */
-export function assertProductionConfirmed(
+export function assertDeployConfirmed(
   envAlias: string,
-  options: { app?: string; host?: string; yes?: boolean },
+  options: ConfirmOptions,
   appRef: AppRef
 ): void {
-  if (options.yes || !isAgentShell() || !isProductionAlias(envAlias)) {
+  if (options.confirm || !isAgentShell()) {
     return;
   }
-  throw new ProductionConfirmationError(envAlias, { ...options, appRef });
+  throw new DeployConfirmationError(envAlias, options, appRef);
 }
