@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'crypto';
 import open from 'open';
-import type { EnvDeclaration } from './appSpec';
+import type { AppSpec, EnvDeclaration } from './appSpec';
 import type { CliTarget } from './deployTarget';
 
 /*
@@ -38,6 +38,11 @@ import type { CliTarget } from './deployTarget';
   page asks for those variables' values as a separate step after the target,
   so a new environment has them before its first build. Studio versions
   without that step ignore the body.
+
+  `spec` is the whole modelence.config.json a source deploy will send. Studio
+  checks it before creating the code, so a file the deploy would refuse is
+  refused before the browser opens, and no build is started for it. Studio
+  versions without that check ignore it, and refuse the file at upload.
 */
 
 export type CliAuthPick = 'environment' | 'deploy';
@@ -67,6 +72,7 @@ export async function authenticateCli(
     hint,
     env,
     services,
+    spec,
   }: {
     pick?: CliAuthPick;
     purpose?: 'deploy';
@@ -77,6 +83,7 @@ export async function authenticateCli(
     env?: Record<string, EnvDeclaration>;
     // The services modelence.config.json declares, by name.
     services?: string[];
+    spec?: AppSpec;
   } = {}
 ): Promise<CliAuthResult> {
   // Only the picker has a variables step; nothing is sent otherwise.
@@ -85,6 +92,7 @@ export async function authenticateCli(
   // can't hold them all isn't offered.
   const declaredServices =
     pick === 'deploy' && services && services.length > 0 ? services : undefined;
+  const deploySpec = pick === 'deploy' ? spec : undefined;
   const codeVerifier = randomBytes(32).toString('base64url');
   const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
   const response = await fetch(`${host}/api/cli/auth`, {
@@ -94,14 +102,18 @@ export async function authenticateCli(
       codeChallenge,
       ...(declaredEnv ? { env: declaredEnv } : {}),
       ...(declaredServices ? { services: declaredServices } : {}),
+      ...(deploySpec ? { spec: deploySpec } : {}),
     }),
   });
 
   if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    // The project's own file is wrong: Studio's reason names the key to fix.
+    if (isInvalidSpec(body)) {
+      throw new Error(studioError(body) ?? 'Invalid modelence.config.json');
+    }
     // e.g. a 429, whose message says that waiting helps.
-    const reason =
-      studioError(await response.text().catch(() => '')) ??
-      `${response.status} ${response.statusText}`;
+    const reason = studioError(body) ?? `${response.status} ${response.statusText}`;
     throw new Error(`Failed to create CLI authentication code: ${reason}`);
   }
 
@@ -232,6 +244,14 @@ function studioError(body: string): string | undefined {
     return typeof error === 'string' && error.trim() ? error.trim() : undefined;
   } catch {
     return undefined;
+  }
+}
+
+function isInvalidSpec(body: string): boolean {
+  try {
+    return JSON.parse(body).code === 'invalid-spec';
+  } catch {
+    return false;
   }
 }
 
