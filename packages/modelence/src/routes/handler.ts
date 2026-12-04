@@ -5,18 +5,19 @@ import { authenticate } from '../auth';
 import { getMongodbUri } from '../db/client';
 import { isRequestFromAllowedOrigin } from '../app/requestGuards';
 import type { Context } from '../methods/types';
-import { startTransaction, redactSensitive, captureError, logError } from '../telemetry';
+import { startTransaction, redactSensitive, captureError, logError, logDebug } from '../telemetry';
 
 /**
  * Resolves the authentication token for a custom route.
  *
  * Precedence: The x-modelence-auth-token header is checked first, then the authToken cookie.
- * (Note: getCallContext uses the opposite order, so this header-first precedence is intentional).
  *
  * For unsafe HTTP methods (anything other than GET, HEAD, and OPTIONS), cookie-based authentication
- * is only accepted when the request origin passes isRequestFromAllowedOrigin. If the origin check
- * fails, the cookie is ignored and null is returned (yielding an anonymous context rather than
- * rejecting the request outright). The header token does not require origin checks.
+ * is only accepted when the request passes isRequestFromAllowedOrigin. Unlike framework routes,
+ * custom routes intentionally skip requireJsonBody so form posts, webhooks, and raw bodies keep
+ * working, relying on Sec-Fetch-Site / Origin checks instead. If the origin check fails, the
+ * cookie is ignored and null is returned (yielding an anonymous context rather than rejecting
+ * the request outright). The header token does not require origin checks.
  */
 function resolveRouteAuthToken(req: Request): string | null {
   const headerToken = req.headers['x-modelence-auth-token'];
@@ -27,6 +28,12 @@ function resolveRouteAuthToken(req: Request): string | null {
   const cookieToken = req.cookies?.authToken;
   if (typeof cookieToken === 'string' && cookieToken.length > 0) {
     if (!isRequestFromAllowedOrigin(req)) {
+      logDebug('Ignoring authToken cookie on custom route from disallowed origin', {
+        method: req.method,
+        path: req.path,
+        origin: req.headers.origin,
+        secFetchSite: req.headers['sec-fetch-site'],
+      });
       return null;
     }
     return cookieToken;
@@ -37,9 +44,6 @@ function resolveRouteAuthToken(req: Request): string | null {
 
 export function createRouteHandler(method: string, path: string, handler: RouteHandler) {
   return async (req: Request, res: Response, next: NextFunction) => {
-    if (!req.method) {
-      req.method = method.toUpperCase();
-    }
     const authToken = resolveRouteAuthToken(req);
     let context: Pick<Context, 'session' | 'user'> = { session: null, user: null };
 
