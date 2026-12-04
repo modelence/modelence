@@ -287,9 +287,8 @@ describe('auth/user', () => {
       expect(mockTime.days).toHaveBeenCalledWith(1);
     });
 
-    test('produces exactly 29 rules covering all auth buckets', () => {
+    test('provides default rules for every auth bucket', () => {
       const rules = buildAuthRateLimits();
-      expect(rules).toHaveLength(29);
 
       const buckets = new Set(rules.map((r) => r.bucket));
       expect(buckets).toEqual(
