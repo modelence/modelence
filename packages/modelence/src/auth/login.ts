@@ -133,6 +133,13 @@ export async function handleLoginWithPassword(
       );
     }
 
+    // Last, so only a login that would otherwise succeed reaches the app's veto.
+    await getAuthConfig().onBeforeLogin?.({
+      provider: 'email',
+      user: userDoc,
+      connectionInfo,
+    });
+
     const userSession = await startUserSession(session.authToken, userDoc._id);
 
     if (res) {

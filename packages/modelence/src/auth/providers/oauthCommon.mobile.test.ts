@@ -99,7 +99,8 @@ describe('auth/providers/oauthCommon — mobile', () => {
       expect(mockIssueOAuthExchangeCode).toHaveBeenCalledWith(
         userId.toString(),
         'google',
-        'device-challenge'
+        'device-challenge',
+        {}
       );
       expect(res.redirect).toHaveBeenCalledWith('myapp://auth?code=exchange-code');
     });
@@ -126,7 +127,8 @@ describe('auth/providers/oauthCommon — mobile', () => {
       expect(mockIssueOAuthExchangeCode).toHaveBeenCalledWith(
         expect.any(String),
         'github',
-        'device-challenge'
+        'device-challenge',
+        {}
       );
     });
 
@@ -492,7 +494,8 @@ describe('auth/providers/oauthCommon — mobile', () => {
       expect(mockIssueOAuthExchangeCode).toHaveBeenCalledWith(
         userId.toString(),
         'google',
-        'device-challenge'
+        'device-challenge',
+        { pendingLogin: {} }
       );
       expect(res.redirect).toHaveBeenCalledWith('myapp://auth?code=exchange-code');
     });
@@ -514,8 +517,89 @@ describe('auth/providers/oauthCommon — mobile', () => {
       expect(mockIssueOAuthExchangeCode).toHaveBeenCalledWith(
         insertedId.toString(),
         'google',
-        'device-challenge'
+        'device-challenge',
+        { isSignup: true }
       );
+    });
+
+    // A rejected login must leave the account as it was, and on mobile the
+    // hook runs only at redemption: the callback writes nothing.
+    test('leaves the profile backfill to redemption', async () => {
+      const userId = new ObjectId();
+      mockUsersFindOne.mockResolvedValue({ _id: userId, status: 'active', handle: 'u' });
+
+      await oauth.handleOAuthUserAuthentication(
+        {} as Request,
+        res,
+        { ...userData, firstName: 'Ada', avatarUrl: 'https://a.example/ada.png' },
+        MOBILE_OUTCOME
+      );
+
+      expect(mockUsersUpdateOne).not.toHaveBeenCalled();
+      expect(mockIssueOAuthExchangeCode).toHaveBeenCalledWith(
+        userId.toString(),
+        'google',
+        'device-challenge',
+        { pendingLogin: { firstName: 'Ada', avatarUrl: 'https://a.example/ada.png' } }
+      );
+    });
+
+    describe("with oauthAccountLinking: 'auto'", () => {
+      const onBeforeLogin = vi.fn();
+
+      beforeEach(() => {
+        mockGetAuthConfig.mockReturnValue({ oauthAccountLinking: 'auto', onBeforeLogin });
+      });
+
+      test('leaves the link to redemption instead of writing it', async () => {
+        const userId = new ObjectId();
+        mockUsersFindOne.mockResolvedValueOnce(null).mockResolvedValueOnce({
+          _id: userId,
+          status: 'active',
+          handle: 'u',
+          emails: [{ address: 'user@example.com', verified: true }],
+          authMethods: {},
+        });
+
+        await oauth.handleOAuthUserAuthentication(
+          {} as Request,
+          res,
+          { ...userData, lastName: 'Lovelace' },
+          MOBILE_OUTCOME
+        );
+
+        expect(mockUsersUpdateOne).not.toHaveBeenCalled();
+        expect(onBeforeLogin).not.toHaveBeenCalled();
+        expect(mockIssueOAuthExchangeCode).toHaveBeenCalledWith(
+          userId.toString(),
+          'google',
+          'device-challenge',
+          { pendingLogin: { linkProviderId: 'provider-id', lastName: 'Lovelace' } }
+        );
+        expect(res.redirect).toHaveBeenCalledWith('myapp://auth?code=exchange-code');
+      });
+
+      test('turns away an account linked to a different provider account', async () => {
+        mockUsersFindOne.mockResolvedValueOnce(null).mockResolvedValueOnce({
+          _id: new ObjectId(),
+          status: 'active',
+          handle: 'u',
+          emails: [{ address: 'user@example.com', verified: true }],
+          authMethods: { google: { id: 'another-google-id' } },
+        });
+
+        await oauth.handleOAuthUserAuthentication(
+          {} as Request,
+          res,
+          { ...userData },
+          MOBILE_OUTCOME
+        );
+
+        expect(mockIssueOAuthExchangeCode).not.toHaveBeenCalled();
+        expect(mockUsersUpdateOne).not.toHaveBeenCalled();
+        const target = new URL(vi.mocked(res.redirect).mock.calls[0][0] as unknown as string);
+        expect(target.searchParams.get('errorCode')).toBe('email_exists');
+      });
     });
 
     test('a disabled account returns the error via the deep link', async () => {
@@ -644,7 +728,8 @@ describe('auth/providers/oauthCommon — mobile', () => {
       expect(mockIssueOAuthExchangeCode).toHaveBeenCalledWith(
         expect.any(String),
         'google',
-        'device-challenge'
+        'device-challenge',
+        expect.anything()
       );
     });
 
