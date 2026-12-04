@@ -1,4 +1,5 @@
 import { randomBytes } from 'crypto';
+import { MongoServerError } from 'mongodb';
 
 import type { AuthRateLimitsConfig } from '../app/authConfig';
 import { Module } from '../app/module';
@@ -76,6 +77,8 @@ function defaultAuthRateLimits(): RateLimitRule[] {
     { bucket: 'oauthExchange', type: 'ip', window: time.days(1), limit: 300 },
     { bucket: 'updateProfile', type: 'user', window: time.minutes(15), limit: 30 },
     { bucket: 'updateProfile', type: 'user', window: time.days(1), limit: 200 },
+    { bucket: 'sessionInit', type: 'ip', window: time.minutes(15), limit: 100 },
+    { bucket: 'sessionInit', type: 'ip', window: time.days(1), limit: 1000 },
   ];
 }
 
@@ -93,6 +96,7 @@ function collectOverrides(config: AuthRateLimitsConfig): RateLimitRule[] {
     'oneTimeCode',
     'oauthExchange',
     'updateProfile',
+    'sessionInit',
   ];
 
   for (const bucket of buckets) {
@@ -149,23 +153,32 @@ export function buildAuthRateLimits(config: AuthRateLimitsConfig = {}): RateLimi
 }
 
 export async function createGuestUser() {
-  // TODO: add rate-limiting and captcha handling
+  const maxAttempts = 5;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const guestId = randomBytes(9)
+      .toString('base64')
+      .replace(/[+/]/g, (c) => (c === '+' ? 'a' : 'b'));
 
-  const guestId = randomBytes(9)
-    .toString('base64')
-    .replace(/[+/]/g, (c) => (c === '+' ? 'a' : 'b'));
+    const handle = `guest_${guestId}`;
 
-  const handle = `guest_${guestId}`;
-  // TODO: re-try on handle collision
+    try {
+      const result = await usersCollection.insertOne({
+        handle,
+        status: 'active',
+        createdAt: new Date(),
+        authMethods: {},
+      });
 
-  const result = await usersCollection.insertOne({
-    handle,
-    status: 'active',
-    createdAt: new Date(),
-    authMethods: {},
-  });
+      return result.insertedId;
+    } catch (err: unknown) {
+      if (err instanceof MongoServerError && err.code === 11000) {
+        continue;
+      }
+      throw err;
+    }
+  }
 
-  return result.insertedId;
+  throw new Error('Could not generate unique guest handle after exhausting all attempts.');
 }
 
 export default new Module('_system.user', {

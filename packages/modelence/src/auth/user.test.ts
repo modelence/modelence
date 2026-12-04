@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { MongoServerError } from 'mongodb';
 
 const mockRandomBytes = vi.fn();
 const mockInsertOne = vi.fn();
@@ -134,6 +135,61 @@ describe('auth/user', () => {
     expect(result).toBe(insertedId);
   });
 
+  test('createGuestUser retries when handle collides and succeeds on next attempt', async () => {
+    let callCount = 0;
+    mockRandomBytes.mockImplementation(() => {
+      callCount++;
+      return { toString: () => (callCount === 1 ? 'collide123' : 'success123') };
+    });
+
+    const duplicateError = new MongoServerError({ message: 'duplicate key error' });
+    duplicateError.code = 11000;
+
+    const insertedId = 'guest-id-after-retry';
+    mockInsertOne
+      .mockRejectedValueOnce(duplicateError)
+      .mockResolvedValueOnce({ insertedId } as never);
+
+    const result = await createGuestUser();
+
+    expect(mockInsertOne).toHaveBeenCalledTimes(2);
+    expect(mockInsertOne).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ handle: 'guest_collide123' })
+    );
+    expect(mockInsertOne).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ handle: 'guest_success123' })
+    );
+    expect(result).toBe(insertedId);
+  });
+
+  test('createGuestUser throws when max collision retry attempts are exhausted', async () => {
+    mockRandomBytes.mockReturnValue({
+      toString: () => 'duplicate99',
+    });
+
+    const duplicateError = new MongoServerError({ message: 'duplicate key error' });
+    duplicateError.code = 11000;
+
+    mockInsertOne.mockRejectedValue(duplicateError);
+
+    await expect(createGuestUser()).rejects.toThrow(
+      'Could not generate unique guest handle after exhausting all attempts.'
+    );
+    expect(mockInsertOne).toHaveBeenCalledTimes(5);
+  });
+
+  test('createGuestUser rethrows non-collision errors without retrying', async () => {
+    mockRandomBytes.mockReturnValue({
+      toString: () => 'guest123',
+    });
+    mockInsertOne.mockRejectedValueOnce(new Error('database connection lost'));
+
+    await expect(createGuestUser()).rejects.toThrow('database connection lost');
+    expect(mockInsertOne).toHaveBeenCalledTimes(1);
+  });
+
   test('module registers stores, handlers, and rate limits', () => {
     expect(userModule).toBeInstanceOf(ModuleMock);
 
@@ -248,6 +304,7 @@ describe('auth/user', () => {
           'oneTimeCode',
           'oauthExchange',
           'updateProfile',
+          'sessionInit',
         ])
       );
     });
@@ -345,6 +402,28 @@ describe('auth/user', () => {
       expect(profileRules).toEqual([
         { bucket: 'updateProfile', type: 'user', window: 15 * 60 * 1000, limit: 10 },
         { bucket: 'updateProfile', type: 'user', window: 24 * 60 * 60 * 1000, limit: 200 },
+      ]);
+    });
+
+    test('limits anonymous session initialization per IP by default', () => {
+      const rules = buildAuthRateLimits();
+
+      const sessionRules = rules.filter((rule) => rule.bucket === 'sessionInit');
+      expect(sessionRules).toEqual([
+        { bucket: 'sessionInit', type: 'ip', window: 15 * 60 * 1000, limit: 100 },
+        { bucket: 'sessionInit', type: 'ip', window: 24 * 60 * 60 * 1000, limit: 1000 },
+      ]);
+    });
+
+    test('allows session initialization limits to be overridden', () => {
+      const rules = buildAuthRateLimits({
+        sessionInit: [{ type: 'ip', window: 15 * 60 * 1000, limit: 50 }],
+      });
+
+      const sessionRules = rules.filter((rule) => rule.bucket === 'sessionInit');
+      expect(sessionRules).toEqual([
+        { bucket: 'sessionInit', type: 'ip', window: 15 * 60 * 1000, limit: 50 },
+        { bucket: 'sessionInit', type: 'ip', window: 24 * 60 * 60 * 1000, limit: 1000 },
       ]);
     });
 
