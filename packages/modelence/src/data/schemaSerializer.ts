@@ -26,15 +26,7 @@ type ZodObjectDef = ZodDefWithTypeName & {
   shape: () => Record<string, z.ZodType>;
 };
 
-type ZodOptionalDef = ZodDefWithTypeName & {
-  innerType: z.ZodType;
-};
-
-type ZodNullableDef = ZodDefWithTypeName & {
-  innerType: z.ZodType;
-};
-
-type ZodDefaultDef = ZodDefWithTypeName & {
+type ZodInnerTypeDef = ZodDefWithTypeName & {
   innerType: z.ZodType;
 };
 
@@ -103,22 +95,27 @@ function serializeZodSchema(zodType: z.ZodType): SerializedSchema {
     };
   }
   if (def.typeName === 'ZodOptional') {
-    const optionalDef = def as ZodOptionalDef;
+    const optionalDef = def as ZodInnerTypeDef;
     return {
       ...serializeZodSchema(optionalDef.innerType),
       optional: true,
     };
   }
   if (def.typeName === 'ZodNullable') {
-    const nullableDef = def as ZodNullableDef;
+    const nullableDef = def as ZodInnerTypeDef;
     return {
       ...serializeZodSchema(nullableDef.innerType),
       optional: true,
     };
   }
   if (def.typeName === 'ZodDefault') {
-    const defaultDef = def as ZodDefaultDef;
-    return serializeZodSchema(defaultDef.innerType);
+    const defaultDef = def as ZodInnerTypeDef;
+    // Defaults are only applied by Store.create(); documents written via insertOne,
+    // insertMany, upserts, or before the field existed may not have the field.
+    return {
+      ...serializeZodSchema(defaultDef.innerType),
+      optional: true,
+    };
   }
   if (def.typeName === 'ZodEnum') {
     const enumDef = def as ZodEnumDef;

@@ -720,7 +720,7 @@ describe('data/schemaSerializer', () => {
   });
 
   describe('serializeModelSchema - default fields', () => {
-    test('unwraps ZodDefault for primitive, array, and object types', () => {
+    test('serializes ZodDefault fields as optional', () => {
       const schema = {
         status: z.string().default('pending'),
         completed: z.boolean().default(false),
@@ -736,16 +736,29 @@ describe('data/schemaSerializer', () => {
       const result = serializeModelSchema(schema);
 
       expect(result).toEqual({
-        status: { type: 'string' },
-        completed: { type: 'boolean' },
-        retries: { type: 'number' },
-        tags: { type: 'array', items: { type: 'string' } },
+        status: { type: 'string', optional: true },
+        completed: { type: 'boolean', optional: true },
+        retries: { type: 'number', optional: true },
+        tags: { type: 'array', items: { type: 'string' }, optional: true },
         meta: {
           type: 'object',
           items: {
-            count: { type: 'number' },
+            count: { type: 'number', optional: true },
           },
+          optional: true,
         },
+      });
+    });
+
+    test('serializes ZodDefault inside an array of plain objects', () => {
+      const schema = {
+        items: [{ x: z.number().default(0) }],
+      };
+
+      const result = serializeModelSchema(schema);
+
+      expect(result).toEqual({
+        items: [{ x: { type: 'number', optional: true } }],
       });
     });
 
