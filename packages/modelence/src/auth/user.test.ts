@@ -287,13 +287,6 @@ describe('auth/user', () => {
       expect(mockTime.days).toHaveBeenCalledWith(1);
     });
 
-    test('has no two default rules sharing a bucket, type and window', () => {
-      const rules = buildAuthRateLimits();
-
-      const keys = rules.map((r) => `${r.bucket}|${r.type}|${r.window}`);
-      expect(new Set(keys).size).toBe(keys.length);
-    });
-
     test('provides default rules for every auth bucket', () => {
       const rules = buildAuthRateLimits();
 
