@@ -975,6 +975,63 @@ describe('app/server startServer', () => {
     expect(mockApp.set).toHaveBeenCalledWith('trust proxy', ['loopback']);
   });
 
+  test('warns at startup in production when no trusted proxies are configured', async () => {
+    process.env.NODE_ENV = 'production';
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const mockServer = createMockServer();
+
+    try {
+      await startServer(mockServer, {
+        combinedModules: [],
+        channels: [],
+      });
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('trustedProxies'));
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  test('warns at startup when clientIpHeader is configured without trusted proxies', async () => {
+    mockGetSecurityConfig.mockReturnValue({
+      clientIpHeader: 'cf-connecting-ip',
+    });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const mockServer = createMockServer();
+
+    try {
+      await startServer(mockServer, {
+        combinedModules: [],
+        channels: [],
+      });
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('cf-connecting-ip'));
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  test('does not warn at startup when trustedProxies is configured in production', async () => {
+    process.env.NODE_ENV = 'production';
+    mockGetSecurityConfig.mockReturnValue({
+      trustedProxies: ['loopback'],
+      clientIpHeader: 'cf-connecting-ip',
+    });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const mockServer = createMockServer();
+
+    try {
+      await startServer(mockServer, {
+        combinedModules: [],
+        channels: [],
+      });
+
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   test('sets custom frame-ancestors and omits X-Frame-Options', async () => {
     mockGetSecurityConfig.mockReturnValue({
       frameAncestors: ['https://modelence.com', 'https://example.com'],
