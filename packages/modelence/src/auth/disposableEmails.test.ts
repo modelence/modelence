@@ -22,6 +22,16 @@ describe('auth/disposableEmails', () => {
     expect(await isDisposableEmail('user@example.com')).toBe(false);
   });
 
+  test('isDisposableEmail rejects arbitrary subdomains of disposable domains', async () => {
+    findOneSpy
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ domain: 'mailinator.com' } as never);
+
+    expect(await isDisposableEmail('user@team.mailinator.com')).toBe(true);
+    expect(findOneSpy).toHaveBeenNthCalledWith(1, { domain: 'team.mailinator.com' });
+    expect(findOneSpy).toHaveBeenNthCalledWith(2, { domain: 'mailinator.com' });
+  });
+
   test('cron handler downloads domain list and stores batches', async () => {
     (global.fetch as MockedFunction<typeof fetch>).mockResolvedValue({
       ok: true,

@@ -8,8 +8,16 @@ export async function isDisposableEmail(email: string): Promise<boolean> {
   }
 
   const domain = emailParts[1];
-  const result = await dbDisposableEmailDomains.findOne({ domain });
-  return Boolean(result);
+  // Disposable providers commonly accept mail on arbitrary subdomains too
+  // (for example, user@team.mailinator.com). Check each suffix so the result
+  // does not depend on the downloaded list enumerating every subdomain.
+  const labels = domain.split('.');
+  for (let i = 0; i < labels.length - 1; i += 1) {
+    const candidate = labels.slice(i).join('.');
+    const result = await dbDisposableEmailDomains.findOne({ domain: candidate });
+    if (result) return true;
+  }
+  return false;
 }
 
 export const updateDisposableEmailListCron = {
