@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { RouteHandler } from './types';
+import { RouteAuthOptions, RouteHandler } from './types';
 import { ModelenceError } from '../error';
 import { authenticate } from '../auth';
 import { getMongodbUri } from '../db/client';
@@ -12,6 +12,9 @@ import { startTransaction, redactSensitive, captureError, logError, logDebug } f
  *
  * Precedence: The x-modelence-auth-token header is checked first, then the authToken cookie.
  *
+ * The cookie is only consulted when the route opts in via `auth.cookie`; otherwise
+ * only the header is used.
+ *
  * For unsafe HTTP methods (anything other than GET, HEAD, and OPTIONS), cookie-based authentication
  * is only accepted when the request passes isRequestFromAllowedOrigin. Unlike framework routes,
  * custom routes intentionally skip requireJsonBody so form posts, webhooks, and raw bodies keep
@@ -19,10 +22,14 @@ import { startTransaction, redactSensitive, captureError, logError, logDebug } f
  * cookie is ignored and null is returned (yielding an anonymous context rather than rejecting
  * the request outright). The header token does not require origin checks.
  */
-function resolveRouteAuthToken(req: Request): string | null {
+function resolveRouteAuthToken(req: Request, allowCookieAuth: boolean): string | null {
   const headerToken = req.headers['x-modelence-auth-token'];
   if (typeof headerToken === 'string' && headerToken.length > 0) {
     return headerToken;
+  }
+
+  if (!allowCookieAuth) {
+    return null;
   }
 
   const cookieToken = req.cookies?.authToken;
@@ -42,9 +49,14 @@ function resolveRouteAuthToken(req: Request): string | null {
   return null;
 }
 
-export function createRouteHandler(method: string, path: string, handler: RouteHandler) {
+export function createRouteHandler(
+  method: string,
+  path: string,
+  handler: RouteHandler,
+  auth?: RouteAuthOptions
+) {
   return async (req: Request, res: Response, next: NextFunction) => {
-    const authToken = resolveRouteAuthToken(req);
+    const authToken = resolveRouteAuthToken(req, auth?.cookie === true);
     let context: Pick<Context, 'session' | 'user'> = { session: null, user: null };
 
     if (typeof authToken === 'string' && getMongodbUri()) {

@@ -114,12 +114,63 @@ describe('routes/handler', () => {
     expect(transactionEnd).toHaveBeenCalledWith();
   });
 
+  test('ignores the cookie token when the route does not opt in (GET)', async () => {
+    mockGetMongodbUri.mockReturnValue('mongodb://localhost');
+    let capturedContext: Pick<Context, 'session' | 'user'> | undefined;
+    const handler = createRouteHandler('GET', '/test', async (_params, context) => {
+      capturedContext = context;
+      return { status: 200, data: { ok: true } };
+    });
+
+    await handler(
+      createRequest({ cookies: { authToken: 'cookie-token' } } as Partial<Request>),
+      res,
+      next
+    );
+
+    expect(mockAuthenticate).not.toHaveBeenCalled();
+    expect(capturedContext?.user).toBeNull();
+    expect(capturedContext?.session).toBeNull();
+  });
+
+  test('ignores the cookie token when the route does not opt in (POST)', async () => {
+    mockGetMongodbUri.mockReturnValue('mongodb://localhost');
+    let capturedContext: Pick<Context, 'session' | 'user'> | undefined;
+    const handler = createRouteHandler('POST', '/test', async (_params, context) => {
+      capturedContext = context;
+      return { status: 200, data: { ok: true } };
+    });
+
+    await handler(
+      createRequest({
+        method: 'POST',
+        headers: {
+          'sec-fetch-site': 'same-origin',
+          origin: 'https://app.example.com',
+          host: 'app.example.com',
+        },
+        cookies: { authToken: 'cookie-token' },
+      }),
+      res,
+      next
+    );
+
+    expect(mockAuthenticate).not.toHaveBeenCalled();
+    expect(capturedContext?.user).toBeNull();
+    expect(capturedContext?.session).toBeNull();
+  });
+
   test('authenticates custom routes via cookie token', async () => {
     mockGetMongodbUri.mockReturnValue('mongodb://localhost');
-    const handler = createRouteHandler('GET', '/test', async () => ({
-      status: 200,
-      data: { ok: true },
-    }));
+    const handler = createRouteHandler(
+      'GET',
+      '/test',
+      async () => ({
+        status: 200,
+        data: { ok: true },
+      }),
+      { cookie: true }
+    );
 
     await handler(
       createRequest({ cookies: { authToken: 'cookie-token' } } as Partial<Request>),
@@ -132,10 +183,15 @@ describe('routes/handler', () => {
 
   test('prefers x-modelence-auth-token over cookie token', async () => {
     mockGetMongodbUri.mockReturnValue('mongodb://localhost');
-    const handler = createRouteHandler('GET', '/test', async () => ({
-      status: 200,
-      data: { ok: true },
-    }));
+    const handler = createRouteHandler(
+      'GET',
+      '/test',
+      async () => ({
+        status: 200,
+        data: { ok: true },
+      }),
+      { cookie: true }
+    );
 
     await handler(
       createRequest({
@@ -151,10 +207,15 @@ describe('routes/handler', () => {
 
   test('falls through to cookie token when x-modelence-auth-token is empty', async () => {
     mockGetMongodbUri.mockReturnValue('mongodb://localhost');
-    const handler = createRouteHandler('GET', '/test', async () => ({
-      status: 200,
-      data: { ok: true },
-    }));
+    const handler = createRouteHandler(
+      'GET',
+      '/test',
+      async () => ({
+        status: 200,
+        data: { ok: true },
+      }),
+      { cookie: true }
+    );
 
     await handler(
       createRequest({
@@ -171,10 +232,15 @@ describe('routes/handler', () => {
   test('yields user: null on a cross-origin POST with only the cookie', async () => {
     mockGetMongodbUri.mockReturnValue('mongodb://localhost');
     let capturedContext: Pick<Context, 'session' | 'user'> | undefined;
-    const handler = createRouteHandler('POST', '/test', async (_params, context) => {
-      capturedContext = context;
-      return { status: 200, data: { ok: true } };
-    });
+    const handler = createRouteHandler(
+      'POST',
+      '/test',
+      async (_params, context) => {
+        capturedContext = context;
+        return { status: 200, data: { ok: true } };
+      },
+      { cookie: true }
+    );
 
     await handler(
       createRequest({
@@ -234,10 +300,15 @@ describe('routes/handler', () => {
       roles: [],
     } as never);
     let capturedContext: Pick<Context, 'session' | 'user'> | undefined;
-    const handler = createRouteHandler('POST', '/test', async (_params, context) => {
-      capturedContext = context;
-      return { status: 200, data: { ok: true } };
-    });
+    const handler = createRouteHandler(
+      'POST',
+      '/test',
+      async (_params, context) => {
+        capturedContext = context;
+        return { status: 200, data: { ok: true } };
+      },
+      { cookie: true }
+    );
 
     await handler(
       createRequest({
@@ -266,10 +337,15 @@ describe('routes/handler', () => {
       roles: [],
     } as never);
     let capturedContext: Pick<Context, 'session' | 'user'> | undefined;
-    const handler = createRouteHandler('GET', '/test', async (_params, context) => {
-      capturedContext = context;
-      return { status: 200, data: { ok: true } };
-    });
+    const handler = createRouteHandler(
+      'GET',
+      '/test',
+      async (_params, context) => {
+        capturedContext = context;
+        return { status: 200, data: { ok: true } };
+      },
+      { cookie: true }
+    );
 
     await handler(
       createRequest({
@@ -298,10 +374,15 @@ describe('routes/handler', () => {
       roles: [],
     } as never);
     let capturedContext: Pick<Context, 'session' | 'user'> | undefined;
-    const handler = createRouteHandler('POST', '/test', async (_params, context) => {
-      capturedContext = context;
-      return { status: 200, data: { ok: true } };
-    });
+    const handler = createRouteHandler(
+      'POST',
+      '/test',
+      async (_params, context) => {
+        capturedContext = context;
+        return { status: 200, data: { ok: true } };
+      },
+      { cookie: true }
+    );
 
     await handler(
       createRequest({
@@ -326,10 +407,15 @@ describe('routes/handler', () => {
     async (httpMethod) => {
       mockGetMongodbUri.mockReturnValue('mongodb://localhost');
       let capturedContext: Pick<Context, 'session' | 'user'> | undefined;
-      const handler = createRouteHandler(httpMethod, '/test', async (_params, context) => {
-        capturedContext = context;
-        return { status: 200, data: { ok: true } };
-      });
+      const handler = createRouteHandler(
+        httpMethod,
+        '/test',
+        async (_params, context) => {
+          capturedContext = context;
+          return { status: 200, data: { ok: true } };
+        },
+        { cookie: true }
+      );
 
       await handler(
         createRequest({

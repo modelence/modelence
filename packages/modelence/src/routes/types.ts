@@ -41,7 +41,8 @@ export type RouteResponse<T = unknown> = {
  *
  * `context.user` and `context.session` are populated when authentication succeeds:
  * - The `x-modelence-auth-token` header is checked first.
- * - If absent, the `authToken` cookie is checked. For unsafe HTTP methods (POST, PUT,
+ * - If absent, and the route sets `auth: { cookie: true }`, the `authToken` cookie
+ *   is checked. For unsafe HTTP methods (POST, PUT,
  *   PATCH, DELETE, etc.), cookie-based authentication is only accepted for a same-origin
  *   request, or one from an origin in `security.allowedOrigins` or the configured site URL.
  *   If origin validation fails, the request is treated as anonymous (`context.user` and
@@ -79,14 +80,26 @@ export type BodyConfig = {
       };
 };
 
+export type RouteAuthOptions = {
+  /**
+   * Also authenticate with the `authToken` cookie. Off by default: only the
+   * `x-modelence-auth-token` header is used.
+   *
+   * GET routes should have no side effects when this is enabled, because Lax
+   * cookies are sent on cross-site top-level navigations.
+   */
+  cookie?: boolean;
+};
+
 /**
  * Definition for custom HTTP routes registered on a Module.
  *
  * Token sources that populate `context.user`:
  * 1. `x-modelence-auth-token` request header (evaluated first).
- * 2. `authToken` cookie (evaluated second). For unsafe HTTP methods (POST, PUT, DELETE,
- *    PATCH, etc.), cookie auth is only used for a same-origin request, or one from an
- *    origin in `security.allowedOrigins` or the configured site URL. If origin checks
+ * 2. `authToken` cookie (evaluated second), only when `auth.cookie` is `true`.
+ *    For unsafe HTTP methods (POST, PUT, DELETE, PATCH, etc.), cookie auth is
+ *    only used for a same-origin request, or one from an origin in
+ *    `security.allowedOrigins` or the configured site URL. If origin checks
  *    fail, the request proceeds with `context.user === null`.
  *
  * Note: GET routes should have no side effects, because Lax cookies are sent on
@@ -97,6 +110,7 @@ export type RouteDefinition = {
   handlers: RouteHandlers;
   errorHandler?: RouteHandler;
   body?: BodyConfig;
+  auth?: RouteAuthOptions;
 };
 
 export type ExpressHandler = (req: Request, res: Response) => Promise<void> | void;
