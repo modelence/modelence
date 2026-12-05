@@ -6,6 +6,8 @@ import { isSetupRequired } from '../app/setupStatus';
 import { getPublicConfigs } from '../config/server';
 import { Store } from '../data/store';
 import { schema } from '../data/types';
+import { RateLimitError } from '../error';
+import { consumeRateLimit } from '../rate-limit/rules';
 import { time } from '../time';
 import { revalidateUserConnections } from './revocation';
 import { hashToken } from './tokenHash';
@@ -318,8 +320,6 @@ export async function invalidateAllUserSessions(userId: ObjectId) {
 }
 
 export async function createSession(userId: ObjectId | null = null): Promise<Session> {
-  // TODO: add rate-limiting and captcha handling
-
   const authToken = randomBytes(32).toString('base64url');
   const now = Date.now();
   const expiresAt = new Date(now + time.days(7));
@@ -375,14 +375,29 @@ export function clearAuthTokenCookie(res: Response) {
 export default new Module('_system.session', {
   stores: [sessionsCollection, linkNoncesCollection, oauthExchangeCodesCollection],
   mutations: {
-    init: async function (args, { session: contextSession, user, res }) {
+    init: async function (args, { session: contextSession, user, res, connectionInfo }) {
       // Requests with a missing or unknown token carry an unsaved session (see
-      // obtainSession). This is where a new token reaches the client, over
-      // HTTP or through SSR, so save the session now, keeping its token.
-      const session =
-        contextSession && !isSessionSaved(contextSession)
-          ? await saveUnsavedSession(contextSession)
-          : contextSession;
+      // obtainSession). Save the session now unless the IP has exceeded the
+      // anonymous session creation limit — when rate-limited, return the
+      // unsaved session without persisting a row so pages and SSR still render.
+      let session = contextSession;
+      if (contextSession && !isSessionSaved(contextSession)) {
+        let shouldSave = true;
+        if (connectionInfo?.ip) {
+          try {
+            await consumeRateLimit({ bucket: 'sessionInit', type: 'ip', value: connectionInfo.ip });
+          } catch (error) {
+            if (error instanceof RateLimitError) {
+              shouldSave = false;
+            } else {
+              throw error;
+            }
+          }
+        }
+        if (shouldSave) {
+          session = await saveUnsavedSession(contextSession);
+        }
+      }
 
       // Only refresh the cookie for logged-in sessions. Writing one for a
       // freshly-minted anonymous session creates a Set-Cookie that the
