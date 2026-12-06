@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Request, Response, NextFunction } from 'express';
+import type { Context } from '../methods/types';
 
 const mockAuthenticate = vi.fn();
 const mockGetMongodbUri = vi.fn();
 const mockStartTransaction = vi.fn();
 const mockCaptureError = vi.fn();
 const mockLogError = vi.fn();
+const mockLogDebug = vi.fn();
 
 vi.doMock('../auth', () => ({
   authenticate: mockAuthenticate,
@@ -37,9 +39,11 @@ vi.doMock('../telemetry', () => ({
   redactSensitive,
   captureError: mockCaptureError,
   logError: mockLogError,
+  logDebug: mockLogDebug,
 }));
 
 const { ValidationError } = await import('../error');
+const { setSecurityConfig } = await import('../app/securityConfig');
 const { createRouteHandler } = await import('./handler');
 
 describe('routes/handler', () => {
@@ -47,6 +51,7 @@ describe('routes/handler', () => {
 
   const createRequest = (overrides?: Partial<Request>): Request =>
     ({
+      method: 'GET',
       headers: {},
       query: {},
       body: {},
@@ -75,6 +80,7 @@ describe('routes/handler', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    setSecurityConfig({ allowedOrigins: [] });
     mockAuthenticate.mockResolvedValue({ session: null, user: null } as never);
     mockGetMongodbUri.mockReturnValue(undefined);
     mockStartTransaction.mockImplementation(() => ({
@@ -107,6 +113,338 @@ describe('routes/handler', () => {
     expect(res.send).toHaveBeenCalledWith({ ok: true });
     expect(transactionEnd).toHaveBeenCalledWith();
   });
+
+  test('ignores the cookie token when the route does not opt in (GET)', async () => {
+    mockGetMongodbUri.mockReturnValue('mongodb://localhost');
+    let capturedContext: Pick<Context, 'session' | 'user'> | undefined;
+    const handler = createRouteHandler('GET', '/test', async (_params, context) => {
+      capturedContext = context;
+      return { status: 200, data: { ok: true } };
+    });
+
+    await handler(
+      createRequest({ cookies: { authToken: 'cookie-token' } } as Partial<Request>),
+      res,
+      next
+    );
+
+    expect(mockAuthenticate).not.toHaveBeenCalled();
+    expect(capturedContext?.user).toBeNull();
+    expect(capturedContext?.session).toBeNull();
+  });
+
+  test('ignores the cookie token when the route does not opt in (POST)', async () => {
+    mockGetMongodbUri.mockReturnValue('mongodb://localhost');
+    let capturedContext: Pick<Context, 'session' | 'user'> | undefined;
+    const handler = createRouteHandler('POST', '/test', async (_params, context) => {
+      capturedContext = context;
+      return { status: 200, data: { ok: true } };
+    });
+
+    await handler(
+      createRequest({
+        method: 'POST',
+        headers: {
+          'sec-fetch-site': 'same-origin',
+          origin: 'https://app.example.com',
+          host: 'app.example.com',
+        },
+        cookies: { authToken: 'cookie-token' },
+      }),
+      res,
+      next
+    );
+
+    expect(mockAuthenticate).not.toHaveBeenCalled();
+    expect(capturedContext?.user).toBeNull();
+    expect(capturedContext?.session).toBeNull();
+  });
+
+  test('authenticates custom routes via cookie token', async () => {
+    mockGetMongodbUri.mockReturnValue('mongodb://localhost');
+    const handler = createRouteHandler(
+      'GET',
+      '/test',
+      async () => ({
+        status: 200,
+        data: { ok: true },
+      }),
+      { cookie: true }
+    );
+
+    await handler(
+      createRequest({ cookies: { authToken: 'cookie-token' } } as Partial<Request>),
+      res,
+      next
+    );
+
+    expect(mockAuthenticate).toHaveBeenCalledWith('cookie-token', { persistNewSession: false });
+  });
+
+  test('prefers x-modelence-auth-token over cookie token', async () => {
+    mockGetMongodbUri.mockReturnValue('mongodb://localhost');
+    const handler = createRouteHandler(
+      'GET',
+      '/test',
+      async () => ({
+        status: 200,
+        data: { ok: true },
+      }),
+      { cookie: true }
+    );
+
+    await handler(
+      createRequest({
+        headers: { 'x-modelence-auth-token': 'header-token' },
+        cookies: { authToken: 'cookie-token' },
+      }),
+      res,
+      next
+    );
+
+    expect(mockAuthenticate).toHaveBeenCalledWith('header-token', { persistNewSession: false });
+  });
+
+  test('falls through to cookie token when x-modelence-auth-token is empty', async () => {
+    mockGetMongodbUri.mockReturnValue('mongodb://localhost');
+    const handler = createRouteHandler(
+      'GET',
+      '/test',
+      async () => ({
+        status: 200,
+        data: { ok: true },
+      }),
+      { cookie: true }
+    );
+
+    await handler(
+      createRequest({
+        headers: { 'x-modelence-auth-token': '' },
+        cookies: { authToken: 'cookie-token' },
+      }),
+      res,
+      next
+    );
+
+    expect(mockAuthenticate).toHaveBeenCalledWith('cookie-token', { persistNewSession: false });
+  });
+
+  test('yields user: null on a cross-origin POST with only the cookie', async () => {
+    mockGetMongodbUri.mockReturnValue('mongodb://localhost');
+    let capturedContext: Pick<Context, 'session' | 'user'> | undefined;
+    const handler = createRouteHandler(
+      'POST',
+      '/test',
+      async (_params, context) => {
+        capturedContext = context;
+        return { status: 200, data: { ok: true } };
+      },
+      { cookie: true }
+    );
+
+    await handler(
+      createRequest({
+        method: 'POST',
+        headers: {
+          origin: 'https://attacker.example.com',
+          host: 'app.example.com',
+        },
+        cookies: { authToken: 'cookie-token' },
+      }),
+      res,
+      next
+    );
+
+    expect(mockAuthenticate).not.toHaveBeenCalled();
+    expect(capturedContext?.user).toBeNull();
+    expect(capturedContext?.session).toBeNull();
+  });
+
+  test('authenticates a cross-origin POST when using the header token', async () => {
+    mockGetMongodbUri.mockReturnValue('mongodb://localhost');
+    mockAuthenticate.mockResolvedValue({
+      session: { authToken: 'header-token', expiresAt: new Date(), userId: null },
+      user: { id: '1', handle: 'testuser', roles: [], hasRole: vi.fn(), requireRole: vi.fn() },
+      roles: [],
+    } as never);
+    let capturedContext: Pick<Context, 'session' | 'user'> | undefined;
+    const handler = createRouteHandler('POST', '/test', async (_params, context) => {
+      capturedContext = context;
+      return { status: 200, data: { ok: true } };
+    });
+
+    await handler(
+      createRequest({
+        method: 'POST',
+        headers: {
+          'x-modelence-auth-token': 'header-token',
+          origin: 'https://attacker.example.com',
+          host: 'app.example.com',
+        },
+        cookies: { authToken: 'cookie-token' },
+      }),
+      res,
+      next
+    );
+
+    expect(mockAuthenticate).toHaveBeenCalledWith('header-token', { persistNewSession: false });
+    expect(capturedContext?.user).not.toBeNull();
+    expect(capturedContext?.user?.id).toBe('1');
+  });
+
+  test('authenticates a same-origin POST with the cookie', async () => {
+    mockGetMongodbUri.mockReturnValue('mongodb://localhost');
+    mockAuthenticate.mockResolvedValue({
+      session: { authToken: 'cookie-token', expiresAt: new Date(), userId: null },
+      user: { id: '1', handle: 'testuser', roles: [], hasRole: vi.fn(), requireRole: vi.fn() },
+      roles: [],
+    } as never);
+    let capturedContext: Pick<Context, 'session' | 'user'> | undefined;
+    const handler = createRouteHandler(
+      'POST',
+      '/test',
+      async (_params, context) => {
+        capturedContext = context;
+        return { status: 200, data: { ok: true } };
+      },
+      { cookie: true }
+    );
+
+    await handler(
+      createRequest({
+        method: 'POST',
+        headers: {
+          'sec-fetch-site': 'same-origin',
+          origin: 'https://app.example.com',
+          host: 'app.example.com',
+        },
+        cookies: { authToken: 'cookie-token' },
+      }),
+      res,
+      next
+    );
+
+    expect(mockAuthenticate).toHaveBeenCalledWith('cookie-token', { persistNewSession: false });
+    expect(capturedContext?.user).not.toBeNull();
+    expect(capturedContext?.user?.id).toBe('1');
+  });
+
+  test('authenticates a cross-site GET with only the cookie', async () => {
+    mockGetMongodbUri.mockReturnValue('mongodb://localhost');
+    mockAuthenticate.mockResolvedValue({
+      session: { authToken: 'cookie-token', expiresAt: new Date(), userId: null },
+      user: { id: '1', handle: 'testuser', roles: [], hasRole: vi.fn(), requireRole: vi.fn() },
+      roles: [],
+    } as never);
+    let capturedContext: Pick<Context, 'session' | 'user'> | undefined;
+    const handler = createRouteHandler(
+      'GET',
+      '/test',
+      async (_params, context) => {
+        capturedContext = context;
+        return { status: 200, data: { ok: true } };
+      },
+      { cookie: true }
+    );
+
+    await handler(
+      createRequest({
+        method: 'GET',
+        headers: {
+          'sec-fetch-site': 'cross-site',
+          origin: 'https://attacker.example.com',
+          host: 'app.example.com',
+        },
+        cookies: { authToken: 'cookie-token' },
+      }),
+      res,
+      next
+    );
+
+    expect(mockAuthenticate).toHaveBeenCalledWith('cookie-token', { persistNewSession: false });
+    expect(capturedContext?.user?.id).toBe('1');
+  });
+
+  test('authenticates a cross-site POST from an origin in security.allowedOrigins with the cookie', async () => {
+    setSecurityConfig({ allowedOrigins: ['https://allowed.example.com'] });
+    mockGetMongodbUri.mockReturnValue('mongodb://localhost');
+    mockAuthenticate.mockResolvedValue({
+      session: { authToken: 'cookie-token', expiresAt: new Date(), userId: null },
+      user: { id: '1', handle: 'testuser', roles: [], hasRole: vi.fn(), requireRole: vi.fn() },
+      roles: [],
+    } as never);
+    let capturedContext: Pick<Context, 'session' | 'user'> | undefined;
+    const handler = createRouteHandler(
+      'POST',
+      '/test',
+      async (_params, context) => {
+        capturedContext = context;
+        return { status: 200, data: { ok: true } };
+      },
+      { cookie: true }
+    );
+
+    await handler(
+      createRequest({
+        method: 'POST',
+        headers: {
+          'sec-fetch-site': 'cross-site',
+          origin: 'https://allowed.example.com',
+          host: 'app.example.com',
+        },
+        cookies: { authToken: 'cookie-token' },
+      }),
+      res,
+      next
+    );
+
+    expect(mockAuthenticate).toHaveBeenCalledWith('cookie-token', { persistNewSession: false });
+    expect(capturedContext?.user?.id).toBe('1');
+  });
+
+  test.each(['PUT', 'DELETE'])(
+    'yields user: null and logs debug on a cross-site %s with only the cookie',
+    async (httpMethod) => {
+      mockGetMongodbUri.mockReturnValue('mongodb://localhost');
+      let capturedContext: Pick<Context, 'session' | 'user'> | undefined;
+      const handler = createRouteHandler(
+        httpMethod,
+        '/test',
+        async (_params, context) => {
+          capturedContext = context;
+          return { status: 200, data: { ok: true } };
+        },
+        { cookie: true }
+      );
+
+      await handler(
+        createRequest({
+          method: httpMethod,
+          headers: {
+            'sec-fetch-site': 'cross-site',
+            origin: 'https://attacker.example.com',
+            host: 'app.example.com',
+          },
+          cookies: { authToken: 'cookie-token' },
+        }),
+        res,
+        next
+      );
+
+      expect(mockAuthenticate).not.toHaveBeenCalled();
+      expect(mockLogDebug).toHaveBeenCalledWith(
+        'Ignoring authToken cookie on custom route from disallowed origin',
+        expect.objectContaining({
+          method: httpMethod,
+          path: '/test',
+          origin: 'https://attacker.example.com',
+          secFetchSite: 'cross-site',
+        })
+      );
+      expect(capturedContext?.user).toBeNull();
+      expect(capturedContext?.session).toBeNull();
+    }
+  );
 
   test('redacts secrets from the telemetry transaction context', async () => {
     const handler = createRouteHandler('GET', '/landing', async () => ({ status: 200 }));

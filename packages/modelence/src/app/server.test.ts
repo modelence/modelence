@@ -5,7 +5,7 @@ import type { Request, Response, RequestHandler } from 'express';
 import type { AppServer, ExpressMiddleware } from '../types';
 import { ServerChannel } from '@/websocket/serverChannel';
 import { Module } from './module';
-import type { RouteHandler } from '@/routes/types';
+import type { RouteAuthOptions, RouteHandler } from '@/routes/types';
 
 // Type definitions for test mocks
 type MockExpressApp = {
@@ -52,7 +52,9 @@ const mockRunMethod =
   >();
 const mockGetResponseTypeMap = vi.fn<(result: unknown) => Record<string, string>>();
 const mockCreateRouteHandler =
-  vi.fn<(method: string, path: string, handler: unknown) => RequestHandler>();
+  vi.fn<
+    (method: string, path: string, handler: unknown, auth?: RouteAuthOptions) => RequestHandler
+  >();
 const mockGoogleAuthRouter = vi.fn();
 const mockGithubAuthRouter = vi.fn();
 const mockLogInfo = vi.fn();
@@ -1693,8 +1695,18 @@ describe('app/server startServer', () => {
       channels: [],
     });
 
-    expect(mockCreateRouteHandler).toHaveBeenCalledWith('get', '/api/test', expect.any(Function));
-    expect(mockCreateRouteHandler).toHaveBeenCalledWith('post', '/api/test', expect.any(Function));
+    expect(mockCreateRouteHandler).toHaveBeenCalledWith(
+      'get',
+      '/api/test',
+      expect.any(Function),
+      undefined
+    );
+    expect(mockCreateRouteHandler).toHaveBeenCalledWith(
+      'post',
+      '/api/test',
+      expect.any(Function),
+      undefined
+    );
     // Routes now include body parser middleware
     expect(mockApp.get).toHaveBeenCalledWith(
       '/api/test',
@@ -1709,6 +1721,38 @@ describe('app/server startServer', () => {
       'json-middleware',
       'urlencoded-middleware',
       mockRouteHandler
+    );
+  });
+
+  test('passes route auth options to createRouteHandler', async () => {
+    mockCreateRouteHandler.mockReturnValue(vi.fn() as unknown as ExpressRouteHandler);
+
+    const mockModule = new Module('testModule', {
+      routes: [
+        {
+          path: '/api/cookie-auth',
+          handlers: {
+            get: vi.fn<RouteHandler>(() => ({ status: 200, data: {} })),
+          },
+          auth: { cookie: true },
+        },
+      ],
+    });
+
+    const mockServer = createMockServer();
+
+    await startServer(mockServer, {
+      combinedModules: [mockModule],
+      channels: [],
+    });
+
+    expect(mockCreateRouteHandler).toHaveBeenCalledWith(
+      'get',
+      '/api/cookie-auth',
+      expect.any(Function),
+      {
+        cookie: true,
+      }
     );
   });
 
