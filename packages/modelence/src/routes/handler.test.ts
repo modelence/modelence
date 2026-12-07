@@ -256,6 +256,14 @@ describe('routes/handler', () => {
     );
 
     expect(mockAuthenticate).not.toHaveBeenCalled();
+    expect(mockLogDebug).toHaveBeenCalledWith(
+      'Ignoring authToken cookie on custom route from disallowed origin',
+      expect.objectContaining({
+        method: 'POST',
+        path: '/test',
+        origin: 'https://attacker.example.com',
+      })
+    );
     expect(capturedContext?.user).toBeNull();
     expect(capturedContext?.session).toBeNull();
   });

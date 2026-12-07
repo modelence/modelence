@@ -17,10 +17,12 @@ import { startTransaction, redactSensitive, captureError, logError, logDebug } f
  *
  * For unsafe HTTP methods (anything other than GET, HEAD, and OPTIONS), cookie-based authentication
  * is only accepted when the request passes isRequestFromAllowedOrigin. Unlike framework routes,
- * custom routes intentionally skip requireJsonBody so form posts, webhooks, and raw bodies keep
- * working, relying on Sec-Fetch-Site / Origin checks instead. If the origin check fails, the
- * cookie is ignored and null is returned (yielding an anonymous context rather than rejecting
- * the request outright). The header token does not require origin checks.
+ * which use requireJsonBody() as the main protection, custom routes intentionally rely on this
+ * origin check as the main protection and skip requireJsonBody() so form posts, webhooks, and
+ * raw bodies keep working; modern browsers send Sec-Fetch-Site/Origin on POST. If the origin
+ * check fails, the cookie is ignored and null is returned (yielding an anonymous context rather
+ * than rejecting the request outright), with a debug log so the rejection is not silent. The
+ * header token does not require origin checks.
  */
 function resolveRouteAuthToken(req: Request, allowCookieAuth: boolean): string | null {
   const headerToken = req.headers['x-modelence-auth-token'];
