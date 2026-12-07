@@ -17,16 +17,33 @@ npx modelence@latest status --env production
 Every command needs `--env` (`-e`), the alias of the environment. The CLI never picks one for you.
 
 The app comes from `--app` (`-a`) when you pass it, and otherwise from `.modelence/project.json`,
-which `modelence deploy` writes. Run the commands from the project directory, or pass `--app`.
+which `modelence deploy` writes. Run the commands from the project directory, or pass `--app`. Unlike
+a deploy, these commands never record the app in `.modelence/project.json`.
 
 `--host` points the CLI at another Modelence host. It has no `-h` short form, since `-h` prints a
 command's help.
 
 ## Signing in
 
-The commands use the login that `modelence deploy` saves. When there is none, or it has expired, the
-CLI opens the browser to sign in again, and prints the sign-in link and code to stderr. When the `CI`
-variable is set, the browser never opens: set `MODELENCE_TOKEN` instead.
+The commands share one login per app with `modelence deploy`. The first command for an app signs in
+in the browser, where you choose the access the CLI gets in each of the app's environments: read, or
+changes as well. `status`, `logs`, `builds` and `env list` need read access; `env set`, `env push`,
+`env remove` and `restart` need changes allowed. After that the commands, and deploys, run without a
+browser. The CLI saves the login in `~/.modelence/auth.json`, and it stays valid until it goes unused
+for 30 days. `modelence logout` revokes and forgets the saved logins.
+
+When a command needs access the saved login doesn't have, or Modelence Cloud refuses the login, the
+CLI prints the reason and signs in again.
+
+The sign-in link and code are printed to stderr. Where nobody watches the terminal while the command
+runs, the CLI doesn't wait for the sign-in: it prints the link and exits with code 2. That is the case
+in an AI agent's shell (when `CLAUDECODE`, `CURSOR_AGENT`, `CODEX_SANDBOX` or `GEMINI_CLI` is set) and
+whenever stderr isn't a terminal. Open the link and approve it, then run the same command again: it
+collects the login and goes on. Exit code 2 means the command stopped for a person to act, not that it
+failed.
+
+When the `CI` variable is set, the browser never opens and the CLI never signs in: set
+`MODELENCE_TOKEN` instead.
 
 ## Output
 
@@ -113,7 +130,8 @@ every variable the file doesn't declare, `resource` variables, `PORT` and names 
 `MODELENCE_`, which the platform sets, and empty values, which would clear the environment's value.
 
 `env request` waits up to 10 minutes. The link keeps working after that, and `env list` shows which
-values are set.
+values are set. In an AI agent's shell it doesn't wait: it prints the link and the `env list` command
+that shows when the values are set, and exits. `--wait` waits there too.
 
 ## Restart
 

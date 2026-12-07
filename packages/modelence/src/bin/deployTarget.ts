@@ -6,6 +6,9 @@ export type CliTarget =
   | { appAlias: string; envAlias: string }
   | { appId: string; envAlias: string };
 
+// A target as the command line names it: always with the environment's alias.
+export type NamedTarget = Exclude<CliTarget, { environmentId: string }>;
+
 /*
   The target named on the command line, if any. The environment is never
   taken from .modelence/project.json: the same code goes to several
@@ -17,7 +20,7 @@ export function resolveTargetFromOptions(
   project: HostProject,
   // Studios the project has an app for, when it has none for this one.
   otherHosts: string[] = []
-): CliTarget | null {
+): NamedTarget | null {
   if (options.app && options.env) {
     return { appAlias: options.app, envAlias: options.env };
   }
@@ -37,4 +40,22 @@ export function resolveTargetFromOptions(
 
 export function describeOtherHosts(otherHosts: string[]): string {
   return `the app saved in .modelence/project.json is for ${otherHosts.join(', ')}, not this Studio.`;
+}
+
+/*
+  The flags that aim a printed follow-up command (`builds logs`, `env list`)
+  at the same app, environment and Studio as the command that printed it.
+*/
+export function describeTargetFlags({
+  app,
+  env,
+  host,
+}: {
+  app?: string;
+  env?: string;
+  host?: string;
+}): string {
+  return [env && `--env ${env}`, app && `--app ${app}`, host && `--host ${host}`]
+    .filter(Boolean)
+    .join(' ');
 }

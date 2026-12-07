@@ -77,7 +77,7 @@ export async function status(options: EnvironmentOptions & { json?: boolean }): 
 }
 
 export async function restart(options: EnvironmentOptions): Promise<void> {
-  const session = await openEnvironment(options);
+  const session = await openEnvironment(options, 'write');
   await session.post('/api/cli/restart');
   printLine('Restarting. New containers replace the running ones once they are healthy.');
 }
