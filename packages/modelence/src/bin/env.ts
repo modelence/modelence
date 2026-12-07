@@ -17,6 +17,8 @@ import {
 } from './environmentSession';
 import { formatTable, printJson, printLine, printNote } from './output';
 import { promptHidden, readStdin } from './secretInput';
+import { describeTargetFlags } from './deployTarget';
+import { isAgentShell } from './terminal';
 import { isTransientError } from './studioApi';
 
 /*
@@ -79,7 +81,8 @@ export interface EnvPushOptions extends EnvironmentOptions {
 }
 
 export interface EnvRequestOptions extends EnvironmentOptions {
-  wait: boolean;
+  // Wait for the values; the default except in an agent's shell.
+  wait?: boolean;
 }
 
 const REQUEST_POLL_INTERVAL_MS = 3000;
@@ -133,7 +136,7 @@ export async function envSet(entries: string[], options: EnvSetOptions): Promise
   for (const { key, value } of parsed) {
     changes.push({ key, value: value ?? (await readValue(key, options)) });
   }
-  await save(await openEnvironment(options), changes, options);
+  await save(await openEnvironment(options, 'write'), changes, options);
 }
 
 // A name without a value still has to be asked for one.
@@ -201,12 +204,12 @@ export async function envPush(options: EnvPushOptions): Promise<void> {
   if (plan.changes.length === 0) {
     throw new Error(`Nothing to push from ${options.file}.`);
   }
-  const session = await openEnvironment(options);
+  const session = await openEnvironment(options, 'write');
   await save(session, plan.changes, options);
 }
 
 export async function envRemove(keys: string[], options: EnvironmentOptions): Promise<void> {
-  const session = await openEnvironment(options);
+  const session = await openEnvironment(options, 'write');
   const { removed, restartNeeded } = await session.post<{
     removed: string[];
     restartNeeded: boolean;
@@ -238,7 +241,13 @@ export async function envRequest(names: string[], options: EnvRequestOptions): P
   }
   const { url } = await session.post<{ url: string }>('/api/cli/env/request', { keys });
   printLine(`Enter ${keys.join(', ')} at ${url}`);
-  if (!options.wait) {
+  /*
+    An agent reads the output only once the command ends, so waiting there
+    would keep the link from the person who has to open it.
+  */
+  if (!(options.wait ?? !isAgentShell())) {
+    const check = ['npx modelence@latest env list', describeTargetFlags(options)].filter(Boolean);
+    printLine(`Once they are entered, ${check.join(' ')} shows them as set.`);
     return;
   }
   if (isOnHost(url, session.host)) {
