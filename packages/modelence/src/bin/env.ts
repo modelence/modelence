@@ -2,8 +2,14 @@ import { promises as fs } from 'fs';
 import { resolve } from 'path';
 import open from 'open';
 import { parse as parseDotenv } from 'dotenv';
-import { APP_SPEC_FILE_NAME, readAppSpecFile, type EnvDeclaration } from './appSpec';
-import { findDeclaration, planEnvPush, type EnvVarChange, type EnvVarFlags } from './envPush';
+import { readAppSpecFile, type EnvDeclaration, type ValueEnvDeclaration } from './appSpec';
+import {
+  findDeclaration,
+  NO_CONFIG_MESSAGE,
+  planEnvPush,
+  requireDeclaration,
+  type EnvVarChange,
+} from './envPush';
 import {
   openEnvironment,
   type EnvironmentOptions,
@@ -22,6 +28,10 @@ import { isTransientError } from './studioApi';
   arguments ends up in a transcript. So a secret's value is never printed and
   never taken from an argument: it comes from the dashboard (`request`), a
   local file (`push`), stdin or a hidden prompt (`set`).
+
+  Only names and values are sent. Whether a variable is a secret and where it
+  is available come only from modelence.config.json, so a name has to be
+  declared there before it gets a value.
 */
 
 // Only a text variable comes with its value.
@@ -58,20 +68,16 @@ interface EnvList {
 }
 
 interface EnvSaved {
-  saved: { key: string; secret: boolean; scopes: string[] }[];
+  saved: { key: string }[];
   restartNeeded: boolean;
 }
 
 export interface EnvSetOptions extends EnvironmentOptions {
   stdin?: boolean;
-  text?: boolean;
-  secret?: boolean;
-  scopes?: string;
 }
 
 export interface EnvPushOptions extends EnvironmentOptions {
   file: string;
-  all?: boolean;
 }
 
 export interface EnvRequestOptions extends EnvironmentOptions {
@@ -122,39 +128,22 @@ function describeValue(variable: EnvVarSummary): string {
 }
 
 export async function envSet(entries: string[], options: EnvSetOptions): Promise<void> {
-  const requested = parseFlags(options);
   const parsed = parseEntries(entries, options);
   // Every name is checked before a value is asked for or anyone signs in.
   const declarations = await readDeclarations();
-  const named = parsed.map((entry) => ({
-    ...entry,
-    requested,
-    ...declarationOf(declarations, entry.key),
-  }));
+  parsed.forEach((entry) => refuseInlineSecret(entry, requireDeclaration(declarations, entry.key)));
   const changes: EnvVarChange[] = [];
-  for (const entry of named) {
-    changes.push({ ...entry, value: entry.value ?? (await readValue(entry.key, options)) });
+  for (const { key, value } of parsed) {
+    changes.push({ key, value: value ?? (await readValue(key, options)) });
   }
   await save(await openEnvironment(options, 'write'), changes, options);
 }
 
-function parseFlags({ text, secret, scopes }: EnvSetOptions): EnvVarFlags {
-  if (text && secret) {
-    throw new Error('Pass --text or --secret, not both.');
-  }
-  const list = scopes?.split(',').map((scope) => scope.trim());
-  const unknown = list?.find((scope) => scope !== 'build' && scope !== 'runtime');
-  if (unknown !== undefined) {
-    throw new Error(`--scopes takes build, runtime or build,runtime, not "${unknown}".`);
-  }
-  return {
-    ...(text || secret ? { secret: Boolean(secret) } : {}),
-    ...(list ? { scopes: list as EnvVarFlags['scopes'] } : {}),
-  };
-}
-
 // A name without a value still has to be asked for one.
-type EnvEntry = Pick<EnvVarChange, 'key' | 'plainOnly'> & { value?: string };
+interface EnvEntry {
+  key: string;
+  value?: string;
+}
 
 function parseEntries(entries: string[], options: EnvSetOptions): EnvEntry[] {
   const inline = entries.filter((entry) => entry.includes('='));
@@ -162,25 +151,24 @@ function parseEntries(entries: string[], options: EnvSetOptions): EnvEntry[] {
     if (options.stdin) {
       throw new Error('With --stdin, pass only the name; the value is read from stdin.');
     }
-    // The value is not repeated: it may be the secret that shouldn't be here.
-    if (options.secret) {
-      throw new Error(
-        'A secret can\'t be given as NAME=value. Use "modelence env request", --stdin or the prompt.'
-      );
-    }
     return inline.map((entry) => {
       const separator = entry.indexOf('=');
-      return {
-        key: entry.slice(0, separator),
-        value: entry.slice(separator + 1),
-        plainOnly: true,
-      };
+      return { key: entry.slice(0, separator), value: entry.slice(separator + 1) };
     });
   }
   if (entries.length > 1) {
     throw new Error('Set one name at a time, or several as NAME=value.');
   }
   return [{ key: entries[0] }];
+}
+
+// The value is not repeated: it may be the secret that shouldn't be here.
+function refuseInlineSecret({ key, value }: EnvEntry, declaration: ValueEnvDeclaration): void {
+  if (value !== undefined && declaration.type === 'secret') {
+    throw new Error(
+      `${key} is a secret, so it can't be given as NAME=value. Use "modelence env request ${key}", --stdin or the prompt.`
+    );
+  }
 }
 
 async function readValue(key: string, options: EnvSetOptions): Promise<string> {
@@ -202,16 +190,14 @@ async function promptValue(key: string): Promise<string> {
 
 export async function envPush(options: EnvPushOptions): Promise<void> {
   const declarations = await readDeclarations();
-  if (!declarations && !options.all) {
-    throw new Error(
-      `There is no ${APP_SPEC_FILE_NAME} here to say which variables the app uses. Pass --all to push every variable in the file.`
-    );
+  if (!declarations) {
+    throw new Error(NO_CONFIG_MESSAGE);
   }
   const path = resolve(process.cwd(), options.file);
   const content = await fs.readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
     throw new Error(`Could not read ${options.file} (${error.code ?? error.message}).`);
   });
-  const plan = planEnvPush(parseDotenv(content), declarations ?? {}, Boolean(options.all));
+  const plan = planEnvPush(parseDotenv(content), declarations);
   for (const { key, reason } of plan.skipped) {
     printNote(`Skipped ${key}: ${reason}`);
   }
@@ -234,9 +220,9 @@ export async function envRemove(keys: string[], options: EnvironmentOptions): Pr
 
 // Sends a person to the dashboard for the values, and waits for them.
 export async function envRequest(names: string[], options: EnvRequestOptions): Promise<void> {
-  // As for `env set`, a resource name is refused before anyone signs in.
+  // As for `env set`, a name must be declared, and is checked before anyone signs in.
   const declarations = await readDeclarations();
-  names.forEach((key) => declarationOf(declarations, key));
+  names.forEach((key) => requireDeclaration(declarations, key));
   const session = await openEnvironment(options);
   const before = await session.get<EnvList>('/api/cli/env');
   const keys =
@@ -253,10 +239,7 @@ export async function envRequest(names: string[], options: EnvRequestOptions): P
     printLine('Every required variable has a value.');
     return;
   }
-  const { url } = await session.post<{ url: string }>(
-    '/api/cli/env/request',
-    requestBody(keys, declarations)
-  );
+  const { url } = await session.post<{ url: string }>('/api/cli/env/request', { keys });
   printLine(`Enter ${keys.join(', ')} at ${url}`);
   /*
     An agent reads the output only once the command ends, so waiting there
@@ -275,22 +258,6 @@ export async function envRequest(names: string[], options: EnvRequestOptions): P
     }
   }
   await waitForValues(session, keys, before.variables, options);
-}
-
-/*
-  The names, with how the local modelence.config.json declares them. It can be
-  ahead of the deployed file: without this, a name added there would be stored
-  as a runtime-only secret, and the next build would run without it.
-*/
-function requestBody(
-  keys: string[],
-  declarations: Record<string, EnvDeclaration> | null
-): { keys: string[]; declarations?: Record<string, EnvVarChange['declaration']> } {
-  const declared = keys.flatMap((key) => {
-    const { declaration } = declarationOf(declarations, key);
-    return declaration ? [[key, declaration] as const] : [];
-  });
-  return declared.length > 0 ? { keys, declarations: Object.fromEntries(declared) } : { keys };
 }
 
 // Only a page of the Studio in use is opened; any other link is just printed.
@@ -360,12 +327,7 @@ async function save(
   options: EnvironmentOptions
 ): Promise<void> {
   const { saved, restartNeeded } = await session.post<EnvSaved>('/api/cli/env', { variables });
-  for (const { key, secret, scopes } of saved) {
-    printLine(`Set ${key} (${secret ? 'secret' : 'text'}, ${scopes.join('+')})`);
-  }
-  if (saved.some(({ scopes }) => scopes.includes('build'))) {
-    printNote('Build variables reach the app with its next deploy.');
-  }
+  saved.forEach(({ key }) => printLine(`Set ${key}`));
   noteRestart(restartNeeded, options);
 }
 
@@ -381,20 +343,4 @@ function noteRestart(restartNeeded: boolean, { app, env, host }: EnvironmentOpti
 async function readDeclarations(): Promise<Record<string, EnvDeclaration> | null> {
   const spec = await readAppSpecFile();
   return spec ? (spec.env ?? {}) : null;
-}
-
-function declarationOf(
-  declarations: Record<string, EnvDeclaration> | null,
-  key: string
-): Pick<EnvVarChange, 'declaration'> {
-  const declaration = findDeclaration(declarations, key);
-  if (!declaration) {
-    return {};
-  }
-  if (declaration.type === 'resource') {
-    throw new Error(
-      `${key} comes from the resource "${declaration.resource}" in ${APP_SPEC_FILE_NAME} and can't be set.`
-    );
-  }
-  return { declaration: { type: declaration.type, scopes: declaration.scopes } };
 }

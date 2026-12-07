@@ -217,6 +217,92 @@ describe('auth/login', () => {
     }
   });
 
+  describe('onBeforeLogin', () => {
+    const userId = new ObjectId('507f1f77bcf86cd799439011');
+    const userDoc = {
+      _id: userId,
+      handle: 'demo',
+      authMethods: { password: { hash: 'hashed' } },
+      emails: [{ address: 'user@example.com', verified: true }],
+    };
+
+    test('runs with the user before the session starts', async () => {
+      const onBeforeLogin = vi.fn();
+      mockGetAuthConfig.mockReturnValue({ ...authConfig, onBeforeLogin });
+      mockFindOne.mockResolvedValue(userDoc as never);
+
+      await handleLoginWithPassword(
+        { email: 'user@example.com', password: 'Secret123' },
+        baseContext as never
+      );
+
+      expect(onBeforeLogin).toHaveBeenCalledWith({
+        provider: 'email',
+        user: userDoc,
+        connectionInfo: baseContext.connectionInfo,
+      });
+      expect(onBeforeLogin.mock.invocationCallOrder[0]).toBeLessThan(
+        mockStartUserSession.mock.invocationCallOrder[0]
+      );
+    });
+
+    test('a throwing hook blocks the login and fires onLoginError', async () => {
+      const rejection = new AuthError('Your account is locked');
+      const onBeforeLogin = vi.fn().mockRejectedValue(rejection);
+      mockGetAuthConfig.mockReturnValue({ ...authConfig, onBeforeLogin });
+      mockFindOne.mockResolvedValue(userDoc as never);
+
+      await expect(
+        handleLoginWithPassword(
+          { email: 'user@example.com', password: 'Secret123' },
+          baseContext as never
+        )
+      ).rejects.toBe(rejection);
+
+      expect(mockStartUserSession).not.toHaveBeenCalled();
+      expect(authConfig.onAfterLogin).not.toHaveBeenCalled();
+      expect(authConfig.onLoginError).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: 'email', error: rejection })
+      );
+      expect(authConfig.login.onError).toHaveBeenCalledWith(rejection);
+    });
+
+    test('is not called when the password is wrong', async () => {
+      const onBeforeLogin = vi.fn();
+      mockGetAuthConfig.mockReturnValue({ ...authConfig, onBeforeLogin });
+      mockFindOne.mockResolvedValue(userDoc as never);
+      mockCompare.mockResolvedValue(false as never);
+
+      await expect(
+        handleLoginWithPassword(
+          { email: 'user@example.com', password: 'wrong' },
+          baseContext as never
+        )
+      ).rejects.toThrow('Incorrect email/password combination');
+
+      expect(onBeforeLogin).not.toHaveBeenCalled();
+    });
+
+    test('is not called when the email is unverified and verification is required', async () => {
+      const onBeforeLogin = vi.fn();
+      mockGetAuthConfig.mockReturnValue({ ...authConfig, onBeforeLogin });
+      mockGetEmailConfig.mockReturnValue({ provider: {} });
+      mockFindOne.mockResolvedValue({
+        ...userDoc,
+        emails: [{ address: 'user@example.com', verified: false }],
+      } as never);
+
+      await expect(
+        handleLoginWithPassword(
+          { email: 'user@example.com', password: 'Secret123' },
+          baseContext as never
+        )
+      ).rejects.toThrow(AuthError);
+
+      expect(onBeforeLogin).not.toHaveBeenCalled();
+    });
+  });
+
   test('runs bcrypt against a dummy hash when the email is unknown', async () => {
     mockFindOne.mockResolvedValue(null as never);
 

@@ -6,8 +6,14 @@ import { consumeRateLimit } from '@/server';
 import { AuthError, ValidationError } from '../error';
 import { Args, Context } from '../methods/types';
 import { usersCollection } from './db';
-import { consumeOAuthExchangeCode, setAuthTokenCookie, startUserSession } from './session';
-import type { OAuthProvider } from './types';
+import { backfillOAuthProfile, linkOAuthProvider } from './oauthAccountUpdate';
+import {
+  consumeOAuthExchangeCode,
+  setAuthTokenCookie,
+  startUserSession,
+  type OAuthPendingLogin,
+} from './session';
+import type { OAuthProvider, User } from './types';
 import { serializeUserForClient, fireAuthHook } from './utils';
 
 /**
@@ -17,6 +23,30 @@ import { serializeUserForClient, fireAuthHook } from './utils';
  */
 function invalidCodeError() {
   return new AuthError('Invalid or expired sign-in code', 'INVALID_OAUTH_CODE');
+}
+
+/**
+ * Applies the writes the callback left to redemption: links the provider found
+ * by email, and backfills the profile. Fails like the web callback does when
+ * the provider was linked to a different provider account in the meantime.
+ */
+async function applyPendingLogin(
+  user: User,
+  provider: OAuthProvider,
+  { linkProviderId, ...profile }: OAuthPendingLogin
+): Promise<User> {
+  if (linkProviderId === undefined) {
+    return backfillOAuthProfile(user, profile);
+  }
+
+  const linkedUser = await linkOAuthProvider(user, provider, linkProviderId, profile);
+  if (!linkedUser) {
+    throw new ValidationError(
+      'User with this email already exists. Please log in instead.',
+      'EMAIL_EXISTS'
+    );
+  }
+  return linkedUser;
 }
 
 /**
@@ -88,7 +118,25 @@ export async function handleLoginWithOAuth(
       throw invalidCodeError();
     }
 
-    const userSession = await startUserSession(session.authToken, userDoc._id);
+    // The mobile callback skips this hook and leaves it to here, where the
+    // session is created, like every other login path. A veto reaches the app
+    // as this method's error, and the code is already spent: the user starts
+    // a new sign-in. A new account isn't a login: the callback created it after
+    // `onBeforeSignup` passed, and web never runs this hook for one either.
+    if (!claimed.isSignup) {
+      await getAuthConfig().onBeforeLogin?.({
+        provider: claimed.provider,
+        user: userDoc,
+        connectionInfo,
+      });
+    }
+
+    // Only now, so a rejected login leaves the account as it was.
+    const signedInUser = claimed.pendingLogin
+      ? await applyPendingLogin(userDoc, claimed.provider, claimed.pendingLogin)
+      : userDoc;
+
+    const userSession = await startUserSession(session.authToken, signedInUser._id);
 
     // The pre-login token is gone now. A same-tab web redemption may still
     // carry it as a cookie, which takes precedence over the body token, so
@@ -100,15 +148,15 @@ export async function handleLoginWithOAuth(
     fireAuthHook('onAfterLogin', () =>
       getAuthConfig().onAfterLogin?.({
         provider: claimed.provider,
-        user: userDoc,
+        user: signedInUser,
         session: userSession,
         connectionInfo,
       })
     );
-    fireAuthHook('login.onSuccess', () => getAuthConfig().login?.onSuccess?.(userDoc));
+    fireAuthHook('login.onSuccess', () => getAuthConfig().login?.onSuccess?.(signedInUser));
 
     return {
-      user: serializeUserForClient(userDoc),
+      user: serializeUserForClient(signedInUser),
       session: { authToken: userSession.authToken },
     };
   } catch (error) {

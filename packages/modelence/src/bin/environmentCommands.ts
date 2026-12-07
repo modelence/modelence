@@ -62,18 +62,16 @@ function registerEnvCommands(program: Command): void {
     .action((names: string[], options) => run('Env request', () => envRequest(names, options)));
   withTarget(env.command('set'))
     .description(
-      'Set a variable from a hidden prompt or --stdin, or ones that are not secret as NAME=value'
+      'Set a variable modelence.config.json declares, from a hidden prompt or --stdin, or ones that are not secret as NAME=value'
     )
     .argument('<entries...>', 'NAME, or NAME=value for values that are not secret')
     .option('--stdin', 'Read the value from stdin')
-    .option('--text', 'Store as plain text')
-    .option('--secret', 'Store as a secret')
-    .option('--scopes <scopes>', 'Where it is available: build, runtime or build,runtime')
     .action((entries: string[], options) => run('Env set', () => envSet(entries, options)));
   withTarget(env.command('push'))
-    .description('Send the values in a local file, without printing them')
+    .description(
+      'Send the values of the variables modelence.config.json declares from a local file, without printing them'
+    )
     .requiredOption('-f, --file <file>', 'The file, such as .env.production')
-    .option('--all', 'Also variables modelence.config.json does not declare')
     .action((options) => run('Env push', () => envPush(options)));
   withTarget(env.command('remove'))
     .description('Remove variables')

@@ -4,7 +4,8 @@ import { requireAccess } from '../auth/role';
 import { Method, MethodDefinition, MethodType, Args, Context } from './types';
 import { LiveData } from '../live-query';
 
-const methods: Record<string, Method<unknown>> = {};
+// No prototype, so names like 'constructor' or 'toString' are not seen as already defined.
+const methods: Record<string, Method<unknown>> = Object.create(null);
 
 export function createQuery<T extends unknown[]>(name: string, methodDef: MethodDefinition<T>) {
   requireServer();

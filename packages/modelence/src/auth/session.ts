@@ -6,7 +6,10 @@ import { isSetupRequired } from '../app/setupStatus';
 import { getPublicConfigs } from '../config/server';
 import { Store } from '../data/store';
 import { schema } from '../data/types';
+import { RateLimitError } from '../error';
+import { consumeRateLimit } from '../rate-limit/rules';
 import { time } from '../time';
+import { revalidateUserConnections } from './revocation';
 import { hashToken } from './tokenHash';
 import { OAuthProvider, Session } from './types';
 
@@ -78,6 +81,21 @@ export const oauthExchangeCodesCollection = new Store('_modelenceOAuthExchangeCo
      * those rather than treating a missing challenge as "no binding required".
      */
     codeChallenge: schema.string().optional(),
+    /**
+     * Set when the callback created this account. Redemption is then its first
+     * sign-in, already gated by `onBeforeSignup`, so `onBeforeLogin` is skipped.
+     * Missing on codes minted before the field existed, which count as logins.
+     */
+    isSignup: schema.boolean().optional(),
+    /** Writes the callback left to redemption: see {@link OAuthPendingLogin}. */
+    pendingLogin: schema
+      .object({
+        linkProviderId: schema.string().optional(),
+        firstName: schema.string().optional(),
+        lastName: schema.string().optional(),
+        avatarUrl: schema.string().optional(),
+      })
+      .optional(),
     expiresAt: schema.date(),
   },
   indexes: [
@@ -88,10 +106,38 @@ export const oauthExchangeCodesCollection = new Store('_modelenceOAuthExchangeCo
 
 const OAUTH_EXCHANGE_CODE_TTL_MINUTES = 1;
 
+/**
+ * Writes a native login leaves to redemption, so they happen only once
+ * `onBeforeLogin` has passed: a rejected login changes nothing on the account.
+ */
+export type OAuthPendingLogin = {
+  /** Provider account to link to the account found by email (`oauthAccountLinking: 'auto'`). */
+  linkProviderId?: string;
+  /** Profile from the provider, backfilled into fields the account lacks. */
+  firstName?: string;
+  lastName?: string;
+  avatarUrl?: string;
+};
+
+/** What the callback hands over to redemption besides the account. */
+export type OAuthExchangeGrant = {
+  /** The callback created the account: see `isSignup` on the stored code. */
+  isSignup?: boolean;
+  pendingLogin?: OAuthPendingLogin;
+};
+
+export type ClaimedOAuthExchangeCode = {
+  userId: string;
+  provider: OAuthProvider;
+  isSignup: boolean;
+  pendingLogin?: OAuthPendingLogin;
+};
+
 export async function issueOAuthExchangeCode(
   userId: string,
   provider: OAuthProvider,
-  codeChallenge: string
+  codeChallenge: string,
+  grant: OAuthExchangeGrant = {}
 ): Promise<string> {
   const code = randomBytes(32).toString('hex');
   await oauthExchangeCodesCollection.insertOne({
@@ -101,6 +147,8 @@ export async function issueOAuthExchangeCode(
     // Stored hashed for the same reason the code is: it is a bearer secret at
     // rest until the flow completes.
     codeChallenge: hashToken(codeChallenge),
+    ...(grant.isSignup && { isSignup: true }),
+    ...(grant.pendingLogin && { pendingLogin: grant.pendingLogin }),
     expiresAt: new Date(Date.now() + time.minutes(OAUTH_EXCHANGE_CODE_TTL_MINUTES)),
   });
   return code;
@@ -108,8 +156,9 @@ export async function issueOAuthExchangeCode(
 
 /**
  * Consumes a single-use OAuth exchange code; returns the bound user and provider,
- * or null when the code is unknown, already redeemed, expired, or not matched by
- * the verifier of the device that started the flow.
+ * with what the callback handed over to redemption, or null when the code is
+ * unknown, already redeemed, expired, or not matched by the verifier of the
+ * device that started the flow.
  *
  * The delete is the commit point: concurrent redemptions of the same code resolve
  * to exactly one winner. Expiry is checked explicitly rather than relying on the
@@ -121,7 +170,7 @@ export async function issueOAuthExchangeCode(
 export async function consumeOAuthExchangeCode(
   code: string,
   codeVerifier?: string | null
-): Promise<{ userId: string; provider: OAuthProvider } | null> {
+): Promise<ClaimedOAuthExchangeCode | null> {
   const entry = await oauthExchangeCodesCollection.findOneAndDelete({ code: hashToken(code) });
   if (!entry) return null;
   if (entry.expiresAt < new Date()) return null;
@@ -133,7 +182,12 @@ export async function consumeOAuthExchangeCode(
   if (!entry.codeChallenge || !codeVerifier) return null;
   if (!timingSafeEqualHex(hashToken(codeVerifier), entry.codeChallenge)) return null;
 
-  return { userId: entry.userId, provider: entry.provider as OAuthProvider };
+  return {
+    userId: entry.userId,
+    provider: entry.provider as OAuthProvider,
+    isSignup: entry.isSignup === true,
+    ...(entry.pendingLogin && { pendingLogin: entry.pendingLogin }),
+  };
 }
 
 /** Constant-time comparison of two hex digests of equal expected length. */
@@ -183,6 +237,7 @@ export async function obtainSession(
   if (authToken) {
     const hashedToken = hashToken(authToken);
     let existingSession = await sessionsCollection.findOne({ authToken: hashedToken });
+    let isLegacy = false;
 
     // Legacy fallback: try raw token lookup (pre-hash sessions)
     // Ensure the authToken is not a hex-encoded SHA-256 hash to prevent
@@ -190,20 +245,30 @@ export async function obtainSession(
     const isHex64 = /^[0-9a-f]{64}$/i.test(authToken);
     if (!existingSession && !isHex64) {
       existingSession = await sessionsCollection.findOne({ authToken });
-      if (existingSession) {
-        await sessionsCollection.updateOne(
-          { _id: existingSession._id as ObjectId },
-          { $set: { authToken: hashedToken } }
-        );
-      }
+      isLegacy = !!existingSession;
     }
 
     if (existingSession) {
-      return {
-        authToken,
-        expiresAt: new Date(existingSession.expiresAt),
-        userId: existingSession.userId ?? null,
-      };
+      const expiresAt = new Date(existingSession.expiresAt);
+      if (!(expiresAt.getTime() > Date.now())) {
+        await sessionsCollection.deleteOne({
+          _id: existingSession._id as ObjectId,
+          expiresAt: { $lte: new Date() },
+        });
+        existingSession = null;
+      } else {
+        if (isLegacy) {
+          await sessionsCollection.updateOne(
+            { _id: existingSession._id as ObjectId },
+            { $set: { authToken: hashedToken } }
+          );
+        }
+        return {
+          authToken,
+          expiresAt,
+          userId: existingSession.userId ?? null,
+        };
+      }
     }
   }
 
@@ -261,37 +326,51 @@ export async function startUserSession(
   const session = await createSession(userId);
 
   if (previousAuthToken) {
-    await sessionsCollection.deleteOne({ authToken: hashToken(previousAuthToken) });
+    const previousSession = await sessionsCollection.findOneAndDelete({
+      authToken: hashToken(previousAuthToken),
+    });
+    // Set when the client was already signed in.
+    if (previousSession?.userId) {
+      await revalidateUserConnections(previousSession.userId);
+    }
   }
 
   return session;
 }
 
 export async function setSessionUser(authToken: string, userId: ObjectId) {
-  await sessionsCollection.updateOne(
+  const previousSession = await sessionsCollection.findOneAndUpdate(
     { authToken: hashToken(authToken) },
     {
       $set: { userId },
-    }
+    },
+    { returnDocument: 'before' }
   );
+  // Moved from one user to another.
+  if (previousSession?.userId && !previousSession.userId.equals(userId)) {
+    await revalidateUserConnections(previousSession.userId);
+  }
 }
 
 export async function clearSessionUser(authToken: string) {
-  await sessionsCollection.updateOne(
+  const previousSession = await sessionsCollection.findOneAndUpdate(
     { authToken: hashToken(authToken) },
     {
       $set: { userId: null },
-    }
+    },
+    { returnDocument: 'before' }
   );
+  if (previousSession?.userId) {
+    await revalidateUserConnections(previousSession.userId);
+  }
 }
 
 export async function invalidateAllUserSessions(userId: ObjectId) {
   await sessionsCollection.deleteMany({ userId });
+  await revalidateUserConnections(userId);
 }
 
 export async function createSession(userId: ObjectId | null = null): Promise<Session> {
-  // TODO: add rate-limiting and captcha handling
-
   const authToken = randomBytes(32).toString('base64url');
   const now = Date.now();
   const expiresAt = new Date(now + time.days(7));
@@ -315,7 +394,7 @@ async function processSessionHeartbeat(session: Session) {
   const newExpiresAt = new Date(now + time.days(7));
 
   await sessionsCollection.updateOne(
-    { authToken: hashToken(session.authToken) },
+    { authToken: hashToken(session.authToken), expiresAt: { $gt: new Date(now) } },
     {
       $set: {
         lastActiveDate: new Date(now),
@@ -347,14 +426,29 @@ export function clearAuthTokenCookie(res: Response) {
 export default new Module('_system.session', {
   stores: [sessionsCollection, linkNoncesCollection, oauthExchangeCodesCollection],
   mutations: {
-    init: async function (args, { session: contextSession, user, res }) {
+    init: async function (args, { session: contextSession, user, res, connectionInfo }) {
       // Requests with a missing or unknown token carry an unsaved session (see
-      // obtainSession). This is where a new token reaches the client, over
-      // HTTP or through SSR, so save the session now, keeping its token.
-      const session =
-        contextSession && !isSessionSaved(contextSession)
-          ? await saveUnsavedSession(contextSession)
-          : contextSession;
+      // obtainSession). Save the session now unless the IP has exceeded the
+      // anonymous session creation limit — when rate-limited, return the
+      // unsaved session without persisting a row so pages and SSR still render.
+      let session = contextSession;
+      if (contextSession && !isSessionSaved(contextSession)) {
+        let shouldSave = true;
+        if (connectionInfo?.ip) {
+          try {
+            await consumeRateLimit({ bucket: 'sessionInit', type: 'ip', value: connectionInfo.ip });
+          } catch (error) {
+            if (error instanceof RateLimitError) {
+              shouldSave = false;
+            } else {
+              throw error;
+            }
+          }
+        }
+        if (shouldSave) {
+          session = await saveUnsavedSession(contextSession);
+        }
+      }
 
       // Only refresh the cookie for logged-in sessions. Writing one for a
       // freshly-minted anonymous session creates a Set-Cookie that the

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openEnvironment } from './environmentSession';
-import { logs, nextSince, parseSince, selectNewLines, type LogLine } from './logs';
+import { logs, parseSince, type LogLine } from './logs';
 import { StudioApiError } from './studioApi';
 
 vi.mock('./environmentSession', () => ({ openEnvironment: vi.fn() }));
@@ -67,33 +67,53 @@ describe('logs', () => {
     expect(openEnvironment).not.toHaveBeenCalled();
   });
 
-  it('follows, printing each line once and riding out a busy Studio', async () => {
+  it('follows from the cursor, printing what comes after it and riding out a busy Studio', async () => {
     vi.useFakeTimers();
     get
-      .mockResolvedValueOnce({ lines: [line(1, 'a')], unreadServices: [] })
+      .mockResolvedValueOnce({ lines: [line(1, 'a')], unreadServices: [], cursor: 'c1' })
       .mockRejectedValueOnce(new StudioApiError('busy', 503))
-      // b was written with a but reached the log after it.
+      // Lines can arrive late and repeat: each one Studio returns is printed.
       .mockResolvedValueOnce({
-        lines: [line(1, 'b'), line(1, 'a'), line(2, 'c')],
+        lines: [line(0, 'late'), line(2, 'tick'), line(2, 'tick')],
         unreadServices: [],
+        cursor: 'c2',
       })
       .mockRejectedValueOnce(new StudioApiError('no access', 400));
-    const following = logs({ ...target, follow: true }).catch((error: Error) => error);
+    const following = logs({ ...target, since: '2026-11-25T09:00:00Z', follow: true }).catch(
+      (error: Error) => error
+    );
     await vi.advanceTimersByTimeAsync(15_000);
     expect(String(await following)).toContain('no access');
-    expect(printed.map((text) => text.trim().split(' ').at(-1))).toEqual(['a', 'b', 'c']);
+    expect(printed.map((text) => text.trim().split(' ').at(-1))).toEqual([
+      'a',
+      'late',
+      'tick',
+      'tick',
+    ]);
     expect(noted.join('')).toContain('retrying');
-    expect(get.mock.calls[2][1].since).toBe('2026-11-25T10:00:01.000Z');
+    // The failed poll's cursor is sent again, and --since only shapes the first read.
+    expect(get.mock.calls.slice(1).map(([, query]) => query)).toEqual([
+      { limit: 1000, cursor: 'c1' },
+      { limit: 1000, cursor: 'c1' },
+      { limit: 1000, cursor: 'c2' },
+    ]);
+  });
+
+  it('refuses to follow a Studio that returns no cursor', async () => {
+    get.mockResolvedValue({ lines: [line(1, 'a')], unreadServices: [] });
+    await expect(logs({ ...target, follow: true })).rejects.toThrow('does not support --follow');
+    expect(get).toHaveBeenCalledTimes(1);
   });
 });
 
 it('says that a service is unread even after a network warning', async () => {
   vi.useFakeTimers();
+  const page = (unreadServices: string[]) => ({ lines: [], unreadServices, cursor: 'c' });
   get
-    .mockResolvedValueOnce({ lines: [line(1, 'a')], unreadServices: [] })
+    .mockResolvedValueOnce({ lines: [line(1, 'a')], unreadServices: [], cursor: 'c' })
     .mockRejectedValueOnce(new StudioApiError('busy', 503))
-    .mockResolvedValueOnce({ lines: [line(1, 'a')], unreadServices: ['worker'] })
-    .mockResolvedValueOnce({ lines: [line(1, 'a')], unreadServices: ['worker'] })
+    .mockResolvedValueOnce(page(['worker']))
+    .mockResolvedValueOnce(page(['worker']))
     .mockRejectedValueOnce(new StudioApiError('no access', 400));
   const following = logs({ ...target, follow: true }).catch((error: Error) => error);
   await vi.advanceTimersByTimeAsync(20_000);
@@ -103,30 +123,9 @@ it('says that a service is unread even after a network warning', async () => {
   expect(printed).toHaveLength(1);
 });
 
-describe('nextSince', () => {
-  it('reads back a little, but not past what was shown first', () => {
-    const newest = line(40, '').timestamp;
-    expect(nextSince(newest, line(-60, '').timestamp)).toBe(line(-20, '').timestamp);
-    expect(nextSince(newest, line(38, '').timestamp)).toBe(line(38, '').timestamp);
-  });
-
-  it('never relies on the local clock', () => {
-    expect(nextSince(undefined, undefined)).toBeUndefined();
-    expect(nextSince(undefined, '2026-11-25T09:00:00.000Z')).toBe('2026-11-25T09:00:00.000Z');
-  });
-});
-
 it('says which services could not be read', async () => {
   get.mockResolvedValue({ lines: [line(1, 'a')], unreadServices: ['worker'] });
   await logs(target);
   expect(printed).toHaveLength(1);
   expect(noted.join('')).toContain('worker');
-});
-
-describe('selectNewLines', () => {
-  it('keeps repeats of the same line apart', () => {
-    const { counts } = selectNewLines([line(1, 'tick')], new Map());
-    const next = selectNewLines([line(1, 'tick'), line(1, 'tick')], counts);
-    expect(next.lines).toHaveLength(1);
-  });
 });

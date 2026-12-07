@@ -13,6 +13,7 @@ export {
   RouteParams,
   RouteResponse,
   RouteDefinition,
+  RouteAuthOptions,
   HttpMethod,
 } from './routes/types';
 export { ObjectId } from 'mongodb';

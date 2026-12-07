@@ -15,11 +15,27 @@ import { validateEmail } from './validators';
 import { consumeRateLimit } from '@/rate-limit/rules';
 import { getConfig } from '@/config/server';
 import { hashToken } from './tokenHash';
+import { requireSiteUrl } from './siteUrl';
+import { getClientIp } from '@/app/clientIp';
+import { RateLimitError } from '@/error';
 import { setQueryParams, fireAuthHook } from './utils';
 
 const USER_COLLATION = { locale: 'en', strength: 2 } as const;
 
 const INVALID_TOKEN_MESSAGE = 'Invalid or expired verification token';
+const VERIFY_EMAIL_RATE_LIMIT_MESSAGE = 'Too many verification attempts. Please try again later.';
+
+async function consumeVerifyEmailRateLimit(ip?: string): Promise<void> {
+  if (!ip) {
+    return;
+  }
+  await consumeRateLimit({
+    bucket: 'verifyEmail',
+    type: 'ip',
+    value: ip,
+    message: VERIFY_EMAIL_RATE_LIMIT_MESSAGE,
+  });
+}
 
 async function findVerificationTokenDoc(rawToken: string) {
   const expiresAt = { $gt: new Date() };
@@ -148,6 +164,8 @@ export async function handleVerifyEmailMutation(args: Args, { connectionInfo }: 
   const authConfig = getAuthConfig();
 
   try {
+    await consumeVerifyEmailRateLimit(connectionInfo?.ip);
+
     const token = z.string().min(1).parse(args.token);
     const { userDoc, alreadyVerified } = await verifyEmailToken(token);
     if (alreadyVerified) {
@@ -184,7 +202,10 @@ export async function handleVerifyEmail(params: RouteParams): Promise<RouteRespo
     getEmailConfig().emailVerifiedRedirectUrl ||
     baseUrl ||
     '/';
+  const ip = getClientIp(params.req);
   try {
+    await consumeVerifyEmailRateLimit(ip);
+
     const token = z.string().parse(params.query.token);
     const { userDoc, alreadyVerified } = await verifyEmailToken(token);
 
@@ -197,7 +218,7 @@ export async function handleVerifyEmail(params: RouteParams): Promise<RouteRespo
           session: null,
           connectionInfo: {
             baseUrl,
-            ip: params.req.ip || params.req.socket.remoteAddress,
+            ip,
             userAgent: params.headers['user-agent'],
             acceptLanguage: params.headers['accept-language'],
             referrer: params.headers['referer'],
@@ -226,7 +247,7 @@ export async function handleVerifyEmail(params: RouteParams): Promise<RouteRespo
           session: null,
           connectionInfo: {
             baseUrl,
-            ip: params.req.ip || params.req.socket.remoteAddress,
+            ip,
             userAgent: params.headers['user-agent'],
             acceptLanguage: params.headers['accept-language'],
             referrer: params.headers['referer'],
@@ -235,7 +256,9 @@ export async function handleVerifyEmail(params: RouteParams): Promise<RouteRespo
       );
     }
     logError('Error verifying email:', { error });
-    captureError(error);
+    if (!(error instanceof RateLimitError)) {
+      captureError(error);
+    }
 
     return {
       status: 302,
@@ -245,19 +268,30 @@ export async function handleVerifyEmail(params: RouteParams): Promise<RouteRespo
   }
 }
 
+const VERIFICATION_LINK_NAME = 'verification link';
+
+/**
+ * Throws when a verification email would be sent but its link can't be built.
+ * Lets signup fail before it creates the user, and a resend before it looks the
+ * user up, instead of after.
+ */
+export function assertVerificationEmailConfigured(): void {
+  if (getEmailConfig().provider) {
+    requireSiteUrl(VERIFICATION_LINK_NAME);
+  }
+}
+
 export async function sendVerificationEmail({
   userId,
   email,
-  baseUrl: requestBaseUrl,
 }: {
   userId: ObjectId;
   email: string;
-  baseUrl?: string;
 }) {
-  const baseUrl = (getConfig('_system.site.url') as string | undefined) || requestBaseUrl;
-
   if (getEmailConfig().provider) {
     const emailProvider = getEmailConfig().provider;
+    // Resolved before the token is stored, and never from the request host.
+    const baseUrl = requireSiteUrl(VERIFICATION_LINK_NAME);
 
     // Generate verification token
     const verificationToken = randomBytes(32).toString('hex');
@@ -309,6 +343,13 @@ export async function handleResendEmailVerification(args: Args, { connectionInfo
     });
   }
 
+  // Checked before the user lookup, so these errors never depend on whether the
+  // email is registered.
+  if (!getEmailConfig().provider) {
+    throw new Error('Email provider is not configured');
+  }
+  assertVerificationEmailConfigured();
+
   // Find user by email, excluding deleted/disabled accounts
   const userDoc = await usersCollection.findOne(
     { 'emails.address': email, status: { $nin: ['deleted', 'disabled'] } },
@@ -327,10 +368,6 @@ export async function handleResendEmailVerification(args: Args, { connectionInfo
     return resendVerificationResponse;
   }
 
-  if (!getEmailConfig().provider) {
-    throw new Error('Email provider is not configured');
-  }
-
   await consumeRateLimit({
     bucket: 'verification',
     type: 'user',
@@ -341,7 +378,6 @@ export async function handleResendEmailVerification(args: Args, { connectionInfo
   await sendVerificationEmail({
     userId: userDoc._id,
     email,
-    baseUrl: connectionInfo?.baseUrl,
   });
 
   return resendVerificationResponse;

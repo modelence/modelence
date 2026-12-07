@@ -55,7 +55,7 @@ The magic link token never reaches your client code or appears in a browser URL 
 
 ### Base URL requirement
 
-The magic link is built from your site's base URL, so you must set it via the `_system.site.url` config (or the `MODELENCE_SITE_URL` environment variable). If it isn't set, sending a magic link fails with a clear error rather than emailing a broken link.
+The magic link is built from your site's base URL, so you must set it via the `_system.site.url` config (or the `MODELENCE_SITE_URL` environment variable). Under `modelence dev` only, an unset base URL defaults to the local server (`http://localhost:<port>`). Anywhere else, sending a magic link without it fails with a clear error rather than emailing a broken link.
 
 ### Sender address requirement
 
@@ -204,7 +204,7 @@ With `allowSignup` enabled, when a magic link is used for an email with no exist
 - The [`onBeforeSignup`](/authentication/hooks) hook runs first and can reject the signup by throwing; [`onAfterSignup`](/authentication/hooks) fires after the account is created
 - No password is set — the user can keep signing in with magic links, add a password later via password reset, or link an OAuth provider
 
-For existing accounts, magic link works regardless of how the account was originally created (password or OAuth) — [`onAfterLogin`](/authentication/hooks) fires as usual. All magic link hook invocations use `provider: 'magicLink'`.
+For existing accounts, magic link works regardless of how the account was originally created (password or OAuth) — [`onBeforeLogin`](/authentication/hooks#onbeforelogin) runs first and can reject the login by throwing, and [`onAfterLogin`](/authentication/hooks) fires as usual. A rejected login keeps the link usable, so the user can retry it. All magic link hook invocations use `provider: 'magicLink'`.
 
 ### Existing Unverified Accounts
 

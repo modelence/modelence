@@ -72,6 +72,7 @@ beforeEach(async () => {
       env: {
         STRIPE_KEY: { type: 'secret' },
         LOG_LEVEL: {},
+        TODO: {},
         DATABASE_URL: { type: 'resource', resource: 'main-db', output: 'url' },
       },
     })
@@ -111,32 +112,19 @@ describe('env list', () => {
 });
 
 describe('env set', () => {
-  it('marks values given as arguments, so Studio can refuse them for a secret', async () => {
-    await envSet(['LOG_LEVEL=a=b', 'NEW='], { ...target, text: true });
-    expect(sent()).toEqual([
-      {
-        key: 'LOG_LEVEL',
-        value: 'a=b',
-        plainOnly: true,
-        requested: { secret: false },
-        declaration: { type: undefined, scopes: undefined },
-      },
-      { key: 'NEW', value: '', plainOnly: true, requested: { secret: false } },
-    ]);
+  it('sends only names and values given as arguments', async () => {
+    post.mockResolvedValue({ saved: [{ key: 'LOG_LEVEL' }], restartNeeded: false });
+    await envSet(['LOG_LEVEL=a=b'], target);
+    expect(sent()).toEqual([{ key: 'LOG_LEVEL', value: 'a=b' }]);
+    expect(printed).toContain('Set LOG_LEVEL\n');
   });
 
   it('never prints a value it was given', async () => {
-    post.mockResolvedValue({
-      saved: [{ key: 'STRIPE_KEY', secret: true, scopes: ['runtime'] }],
-      restartNeeded: true,
-    });
+    post.mockResolvedValue({ saved: [{ key: 'STRIPE_KEY' }], restartNeeded: true });
     vi.mocked(readStdin).mockResolvedValue('hunter22');
     await envSet(['STRIPE_KEY'], { ...target, stdin: true });
-    expect(sent()).toMatchObject([
-      { key: 'STRIPE_KEY', value: 'hunter22', declaration: { type: 'secret' } },
-    ]);
-    expect(sent()[0]).not.toHaveProperty('plainOnly');
-    expect(printed).toContain('Set STRIPE_KEY (secret, runtime)');
+    expect(sent()).toEqual([{ key: 'STRIPE_KEY', value: 'hunter22' }]);
+    expect(printed).toContain('Set STRIPE_KEY\n');
     expect(printed).not.toContain('hunter22');
   });
 
@@ -144,29 +132,37 @@ describe('env set', () => {
     process.stdin.isTTY = true;
     vi.mocked(promptHidden).mockResolvedValue('typed');
     await envSet(['STRIPE_KEY'], target);
-    expect(sent()).toMatchObject([{ key: 'STRIPE_KEY', value: 'typed' }]);
+    expect(sent()).toEqual([{ key: 'STRIPE_KEY', value: 'typed' }]);
 
     process.stdin.isTTY = false;
     await expect(envSet(['STRIPE_KEY'], target)).rejects.toThrow('env request STRIPE_KEY');
   });
 
   it.each([
-    [['A=1'], { secret: true }, "A secret can't be given as NAME=value"],
-    [['A=1'], { stdin: true }, 'pass only the name'],
+    [['STRIPE_KEY=hunter22'], {}, "STRIPE_KEY is a secret, so it can't be given as NAME=value"],
+    [['NEW=1'], {}, 'Declare NEW in modelence.config.json first.'],
+    [['NEW'], { stdin: true }, 'Declare NEW in modelence.config.json first.'],
+    [['LOG_LEVEL=1'], { stdin: true }, 'pass only the name'],
     [['A', 'B'], {}, 'one name at a time'],
     [['A', 'B=1'], {}, 'one name at a time'],
-    [['A=1'], { text: true, secret: true }, 'not both'],
-    [['A=1'], { scopes: 'build,deploy' }, 'not "deploy"'],
   ])('refuses %j with %j', async (entries, flags, message) => {
-    await expect(envSet(entries, { ...target, ...flags })).rejects.toThrow(message);
+    const error = await envSet(entries, { ...target, ...flags }).catch((caught: Error) => caught);
+    expect(String(error)).toContain(message);
+    expect(String(error)).not.toContain('hunter22');
+    expect(readStdin).not.toHaveBeenCalled();
+    expect(openEnvironment).not.toHaveBeenCalled();
+  });
+
+  it('refuses every name without a modelence.config.json', async () => {
+    await rm(join(dir, 'modelence.config.json'));
+    await expect(envSet(['LOG_LEVEL=x'], target)).rejects.toThrow(
+      'There is no modelence.config.json here'
+    );
     expect(openEnvironment).not.toHaveBeenCalled();
   });
 
   it('names the host in the restart command when one was given', async () => {
-    post.mockResolvedValue({
-      saved: [{ key: 'LOG_LEVEL', secret: false, scopes: ['runtime'] }],
-      restartNeeded: true,
-    });
+    post.mockResolvedValue({ saved: [{ key: 'LOG_LEVEL' }], restartNeeded: true });
     await envSet(['LOG_LEVEL=x'], { ...target, host: 'https://h' });
     expect(printed).toContain('restart --app shop --env prod --host https://h');
   });
@@ -182,7 +178,9 @@ describe('env set', () => {
   it('refuses a name a resource supplies, and an empty piped value', async () => {
     await expect(envSet(['DATABASE_URL=x'], target)).rejects.toThrow('resource "main-db"');
     vi.mocked(readStdin).mockResolvedValue('');
-    await expect(envSet(['A'], { ...target, stdin: true })).rejects.toThrow('No value given');
+    await expect(envSet(['STRIPE_KEY'], { ...target, stdin: true })).rejects.toThrow(
+      'No value given'
+    );
     expect(post).not.toHaveBeenCalled();
   });
 });
@@ -191,7 +189,7 @@ describe('env push', () => {
   it('sends the declared variables of the file without printing any value', async () => {
     await writeFile(join(dir, '.env.prod'), 'STRIPE_KEY=hunter22\nDEBUG=hunter33\nPORT=1\n');
     await envPush({ ...target, file: '.env.prod' });
-    expect(sent()).toMatchObject([{ key: 'STRIPE_KEY', value: 'hunter22' }]);
+    expect(sent()).toEqual([{ key: 'STRIPE_KEY', value: 'hunter22' }]);
     expect(printed).toContain('Skipped DEBUG: not declared');
     expect(printed).not.toContain('hunter');
   });
@@ -203,7 +201,9 @@ describe('env push', () => {
     await writeFile(join(dir, '.env'), 'DEBUG=1\n');
     await expect(envPush({ ...target, file: '.env' })).rejects.toThrow('Nothing to push');
     await rm(join(dir, 'modelence.config.json'));
-    await expect(envPush({ ...target, file: '.env' })).rejects.toThrow('Pass --all');
+    await expect(envPush({ ...target, file: '.env' })).rejects.toThrow(
+      'There is no modelence.config.json here'
+    );
     expect(post).not.toHaveBeenCalled();
   });
 });
@@ -235,13 +235,27 @@ describe('env request', () => {
     expect(get).toHaveBeenCalledTimes(1);
   });
 
-  it('sends how the local file declares each name, never a value', async () => {
+  it('sends only the names', async () => {
     get.mockResolvedValue({ variables: [] });
-    await envRequest(['STRIPE_KEY', 'LOG_LEVEL', 'OTHER'], { ...target, wait: false });
+    await envRequest(['STRIPE_KEY', 'LOG_LEVEL'], { ...target, wait: false });
     expect(post).toHaveBeenCalledWith('/api/cli/env/request', {
-      keys: ['STRIPE_KEY', 'LOG_LEVEL', 'OTHER'],
-      declarations: { STRIPE_KEY: { type: 'secret' }, LOG_LEVEL: {} },
+      keys: ['STRIPE_KEY', 'LOG_LEVEL'],
     });
+  });
+
+  it('refuses a name modelence.config.json does not declare before signing in', async () => {
+    await expect(envRequest(['OTHER'], { ...target, wait: false })).rejects.toThrow(
+      'Declare OTHER in modelence.config.json first.'
+    );
+    expect(openEnvironment).not.toHaveBeenCalled();
+  });
+
+  it('says there is no modelence.config.json before signing in', async () => {
+    await rm(join(dir, 'modelence.config.json'));
+    await expect(envRequest(['LOG_LEVEL'], { ...target, wait: false })).rejects.toThrow(
+      'There is no modelence.config.json here'
+    );
+    expect(openEnvironment).not.toHaveBeenCalled();
   });
 
   it('refuses a resource name before signing in, and does not ask for one', async () => {
