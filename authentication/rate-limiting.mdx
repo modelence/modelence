@@ -13,8 +13,11 @@ Modelence includes built-in rate limiting on all authentication endpoints to pro
 - **Password Reset**: 10 per 15 minutes, 100 per day (per IP); 5 per hour, 10 per day (per email)
 - **Magic Link**: 10 per 15 minutes, 100 per day (per IP); 5 per hour, 10 per day (per email)
 - **One-Time Code**: 20 per 15 minutes, 100 per day (per IP); 10 per hour, 20 per day (per email)
+- **Anonymous session creation**: 100 per 15 minutes, 1000 per day (per IP)
 
 These limits are automatically enforced and will throw a [RateLimitError](/api-reference/modelence/index/classes/RateLimitError) when exceeded.
+
+Anonymous session creation is the exception. It only counts visits that store a new anonymous session, not page views on an existing session. When an IP exceeds this limit, Modelence does not throw. The page still renders, but the visitor's anonymous session is not saved until the limit resets. To change these limits, use [`authConfig.rateLimits.sessionInit`](/api-reference/modelence/server/type-aliases/AuthRateLimitsConfig).
 
 Once the per-email sign-in limit is full, **every attempt is rejected with 429, including attempts with the correct password**. This is deliberate: if a correct password still worked when the bucket was full, the limit would not stop guessing. The trade-off is a targeted lockout — about 10 requests every 15 minutes from any IP can keep a known account locked out while the attacker keeps going. Password reset and magic link still work. To use a different balance, change or remove the rule with [`authConfig.rateLimits.signin`](/api-reference/modelence/server/type-aliases/AuthRateLimitsConfig).
 
