@@ -7,13 +7,27 @@ title: RouteDefinition
 
 > **RouteDefinition** = `object`
 
-Defined in: [packages/modelence/src/routes/types.ts:68](https://github.com/modelence/modelence/blob/main/packages/modelence/src/routes/types.ts#L68)
+Defined in: [packages/modelence/src/routes/types.ts:108](https://github.com/modelence/modelence/blob/main/packages/modelence/src/routes/types.ts#L108)
+
+Definition for custom HTTP routes registered on a Module.
+
+Token sources that populate `context.user`:
+1. `x-modelence-auth-token` request header (evaluated first).
+2. `authToken` cookie (evaluated second), only when `auth.cookie` is `true`.
+   For unsafe HTTP methods (POST, PUT, DELETE, PATCH, etc.), cookie auth is
+   only used for a same-origin request, or one from an origin in
+   `security.allowedOrigins` or the configured site URL. If origin checks
+   fail, the request proceeds with `context.user === null`.
+
+Note: GET routes should have no side effects, because Lax cookies are sent on
+cross-site top-level navigations.
 
 ## Properties
 
 | Property | Type | Defined in |
 | ------ | ------ | ------ |
-| <a id="body"></a> `body?` | `BodyConfig` | [packages/modelence/src/routes/types.ts:72](https://github.com/modelence/modelence/blob/main/packages/modelence/src/routes/types.ts#L72) |
-| <a id="errorhandler"></a> `errorHandler?` | [`RouteHandler`](/api-reference/modelence/server/type-aliases/RouteHandler) | [packages/modelence/src/routes/types.ts:71](https://github.com/modelence/modelence/blob/main/packages/modelence/src/routes/types.ts#L71) |
-| <a id="handlers"></a> `handlers` | `RouteHandlers` | [packages/modelence/src/routes/types.ts:70](https://github.com/modelence/modelence/blob/main/packages/modelence/src/routes/types.ts#L70) |
-| <a id="path"></a> `path` | `string` | [packages/modelence/src/routes/types.ts:69](https://github.com/modelence/modelence/blob/main/packages/modelence/src/routes/types.ts#L69) |
+| <a id="auth"></a> `auth?` | [`RouteAuthOptions`](/api-reference/modelence/server/type-aliases/RouteAuthOptions) | [packages/modelence/src/routes/types.ts:113](https://github.com/modelence/modelence/blob/main/packages/modelence/src/routes/types.ts#L113) |
+| <a id="body"></a> `body?` | `BodyConfig` | [packages/modelence/src/routes/types.ts:112](https://github.com/modelence/modelence/blob/main/packages/modelence/src/routes/types.ts#L112) |
+| <a id="errorhandler"></a> `errorHandler?` | [`RouteHandler`](/api-reference/modelence/server/type-aliases/RouteHandler) | [packages/modelence/src/routes/types.ts:111](https://github.com/modelence/modelence/blob/main/packages/modelence/src/routes/types.ts#L111) |
+| <a id="handlers"></a> `handlers` | `RouteHandlers` | [packages/modelence/src/routes/types.ts:110](https://github.com/modelence/modelence/blob/main/packages/modelence/src/routes/types.ts#L110) |
+| <a id="path"></a> `path` | `string` | [packages/modelence/src/routes/types.ts:109](https://github.com/modelence/modelence/blob/main/packages/modelence/src/routes/types.ts#L109) |

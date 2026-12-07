@@ -1,0 +1,16 @@
+---
+sidebar_position: 1
+title: RouteAuthOptions
+---
+
+[API Reference](/api-reference/modelence/server/type-aliases/../../../index) / [modelence](/api-reference/modelence/server/type-aliases/../../index) / [server](/api-reference/modelence/server/type-aliases/../index) / RouteAuthOptions
+
+> **RouteAuthOptions** = `object`
+
+Defined in: [packages/modelence/src/routes/types.ts:83](https://github.com/modelence/modelence/blob/main/packages/modelence/src/routes/types.ts#L83)
+
+## Properties
+
+| Property | Type | Description | Defined in |
+| ------ | ------ | ------ | ------ |
+| <a id="cookie"></a> `cookie?` | `boolean` | Also authenticate with the `authToken` cookie. Off by default: only the `x-modelence-auth-token` header is used. GET routes should have no side effects when this is enabled, because Lax cookies are sent on cross-site top-level navigations. | [packages/modelence/src/routes/types.ts:91](https://github.com/modelence/modelence/blob/main/packages/modelence/src/routes/types.ts#L91) |
