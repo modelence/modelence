@@ -222,6 +222,7 @@ export async function signInAgain(
   {
     app,
     envAlias,
+    services,
     canSignIn,
     refusal,
     reason,
@@ -231,5 +232,5 @@ export async function signInAgain(
     throw new Error(reason ? `${reason} ${refusal}` : refusal);
   }
   process.stderr.write(`${reason ?? 'Your login has expired.'} Signing in again.\n`);
-  return await signIn(host, { app, envAlias });
+  return await signIn(host, { app, envAlias, services });
 }

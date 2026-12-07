@@ -156,7 +156,7 @@ export async function deploy(options: DeployOptions) {
   }
   const target = deployTarget(app, appId, envAlias);
   const session: Session = { host, token: login.token };
-  const renewSession = sessionRenewal(session, { app, appId, envAlias, canSignIn });
+  const renewSession = sessionRenewal(session, { app, appId, envAlias, canSignIn, ci, services });
   // Before the build, so a login Studio refuses, or a missing environment, costs no build.
   const environmentId = await withRenewal(renewSession, () =>
     prepareUpload({ session, target, kind })
@@ -203,7 +203,9 @@ export async function deploy(options: DeployOptions) {
       await followDeploy(
         session,
         () =>
-          renewSession({}).catch((error: unknown) => explainRunningBuild(error, buildId, checks)),
+          renewSession({ buildId }).catch((error: unknown) =>
+            explainRunningBuild(error, buildId, checks)
+          ),
         started.environmentId,
         buildId
       );
@@ -213,13 +215,19 @@ export async function deploy(options: DeployOptions) {
   }
 }
 
-type RenewSession = (options: { reason?: string; access?: LoginAccess }) => Promise<void>;
+// `buildId` once the deploy has started: the refusal then says it keeps running.
+type RenewSession = (options: {
+  reason?: string;
+  access?: LoginAccess;
+  buildId?: string;
+}) => Promise<void>;
 
 /*
   Studio rejected the login: it expired, was revoked, or doesn't cover this
   environment (or only reads it). Sign in once more, into the session every
   later request reads its token from. The app as the next run names it, so
-  a sign-in left pending here is the one that run collects.
+  a sign-in left pending here is the one that run collects, and the declared
+  services, so an environment created on this page is sized like on the first.
 */
 function sessionRenewal(
   session: Session,
@@ -228,22 +236,42 @@ function sessionRenewal(
     appId,
     envAlias,
     canSignIn,
-  }: { app: AppRef; appId?: string; envAlias: string; canSignIn: boolean }
+    ci,
+    services,
+  }: {
+    app: AppRef;
+    appId?: string;
+    envAlias: string;
+    canSignIn: boolean;
+    ci: boolean;
+    services?: string[];
+  }
 ): RenewSession {
-  return async ({ reason, access }) => {
+  return async ({ reason, access, buildId }) => {
     const login = await signInAgain(session.host, {
       app: app.appId || app.appAlias ? app : { appId },
       envAlias,
+      services,
       canSignIn,
       reason,
-      refusal:
-        'CI deploys never sign in again in the browser. Set a MODELENCE_TOKEN that covers this environment. ' +
-        'A deployment that already started keeps running; check the dashboard.',
+      refusal: describeRenewalRefusal(ci, buildId),
     });
     session.token = (
       access ? requireAccess(login, envAlias, access, { canCreate: true }) : login
     ).token;
   };
+}
+
+/*
+  Where nobody can sign in: in CI, or with MODELENCE_TOKEN set. Before the
+  build a refused request started nothing; once it runs, it keeps running.
+*/
+function describeRenewalRefusal(ci: boolean, buildId: string | undefined): string {
+  const who = ci ? 'CI deploys' : 'Deploys with MODELENCE_TOKEN set';
+  const outcome = buildId
+    ? `The deploy already started (build ${buildId}) and keeps running; check the dashboard.`
+    : 'Nothing was deployed.';
+  return `${who} never sign in again in the browser. Set a MODELENCE_TOKEN that covers this environment. ${outcome}`;
 }
 
 /*

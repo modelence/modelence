@@ -257,7 +257,7 @@ describe('deploy orchestration', () => {
     expect(vi.mocked(authenticateCli).mock.calls[1][1]).toEqual({
       purpose: 'cli',
       appId: undefined,
-      services: undefined,
+      services: ['app'],
       hint: { appAlias: 'app', envAlias: 'prod' },
     });
     expect(process.stderr.write).toHaveBeenCalledWith(`${reason} Signing in again.\n`);
@@ -267,6 +267,36 @@ describe('deploy orchestration', () => {
       '/api/upload-bundle',
       expect.objectContaining({ token: 'refreshed-token' })
     );
+  });
+
+  // The page may create the environment on this sign-in too, so it sizes it the same way.
+  it('sends the declared services when it signs in again', async () => {
+    vi.stubEnv('MODELENCE_TOKEN', '');
+    const declared = {
+      resources: { ...spec.resources, worker: { type: 'service', dockerfile: 'Dockerfile' } },
+    };
+    await writeFile(join(project, 'modelence.config.json'), JSON.stringify(declared));
+    vi.mocked(authenticateCli)
+      .mockResolvedValueOnce(signedIn('browser-token'))
+      .mockResolvedValueOnce(signedIn('refreshed-token'));
+    request.mockRejectedValueOnce(new StudioApiError('Expired', 401));
+    await deploy(options);
+    expect(vi.mocked(authenticateCli).mock.calls[1][1]).toMatchObject({
+      services: ['app', 'worker'],
+    });
+  });
+
+  // Not only CI: a local MODELENCE_TOKEN never signs in again either.
+  it('names MODELENCE_TOKEN when a local token is rejected before the build', async () => {
+    request.mockRejectedValueOnce(new StudioApiError('Expired', 401));
+    const failure = deploy(options);
+    await expect(failure).rejects.toThrow(
+      'Expired Deploys with MODELENCE_TOKEN set never sign in again in the browser. ' +
+        'Set a MODELENCE_TOKEN that covers this environment. Nothing was deployed.'
+    );
+    await expect(failure).rejects.not.toThrow(/already started/);
+    expect(authenticateCli).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
   });
 
   it('resumes polling after authorization expires without starting another build', async () => {
@@ -519,11 +549,29 @@ describe('in CI', () => {
 
   it('fails instead of signing in again when the token is rejected', async () => {
     request.mockRejectedValueOnce(new StudioApiError('Expired', 401));
-    await expect(deploy(options)).rejects.toThrow(
-      'Expired CI deploys never sign in again in the browser. Set a MODELENCE_TOKEN that covers this environment.'
+    const failure = deploy(options);
+    await expect(failure).rejects.toThrow(
+      'Expired CI deploys never sign in again in the browser. ' +
+        'Set a MODELENCE_TOKEN that covers this environment. Nothing was deployed.'
     );
+    // Rejected before the build: no deploy exists to keep running.
+    await expect(failure).rejects.not.toThrow(/already started/);
     expect(authenticateCli).not.toHaveBeenCalled();
     expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('says the deploy keeps running when the token is rejected while following it', async () => {
+    const original = request.getMockImplementation()!;
+    request.mockImplementation(async (host, path, args) => {
+      if (path === '/api/deploy/status') throw new StudioApiError('Expired', 401);
+      return original(host, path, args);
+    });
+    await expect(deploy(options)).rejects.toThrow(
+      'CI deploys never sign in again in the browser. ' +
+        'Set a MODELENCE_TOKEN that covers this environment. ' +
+        'The deploy already started (build build-id) and keeps running; check the dashboard.'
+    );
+    expect(request.mock.calls.filter(([, path]) => path === '/api/deploy')).toHaveLength(1);
   });
 
   it('deploys to explicit flags without the browser', async () => {
