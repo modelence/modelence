@@ -412,6 +412,22 @@ async function authenticateMagicLinkUser(params: MagicLinkAuthParams) {
       throw new Error('User account is not active');
     }
 
+    if (!isNew) {
+      // Before the email claim below, so a vetoed login writes nothing. The
+      // token is put back, as for an onBeforeSignup veto, so a later retry
+      // isn't refused for a link the user never got to use.
+      try {
+        await authConfig.onBeforeLogin?.({
+          provider: 'magicLink',
+          user: userDoc,
+          connectionInfo,
+        });
+      } catch (error) {
+        await restoreClaimedMagicLinkToken(claimedToken);
+        throw error;
+      }
+    }
+
     let currentUserDoc = userDoc;
     // Clicking the emailed link proves ownership. On the insert path the email
     // is already stored verified; on the login path a concurrent password
