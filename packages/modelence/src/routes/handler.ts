@@ -1,15 +1,64 @@
 import { Request, Response, NextFunction } from 'express';
-import { RouteHandler } from './types';
+import { RouteAuthOptions, RouteHandler } from './types';
 import { ModelenceError } from '../error';
 import { authenticate } from '../auth';
 import { getMongodbUri } from '../db/client';
+import { isRequestFromAllowedOrigin } from '../app/requestGuards';
 import type { Context } from '../methods/types';
-import { startTransaction, redactSensitive, captureError, logError } from '../telemetry';
+import { startTransaction, redactSensitive, captureError, logError, logDebug } from '../telemetry';
 
-// TODO: Use cookies for authentication and automatically add session/user to context if accessing from browser
-export function createRouteHandler(method: string, path: string, handler: RouteHandler) {
+/**
+ * Resolves the authentication token for a custom route.
+ *
+ * Precedence: The x-modelence-auth-token header is checked first, then the authToken cookie.
+ *
+ * The cookie is only consulted when the route opts in via `auth.cookie`; otherwise
+ * only the header is used.
+ *
+ * For unsafe HTTP methods (anything other than GET, HEAD, and OPTIONS), cookie-based authentication
+ * is only accepted when the request passes isRequestFromAllowedOrigin. Unlike framework routes,
+ * which use requireJsonBody() as the main protection, custom routes intentionally rely on this
+ * origin check as the main protection and skip requireJsonBody() so form posts, webhooks, and
+ * raw bodies keep working; modern browsers send Sec-Fetch-Site/Origin on POST. If the origin
+ * check fails, the cookie is ignored and null is returned (yielding an anonymous context rather
+ * than rejecting the request outright), with a debug log so the rejection is not silent. The
+ * header token does not require origin checks.
+ */
+function resolveRouteAuthToken(req: Request, allowCookieAuth: boolean): string | null {
+  const headerToken = req.headers['x-modelence-auth-token'];
+  if (typeof headerToken === 'string' && headerToken.length > 0) {
+    return headerToken;
+  }
+
+  if (!allowCookieAuth) {
+    return null;
+  }
+
+  const cookieToken = req.cookies?.authToken;
+  if (typeof cookieToken === 'string' && cookieToken.length > 0) {
+    if (!isRequestFromAllowedOrigin(req)) {
+      logDebug('Ignoring authToken cookie on custom route from disallowed origin', {
+        method: req.method,
+        path: req.path,
+        origin: req.headers.origin,
+        secFetchSite: req.headers['sec-fetch-site'],
+      });
+      return null;
+    }
+    return cookieToken;
+  }
+
+  return null;
+}
+
+export function createRouteHandler(
+  method: string,
+  path: string,
+  handler: RouteHandler,
+  auth?: RouteAuthOptions
+) {
   return async (req: Request, res: Response, next: NextFunction) => {
-    const authToken = req.headers['x-modelence-auth-token'];
+    const authToken = resolveRouteAuthToken(req, auth?.cookie === true);
     let context: Pick<Context, 'session' | 'user'> = { session: null, user: null };
 
     if (typeof authToken === 'string' && getMongodbUri()) {

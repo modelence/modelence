@@ -44,9 +44,20 @@ export function requireJsonBody(): RequestHandler {
  * the configured site URL — the latter covers proxies that rewrite `Host`
  * without setting `X-Forwarded-Host`.
  */
-export function crossOriginProtection(): RequestHandler {
+let cachedAllowedOriginsRef: string[] | undefined;
+let cachedAllowedOriginsSet: Set<string> | undefined;
+
+function getAllowedOriginsSet(): Set<string> {
   const { allowedOrigins } = getSecurityConfig();
-  const allowed = new Set(allowedOrigins ?? []);
+  if (!cachedAllowedOriginsSet || cachedAllowedOriginsRef !== allowedOrigins) {
+    cachedAllowedOriginsRef = allowedOrigins;
+    cachedAllowedOriginsSet = new Set(allowedOrigins ?? []);
+  }
+  return cachedAllowedOriginsSet;
+}
+
+export function crossOriginProtection(): RequestHandler {
+  const allowed = getAllowedOriginsSet();
 
   return (req, res, next) => {
     if (isRequestFromAllowedOrigin(req, allowed)) {
@@ -58,7 +69,10 @@ export function crossOriginProtection(): RequestHandler {
   };
 }
 
-function isRequestFromAllowedOrigin(req: Request, allowed: Set<string>): boolean {
+export function isRequestFromAllowedOrigin(
+  req: Request,
+  allowed: Set<string> = getAllowedOriginsSet()
+): boolean {
   if (SAFE_METHODS.has(req.method)) {
     return true;
   }

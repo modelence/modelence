@@ -125,6 +125,29 @@ Vite inlines it while building:
 }
 ```
 
+**Nuxt, TanStack Start, SolidStart, Analog or another Nitro app**: these frameworks build their
+server with [Nitro](https://nitro.build), whose default output is a Node.js server that listens on
+`PORT` and serves the app's static files itself, so no `static` mount is needed. Nuxt, Analog and
+SolidStart 1 always build through Nitro. TanStack Start and SolidStart 2 are built by Vite and use
+Nitro once the `nitro()` plugin from `nitro/vite` is in `vite.config.ts`; add it if the project
+doesn't have it yet. The server is at `.output/server/index.mjs`, except for Analog, which writes it
+to `dist/analog/server/index.mjs`. SolidStart 2 needs Node.js 24 or newer, so use `node-24-slim` for
+it:
+
+```json modelence.config.json
+{
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "resources": {
+    "web": {
+      "type": "service",
+      "image": "node-22-slim",
+      "build": { "commands": ["npm ci", "npm run build"] },
+      "start": { "commands": ["node .output/server/index.mjs"] }
+    }
+  }
+}
+```
+
 **Express API with PostgreSQL and Redis**: the deploy creates the database and the cache, and the
 app reads them from `DATABASE_URL` and `REDIS_URL`:
 
@@ -200,13 +223,16 @@ Follow these steps in order. Do not skip the verification step.
      `corepack enable && yarn install --immutable` (Yarn 2+). `corepack enable` makes pnpm and Yarn
      available at the version `packageManager` in `package.json` names.
    - **Find the build output.** Vite writes `dist/`, Create React App and Angular write `build/` or
-     `dist/<project>/browser`, Astro writes `dist/`. Next.js needs `next build` and its own server
-     (`next start`), not a static mount, unless `output: 'export'` is set. Check the framework config
-     for a changed `outDir`.
+     `dist/<project>/browser`, Astro writes `dist/`. Nitro apps (Nuxt, SolidStart 1, and TanStack
+     Start or SolidStart 2 with the `nitro()` plugin) write `.output/`; Analog writes
+     `dist/analog/`. Next.js needs `next build` and its own server (`next start`), not a static
+     mount, unless `output: 'export'` is set. Check the framework config for a changed `outDir`.
    - **Check the start script.** `vite`, `vite preview`, `react-scripts start`, `next dev`,
-     `nodemon`, `ts-node-dev` and `tsx watch` are development servers. Do not use them. Replace them
-     with a production start (`node dist/server.js` after a TypeScript build, `next start`,
-     `node server.js`) or, for a pure frontend, a static mount and no `start`.
+     `nuxt dev`, `nodemon`, `ts-node-dev` and `tsx watch` are development servers. Do not use them.
+     Replace them with a production start (`node dist/server.js` after a TypeScript build,
+     `next start`, `node server.js`, `node .output/server/index.mjs` for a Nitro app,
+     `node dist/analog/server/index.mjs` for Analog) or, for a pure frontend, a static mount and no
+     `start`.
    - **Make the server read `PORT`**, for example `app.listen(Number(process.env.PORT) || 3000)`.
      Bind to all interfaces (the default), not to `127.0.0.1` only. If the frontend and the API are
      served together, the server must be the one process: the static mount handles the frontend
