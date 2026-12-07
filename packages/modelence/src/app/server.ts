@@ -74,7 +74,7 @@ function registerModuleRoutes(
 ) {
   for (const module of modules) {
     for (const route of module.routes) {
-      const { path, handlers, body } = route;
+      const { path, handlers, body, auth } = route;
       const middlewares = getBodyParserMiddleware(body);
 
       Object.entries(handlers).forEach(([method, handler]) => {
@@ -85,7 +85,7 @@ function registerModuleRoutes(
           path,
           cors,
           ...middlewares,
-          createRouteHandler(method, path, handler)
+          createRouteHandler(method, path, handler, auth)
         );
       });
     }

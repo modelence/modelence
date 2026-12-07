@@ -201,6 +201,7 @@
                       "api-reference/modelence/server/type-aliases/RateLimitType",
                       "api-reference/modelence/server/type-aliases/ReferrerPolicy",
                       "api-reference/modelence/server/type-aliases/RoleDefinition",
+                      "api-reference/modelence/server/type-aliases/RouteAuthOptions",
                       "api-reference/modelence/server/type-aliases/RouteDefinition",
                       "api-reference/modelence/server/type-aliases/RouteHandler",
                       "api-reference/modelence/server/type-aliases/RouteParams",

@@ -81,6 +81,21 @@ export const oauthExchangeCodesCollection = new Store('_modelenceOAuthExchangeCo
      * those rather than treating a missing challenge as "no binding required".
      */
     codeChallenge: schema.string().optional(),
+    /**
+     * Set when the callback created this account. Redemption is then its first
+     * sign-in, already gated by `onBeforeSignup`, so `onBeforeLogin` is skipped.
+     * Missing on codes minted before the field existed, which count as logins.
+     */
+    isSignup: schema.boolean().optional(),
+    /** Writes the callback left to redemption: see {@link OAuthPendingLogin}. */
+    pendingLogin: schema
+      .object({
+        linkProviderId: schema.string().optional(),
+        firstName: schema.string().optional(),
+        lastName: schema.string().optional(),
+        avatarUrl: schema.string().optional(),
+      })
+      .optional(),
     expiresAt: schema.date(),
   },
   indexes: [
@@ -91,10 +106,38 @@ export const oauthExchangeCodesCollection = new Store('_modelenceOAuthExchangeCo
 
 const OAUTH_EXCHANGE_CODE_TTL_MINUTES = 1;
 
+/**
+ * Writes a native login leaves to redemption, so they happen only once
+ * `onBeforeLogin` has passed: a rejected login changes nothing on the account.
+ */
+export type OAuthPendingLogin = {
+  /** Provider account to link to the account found by email (`oauthAccountLinking: 'auto'`). */
+  linkProviderId?: string;
+  /** Profile from the provider, backfilled into fields the account lacks. */
+  firstName?: string;
+  lastName?: string;
+  avatarUrl?: string;
+};
+
+/** What the callback hands over to redemption besides the account. */
+export type OAuthExchangeGrant = {
+  /** The callback created the account: see `isSignup` on the stored code. */
+  isSignup?: boolean;
+  pendingLogin?: OAuthPendingLogin;
+};
+
+export type ClaimedOAuthExchangeCode = {
+  userId: string;
+  provider: OAuthProvider;
+  isSignup: boolean;
+  pendingLogin?: OAuthPendingLogin;
+};
+
 export async function issueOAuthExchangeCode(
   userId: string,
   provider: OAuthProvider,
-  codeChallenge: string
+  codeChallenge: string,
+  grant: OAuthExchangeGrant = {}
 ): Promise<string> {
   const code = randomBytes(32).toString('hex');
   await oauthExchangeCodesCollection.insertOne({
@@ -104,6 +147,8 @@ export async function issueOAuthExchangeCode(
     // Stored hashed for the same reason the code is: it is a bearer secret at
     // rest until the flow completes.
     codeChallenge: hashToken(codeChallenge),
+    ...(grant.isSignup && { isSignup: true }),
+    ...(grant.pendingLogin && { pendingLogin: grant.pendingLogin }),
     expiresAt: new Date(Date.now() + time.minutes(OAUTH_EXCHANGE_CODE_TTL_MINUTES)),
   });
   return code;
@@ -111,8 +156,9 @@ export async function issueOAuthExchangeCode(
 
 /**
  * Consumes a single-use OAuth exchange code; returns the bound user and provider,
- * or null when the code is unknown, already redeemed, expired, or not matched by
- * the verifier of the device that started the flow.
+ * with what the callback handed over to redemption, or null when the code is
+ * unknown, already redeemed, expired, or not matched by the verifier of the
+ * device that started the flow.
  *
  * The delete is the commit point: concurrent redemptions of the same code resolve
  * to exactly one winner. Expiry is checked explicitly rather than relying on the
@@ -124,7 +170,7 @@ export async function issueOAuthExchangeCode(
 export async function consumeOAuthExchangeCode(
   code: string,
   codeVerifier?: string | null
-): Promise<{ userId: string; provider: OAuthProvider } | null> {
+): Promise<ClaimedOAuthExchangeCode | null> {
   const entry = await oauthExchangeCodesCollection.findOneAndDelete({ code: hashToken(code) });
   if (!entry) return null;
   if (entry.expiresAt < new Date()) return null;
@@ -136,7 +182,12 @@ export async function consumeOAuthExchangeCode(
   if (!entry.codeChallenge || !codeVerifier) return null;
   if (!timingSafeEqualHex(hashToken(codeVerifier), entry.codeChallenge)) return null;
 
-  return { userId: entry.userId, provider: entry.provider as OAuthProvider };
+  return {
+    userId: entry.userId,
+    provider: entry.provider as OAuthProvider,
+    isSignup: entry.isSignup === true,
+    ...(entry.pendingLogin && { pendingLogin: entry.pendingLogin }),
+  };
 }
 
 /** Constant-time comparison of two hex digests of equal expected length. */

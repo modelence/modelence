@@ -7,7 +7,13 @@ import {
   setAuthTokenCookie,
   consumeLinkNonce,
   issueOAuthExchangeCode,
+  type OAuthExchangeGrant,
 } from '@/auth/session';
+import {
+  backfillOAuthProfile,
+  linkOAuthProvider,
+  type OAuthProfile,
+} from '@/auth/oauthAccountUpdate';
 import { getAuthConfig } from '@/app/authConfig';
 import { getCallContext } from '@/app/server';
 import { ModelenceError } from '@/error';
@@ -117,8 +123,8 @@ export function isBoundMobileOutcome(outcome: OAuthOutcome): outcome is BoundMob
  * wrong session.
  *
  * Signup hooks are deliberately not gated: account creation genuinely happens
- * here, fires once, and redemption cannot tell a new account from a returning
- * one.
+ * here and fires once. The exchange code records that it did, so redemption
+ * skips `onBeforeLogin` for the new account.
  */
 function shouldFireLoginHooks(outcome: OAuthOutcome): boolean {
   return outcome.platform !== 'mobile';
@@ -157,6 +163,7 @@ export type OAuthErrorCode =
   | 'link_failed'
   | 'not_signed_in'
   | 'signup_rejected'
+  | 'login_rejected'
   | 'oauth_failed';
 
 /*
@@ -240,11 +247,16 @@ export function sendOAuthError(
   return response.json({ error: errorMessage });
 }
 
+/**
+ * Signs the user in: a session cookie on web, a single-use exchange code on
+ * mobile. `grant` is stored with a mobile code for redemption; web ignores it.
+ */
 export async function authenticateUser(
   res: Response,
   userId: ObjectId,
   provider: OAuthProvider,
-  outcome: OAuthOutcome = { platform: 'web' }
+  outcome: OAuthOutcome = { platform: 'web' },
+  grant: OAuthExchangeGrant = {}
 ) {
   if (outcome.platform === 'mobile') {
     // Fail closed rather than falling through to a cookie session: a mobile
@@ -266,7 +278,12 @@ export async function authenticateUser(
     // custom scheme can be claimed by any installed app), so it carries only a
     // single-use code. The session is minted at redemption over TLS, so an
     // intercepted-but-unredeemed code never corresponds to a live session.
-    const code = await issueOAuthExchangeCode(userId.toString(), provider, outcome.codeChallenge);
+    const code = await issueOAuthExchangeCode(
+      userId.toString(),
+      provider,
+      outcome.codeChallenge,
+      grant
+    );
 
     // The deep link carries a credential; keep it out of any Referer header.
     res.set('Referrer-Policy', 'no-referrer');
@@ -280,6 +297,81 @@ export async function authenticateUser(
   res.redirect('/');
 }
 
+/** The provider's profile fields, which a login backfills into an account that lacks them. */
+function getOAuthProfile(userData: OAuthUserData): OAuthProfile {
+  return {
+    ...(userData.firstName !== undefined && { firstName: userData.firstName }),
+    ...(userData.lastName !== undefined && { lastName: userData.lastName }),
+    ...(userData.avatarUrl !== undefined && { avatarUrl: userData.avatarUrl }),
+  };
+}
+
+/** Reports a failed OAuth login to both the `login.onError` and `onLoginError` hooks. */
+function reportLoginError(
+  error: unknown,
+  provider: OAuthProvider,
+  session: Session | null,
+  connectionInfo: ConnectionInfo
+): void {
+  if (!(error instanceof Error)) {
+    return;
+  }
+
+  const authConfig = getAuthConfig();
+  fireAuthHook('login.onError', () => authConfig.login?.onError?.(error));
+  fireAuthHook('onLoginError', () =>
+    authConfig.onLoginError?.({ provider, error, session, connectionInfo })
+  );
+}
+
+/**
+ * Runs the app's `onBeforeLogin` veto before anything is written or a session
+ * exists. A veto is an expected outcome rather than a failed flow, so it is
+ * answered here with the hook's own message: left to propagate, the provider
+ * callback would report it as a generic 500.
+ *
+ * Every error is reported to the login error hooks here, so call this outside
+ * the caller's `try`, the way `passesBeforeSignup` is called: a `catch` that
+ * reports login errors would report it a second time. Only a `ModelenceError`
+ * counts as a veto; anything else is the hook failing and is re-thrown, so the
+ * callback answers generically.
+ *
+ * Skipped on mobile: the callback only mints an exchange code, and the session
+ * is created when the app redeems it, so `handleLoginWithOAuth` runs the hook
+ * there, next to `onAfterLogin` and the account status re-check. The callback
+ * writes nothing to an existing account on mobile either: the link and profile
+ * backfill go into the code, and redemption applies them once the hook passes.
+ *
+ * Returns `false` when the login was rejected and the response has been sent.
+ */
+async function passesBeforeLogin(
+  res: Response,
+  user: User,
+  provider: OAuthProvider,
+  session: Session | null,
+  connectionInfo: ConnectionInfo,
+  outcome: OAuthOutcome
+): Promise<boolean> {
+  if (outcome.platform === 'mobile') {
+    return true;
+  }
+
+  try {
+    await getAuthConfig().onBeforeLogin?.({ provider, user, connectionInfo });
+    return true;
+  } catch (error) {
+    reportLoginError(error, provider, session, connectionInfo);
+
+    if (error instanceof ModelenceError) {
+      // Same status a method call would answer with, so a hook behaves the
+      // same on every login path.
+      sendOAuthError(res, error.status, error.message, outcome, 'login_rejected');
+      return false;
+    }
+    throw error;
+  }
+}
+
 async function handleExistingProviderLogin(
   res: Response,
   userData: OAuthUserData,
@@ -290,33 +382,37 @@ async function handleExistingProviderLogin(
 ) {
   const authConfig = getAuthConfig();
 
+  if (existingUser.status === 'disabled' || existingUser.status === 'deleted') {
+    sendOAuthError(res, 400, 'User account is not active.', outcome, 'account_inactive');
+    return;
+  }
+
+  // Outside the `try`: it reports its own errors to the login error hooks.
+  if (
+    !(await passesBeforeLogin(
+      res,
+      existingUser,
+      userData.providerName,
+      session,
+      connectionInfo,
+      outcome
+    ))
+  ) {
+    return;
+  }
+
   try {
-    if (existingUser.status === 'disabled' || existingUser.status === 'deleted') {
-      sendOAuthError(res, 400, 'User account is not active.', outcome, 'account_inactive');
-      return;
-    }
+    const profile = getOAuthProfile(userData);
 
-    //Add User FirstName,LastName, AvatarURL if not exists
-    const update: Partial<Pick<OAuthUserData, 'firstName' | 'lastName' | 'avatarUrl'>> = {};
+    // On mobile the backfill waits for redemption, after `onBeforeLogin`.
+    const user =
+      outcome.platform === 'mobile'
+        ? existingUser
+        : await backfillOAuthProfile(existingUser, profile);
 
-    if (existingUser.firstName === undefined && userData.firstName) {
-      update.firstName = userData.firstName;
-    }
-    if (existingUser.lastName === undefined && userData.lastName) {
-      update.lastName = userData.lastName;
-    }
-    if (existingUser.avatarUrl === undefined && userData.avatarUrl) {
-      update.avatarUrl = userData.avatarUrl;
-    }
-
-    let user = existingUser;
-
-    if (Object.keys(update).length > 0) {
-      await usersCollection.updateOne({ _id: existingUser._id }, { $set: update });
-      user = { ...existingUser, ...update } as typeof existingUser;
-    }
-
-    await authenticateUser(res, existingUser._id, userData.providerName, outcome);
+    await authenticateUser(res, existingUser._id, userData.providerName, outcome, {
+      pendingLogin: profile,
+    });
 
     if (shouldFireLoginHooks(outcome)) {
       fireAuthHook('onAfterLogin', () =>
@@ -330,18 +426,7 @@ async function handleExistingProviderLogin(
       fireAuthHook('login.onSuccess', () => authConfig.login?.onSuccess?.(user));
     }
   } catch (error) {
-    if (error instanceof Error) {
-      fireAuthHook('login.onError', () => authConfig.login?.onError?.(error));
-
-      fireAuthHook('onLoginError', () =>
-        authConfig.onLoginError?.({
-          provider: userData.providerName,
-          error,
-          session,
-          connectionInfo,
-        })
-      );
-    }
+    reportLoginError(error, userData.providerName, session, connectionInfo);
     throw error;
   }
 }
@@ -379,38 +464,56 @@ async function handleExistingEmailLogin(
       return;
     }
 
+    // Before the link below, so a vetoed login doesn't attach the provider.
+    // Outside the `try`: it reports its own errors to the login error hooks.
+    if (
+      !(await passesBeforeLogin(
+        res,
+        existingUserByEmail,
+        userData.providerName,
+        session,
+        connectionInfo,
+        outcome
+      ))
+    ) {
+      return;
+    }
+
     try {
-      // Build profile fields to backfill from provider data if missing
-      const profileUpdate: Partial<Pick<OAuthUserData, 'firstName' | 'lastName' | 'avatarUrl'>> = {
-        ...(existingUserByEmail.firstName === undefined &&
-          userData.firstName && { firstName: userData.firstName }),
-        ...(existingUserByEmail.lastName === undefined &&
-          userData.lastName && { lastName: userData.lastName }),
-        ...(existingUserByEmail.avatarUrl === undefined &&
-          userData.avatarUrl && { avatarUrl: userData.avatarUrl }),
-      };
+      const profile = getOAuthProfile(userData);
+
+      if (outcome.platform === 'mobile') {
+        // Nothing is written yet: the link and backfill go into the exchange
+        // code and are applied at redemption, once `onBeforeLogin` passes. An
+        // account already linked to a different provider account is turned
+        // away here, as the web link below would be; redemption checks again.
+        const linkedId = existingUserByEmail.authMethods?.[userData.providerName]?.id;
+        if (linkedId !== undefined && linkedId !== userData.id) {
+          sendOAuthError(
+            res,
+            400,
+            'User with this email already exists. Please log in instead.',
+            outcome,
+            'email_exists'
+          );
+          return;
+        }
+
+        await authenticateUser(res, existingUserByEmail._id, userData.providerName, outcome, {
+          pendingLogin: { linkProviderId: userData.id, ...profile },
+        });
+        return;
+      }
 
       // Single atomic update — link provider + backfill profile in one round trip
-      const updateResult = await usersCollection.updateOne(
-        {
-          _id: existingUserByEmail._id,
-          status: { $nin: ['deleted', 'disabled'] },
-          $or: [
-            { [`authMethods.${userData.providerName}.id`]: { $exists: false } },
-            { [`authMethods.${userData.providerName}.id`]: userData.id },
-          ],
-        },
-        {
-          $set: {
-            [`authMethods.${userData.providerName}.id`]: userData.id,
-            ...profileUpdate,
-          },
-        }
+      const updatedUser = await linkOAuthProvider(
+        existingUserByEmail,
+        userData.providerName,
+        userData.id,
+        profile
       );
 
-      const autoLinkSuccessful = updateResult.matchedCount > 0;
-
-      if (!autoLinkSuccessful) {
+      if (!updatedUser) {
         // User was deleted/disabled between findOne and updateOne, or linked to a *different* ID
         sendOAuthError(
           res,
@@ -423,18 +526,6 @@ async function handleExistingEmailLogin(
       }
 
       await authenticateUser(res, existingUserByEmail._id, userData.providerName, outcome);
-
-      // Construct updated user in-memory to provide fresh data to callbacks
-      const updatedUser: User = {
-        ...existingUserByEmail,
-        ...profileUpdate,
-        authMethods: {
-          ...existingUserByEmail.authMethods,
-          [userData.providerName]: {
-            id: userData.id,
-          },
-        },
-      };
 
       if (shouldFireLoginHooks(outcome)) {
         fireAuthHook('onAfterLogin', () =>
@@ -450,18 +541,7 @@ async function handleExistingEmailLogin(
 
       return;
     } catch (error) {
-      if (error instanceof Error) {
-        fireAuthHook('login.onError', () => authConfig.login?.onError?.(error));
-
-        fireAuthHook('onLoginError', () =>
-          authConfig.onLoginError?.({
-            provider: userData.providerName,
-            error,
-            session,
-            connectionInfo,
-          })
-        );
-      }
+      reportLoginError(error, userData.providerName, session, connectionInfo);
       throw error;
     }
   }
@@ -591,7 +671,9 @@ async function handleNewUserSignup(
 
     const newUser = await usersCollection.insertOne(userDoc);
 
-    await authenticateUser(res, newUser.insertedId, userData.providerName, outcome);
+    await authenticateUser(res, newUser.insertedId, userData.providerName, outcome, {
+      isSignup: true,
+    });
 
     const userDocument = await usersCollection.findOne(
       { _id: newUser.insertedId },
