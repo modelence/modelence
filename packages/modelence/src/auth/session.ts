@@ -154,8 +154,9 @@ export async function issueOAuthExchangeCode(
 
 /**
  * Consumes a single-use OAuth exchange code; returns the bound user and provider,
- * with what the callback handed over to redemption, or null when the code is unknown, already redeemed, expired, or not matched by
- * the verifier of the device that started the flow.
+ * with what the callback handed over to redemption, or null when the code is
+ * unknown, already redeemed, expired, or not matched by the verifier of the
+ * device that started the flow.
  *
  * The delete is the commit point: concurrent redemptions of the same code resolve
  * to exactly one winner. Expiry is checked explicitly rather than relying on the
