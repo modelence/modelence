@@ -29,26 +29,18 @@ function warnUntrustedProxyConfig(hasTrustedProxies: boolean) {
 
   const { clientIpHeader } = getSecurityConfig();
   const configuredHeader = clientIpHeader?.trim();
-
-  if (configuredHeader) {
-    console.warn(
-      `[modelence] security.clientIpHeader (${configuredHeader}) is set without security.trustedProxies or ` +
-        'MODELENCE_TRUSTED_PROXIES. Every peer is trusted by default, so direct callers can forge this header ' +
-        'and forwarding headers to spoof their IP and bypass per-IP rate limits. Configure security.trustedProxies ' +
-        'or MODELENCE_TRUSTED_PROXIES with your proxy addresses or CIDR ranges.'
-    );
+  if (!configuredHeader) {
     return;
   }
 
-  if (process.env.NODE_ENV === 'production') {
-    console.warn(
-      '[modelence] Running in production without security.trustedProxies or MODELENCE_TRUSTED_PROXIES configured. ' +
-        'Every peer is trusted for X-Forwarded-For and X-Forwarded-Host headers, so callers can spoof their IP and ' +
-        'bypass per-IP rate limits. Configure security.trustedProxies (for example ' +
-        "['loopback', 'linklocal', 'uniquelocal'] or your proxy CIDR ranges) or MODELENCE_TRUSTED_PROXIES, " +
-        'or set security.trustedProxies: [] if the app receives direct client connections.'
-    );
-  }
+  console.warn(
+    `[modelence] security.clientIpHeader (${configuredHeader}) is set without security.trustedProxies or ` +
+      'MODELENCE_TRUSTED_PROXIES. Every peer is trusted by default, so direct callers can forge this header ' +
+      'and forwarding headers to spoof their IP and bypass per-IP rate limits. Configure security.trustedProxies ' +
+      'or MODELENCE_TRUSTED_PROXIES with your trusted proxy IP addresses or CIDR ranges ' +
+      '(only use security.trustedProxies: [] when no proxy or load balancer sits in front of the app; behind a ' +
+      "proxy, it resolves all clients to the proxy's connection IP so they share one rate-limit bucket)."
+  );
 }
 
 function parseTrustedProxies(value: string | undefined): string[] | undefined {

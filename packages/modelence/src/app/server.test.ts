@@ -975,7 +975,7 @@ describe('app/server startServer', () => {
     expect(mockApp.set).toHaveBeenCalledWith('trust proxy', ['loopback']);
   });
 
-  test('warns at startup in production when no trusted proxies are configured', async () => {
+  test('does not warn at startup in production when clientIpHeader and trustedProxies are unset', async () => {
     process.env.NODE_ENV = 'production';
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const mockServer = createMockServer();
@@ -986,7 +986,8 @@ describe('app/server startServer', () => {
         channels: [],
       });
 
-      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('trustedProxies'));
+      expect(mockApp.set).toHaveBeenCalledWith('trust proxy', true);
+      expect(warnSpy).not.toHaveBeenCalled();
     } finally {
       warnSpy.mockRestore();
     }
@@ -1006,6 +1007,7 @@ describe('app/server startServer', () => {
       });
 
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('cf-connecting-ip'));
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('MODELENCE_TRUSTED_PROXIES'));
     } finally {
       warnSpy.mockRestore();
     }
