@@ -106,17 +106,11 @@ export function isDockerfileService(
 // A database, cache or telemetry ingest the deploy creates in the environment.
 export interface ManagedResource {
   type: ManagedResourceType;
-  // Deprecated: the size is picked in the browser on the deploy that creates
-  // it. When set, a plan name such as "postgres-1gb". Telemetry has no plans.
-  plan?: string;
 }
-
-// A database or cache, whose size the deploy picker asks for.
-export type SizedResource = ManagedResource & { type: Exclude<ManagedResourceType, 'telemetry'> };
 
 /*
   The platform's MongoDB database or Elastic metrics storage. Unlike a
-  managed resource it has no plan and no outputs. Other apps get one only
+  managed resource it has no size and no outputs. Other apps get one only
   when the file declares it; a Modelence framework app always gets both,
   since `modelence deploy` adds the ones its file leaves out
   (addFrameworkResources) and a build without a file gets them from Studio.
@@ -201,7 +195,7 @@ export interface AppSpec {
   /*
     Everything the app is made of, by the name the project chose: services
     (type/image/root/build/start/static, or a dockerfile; up to 5) and the
-    postgres, redis and telemetry resources a deploy creates (type/plan), and
+    postgres, redis and telemetry resources a deploy creates (type), and
     the platform's mongodb and elastic (type).
   */
   resources?: Record<string, AppResource>;
@@ -275,9 +269,7 @@ export function formatAppSpec(spec: AppSpec): string[] {
       const label = resource.type === 'mongodb' ? 'db:' : 'metrics:';
       lines.push(`  ${label.padEnd(8)} ${name} (${resource.type})`);
     } else if (isManagedResource(resource)) {
-      lines.push(
-        `  db:      ${name} (${[resource.type, resource.plan].filter(Boolean).join(', ')})`
-      );
+      lines.push(`  db:      ${name} (${resource.type})`);
     }
   }
 

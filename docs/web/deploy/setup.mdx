@@ -36,8 +36,10 @@ URL:
   environment's own services.
 - **Optional managed PostgreSQL databases and Redis caches**, declared in `resources` next to the
   services. A deploy creates each one, and the app gets its connection details through the variables
-  `env` ties to it. The user picks each one's size in the browser on the deploy that creates it.
-  A free, sleeping PostgreSQL works on every plan; other sizes and Redis need a paid plan.
+  `env` ties to it. The deploy that adds one takes its size with `--size <name>=<size>`; without
+  it the deploy fails and lists the sizes with their price. A free, sleeping PostgreSQL
+  (`postgres-free`) works on every plan and needs no approval; other sizes and Redis need a paid
+  plan, and the deploy waits until the user approves them on the build page.
 - **Optional telemetry**, a `resources` entry of type `"telemetry"`, for the app's traces and metrics.
   It needs a plan with monitoring (Pro and up). Logs need no setup.
 - **Environment variables injected at start**, in every service:
@@ -126,6 +128,29 @@ Vite inlines it while building:
 }
 ```
 
+**Nuxt, TanStack Start, SolidStart, Analog or another Nitro app**: these frameworks build their
+server with [Nitro](https://nitro.build), whose default output is a Node.js server that listens on
+`PORT` and serves the app's static files itself, so no `static` mount is needed. Nuxt, Analog and
+SolidStart 1 always build through Nitro. TanStack Start and SolidStart 2 are built by Vite and use
+Nitro once the `nitro()` plugin from `nitro/vite` is in `vite.config.ts`; add it if the project
+doesn't have it yet. The server is at `.output/server/index.mjs`, except for Analog, which writes it
+to `dist/analog/server/index.mjs`. SolidStart 2 needs Node.js 24 or newer, so use `node-24-slim` for
+it:
+
+```json modelence.config.json
+{
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "resources": {
+    "web": {
+      "type": "service",
+      "image": "node-22-slim",
+      "build": { "commands": ["npm ci", "npm run build"] },
+      "start": { "commands": ["node .output/server/index.mjs"] }
+    }
+  }
+}
+```
+
 **Express API with PostgreSQL and Redis**: the deploy creates the database and the cache, and the
 app reads them from `DATABASE_URL` and `REDIS_URL`:
 
@@ -201,13 +226,16 @@ Follow these steps in order. Do not skip the verification step.
      `corepack enable && yarn install --immutable` (Yarn 2+). `corepack enable` makes pnpm and Yarn
      available at the version `packageManager` in `package.json` names.
    - **Find the build output.** Vite writes `dist/`, Create React App and Angular write `build/` or
-     `dist/<project>/browser`, Astro writes `dist/`. Next.js needs `next build` and its own server
-     (`next start`), not a static mount, unless `output: 'export'` is set. Check the framework config
-     for a changed `outDir`.
+     `dist/<project>/browser`, Astro writes `dist/`. Nitro apps (Nuxt, SolidStart 1, and TanStack
+     Start or SolidStart 2 with the `nitro()` plugin) write `.output/`; Analog writes
+     `dist/analog/`. Next.js needs `next build` and its own server (`next start`), not a static
+     mount, unless `output: 'export'` is set. Check the framework config for a changed `outDir`.
    - **Check the start script.** `vite`, `vite preview`, `react-scripts start`, `next dev`,
-     `nodemon`, `ts-node-dev` and `tsx watch` are development servers. Do not use them. Replace them
-     with a production start (`node dist/server.js` after a TypeScript build, `next start`,
-     `node server.js`) or, for a pure frontend, a static mount and no `start`.
+     `nuxt dev`, `nodemon`, `ts-node-dev` and `tsx watch` are development servers. Do not use them.
+     Replace them with a production start (`node dist/server.js` after a TypeScript build,
+     `next start`, `node server.js`, `node .output/server/index.mjs` for a Nitro app,
+     `node dist/analog/server/index.mjs` for Analog) or, for a pure frontend, a static mount and no
+     `start`.
    - **Make the server read `PORT`**, for example `app.listen(Number(process.env.PORT) || 3000)`.
      Bind to all interfaces (the default), not to `127.0.0.1` only. If the frontend and the API are
      served together, the server must be the one process: the static mount handles the frontend
@@ -264,20 +292,47 @@ Follow these steps in order. Do not skip the verification step.
 9. **Commit `modelence.config.json`** together with any code changes (the `PORT` change, the
    production start script, a new Dockerfile).
 
-10. **Run `npx modelence@latest deploy`** in the project directory yourself, with a timeout of at
-    least 15 minutes. It opens the browser, where the user signs in, picks the organization,
-    application and environment (or creates a new application or environment there) and enters the
-    values of any required variables the environment does not have yet. Tell the user to confirm
-    there, then wait for the command to finish: it uploads the project and follows the build until
-    the app is live. If you know the target, pass `--app <app> --env <env>` to preselect it; the
-    user still confirms it in the browser.
+10. **Confirm where it goes.** Tell the user the app and the environment you are about to deploy to,
+    for example "app `shop`, environment `production`", and wait for them to confirm. Never pick
+    the environment yourself, and never deploy to production unless the user names it. Also tell
+    them what the deploy changes: the commits since the version running there
+    (`npx modelence@latest builds list --env <environment>` shows its commit). In an agent's shell
+    every deploy stops until you pass `--confirm`, which you do only once the user has confirmed.
+    `--yes` does not confirm a deploy.
+
+11. **Run `npx modelence@latest deploy --env <environment>`** in the project directory yourself.
+    Add `--app <app>` unless `.modelence/project.json` already records the app; without either, the
+    user picks or creates the app in the browser.
+    - Without `--env`, a new project (no app yet) deploys to `production`. A project that has an
+      app stops instead and lists the environments its sign-in covers; pass one of them, another of
+      the app's environments, or a new name to create a new environment.
+    - The first deploy of an app prints a sign-in link and stops with exit code 2. Give the user the
+      link: there they sign in, choose the access for each environment of the app, and create the
+      environment if it doesn't exist yet. Once they say they approved it, run the same command
+      again. Later deploys need no browser. A sign-in stays valid until it goes unused for 30 days.
+      Exit code 2 always means the command stopped for the user, not that it failed: do what it
+      says, which is usually to run the same command again once they have acted.
+    - In an agent's shell the command returns once the deploy has started. It prints the
+      deployment's page in the dashboard, which you give the user, and the command that checks on
+      the build: `npx modelence@latest builds logs <build> --env <environment>`. Run that about once a
+      minute until the status is `deploy-completed`, `build-failed` or `deploy-failed`; the first
+      build of a project takes several minutes. `npx modelence@latest status --env <environment>`
+      then shows the URL the app is live at. Never run the deploy again to check on it: that starts
+      another build. Pass `--wait` to have the deploy follow the build itself instead.
+    - If the deploy is refused because a required variable has no value, the error names the
+      variables. Send the values you have from a local file with
+      `npx modelence@latest env push -f <file> --env <environment>`, and for the rest run
+      `npx modelence@latest env request --env <environment>` and give the user the link it prints,
+      so they enter them in the browser. Then deploy again. `--skip-env-check` deploys without them,
+      for an app that starts without those values.
 
 ### Runtime values and secrets
 
 When the app needs a value that must not be committed (an API key, an OAuth secret, a third-party
 URL), declare it by name in the file's `env` section, without a `value` and with `"type": "secret"`
-for anything sensitive. The deploy asks the user for it in the browser; it can be changed later in
-the Modelence Cloud dashboard under **Environment variables**. A value only the build needs (a
+for anything sensitive. A deploy is refused while it has no value in the environment; send it with
+`modelence env push` or ask the user for it with `modelence env request` (see step 11). It can be
+changed later in the Modelence Cloud dashboard under **Environment variables**. A value only the build needs (a
 `VITE_*` or `NEXT_PUBLIC_*` variable that is inlined into the frontend) gets
 `"scopes": ["build", "runtime"]`; never give a build scope to anything the browser must not see. Mark
 a variable the app runs without `"required": false`. Read the values from the environment as usual

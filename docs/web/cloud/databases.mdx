@@ -37,17 +37,26 @@ lists every output.
 
 ## Sizes
 
-`modelence deploy` asks for the size of a new PostgreSQL database or Redis cache in the browser, on
-the deploy that creates it. A deploy from CI fails with a link instead: pick the size there, then
-deploy again. The picker shows the monthly price of each size.
+The size of a new PostgreSQL database or Redis cache is picked with `--size <name>=<size>` on the
+deploy that adds it, once per database:
 
-The free PostgreSQL size is available on every plan, Free included, up to 3 per organization. The
-other sizes need a paid plan.
+```bash
+npx modelence@latest deploy --env production --size main-db=postgres-1gb --size cache=redis-250mb
+```
 
-The free and hobby sizes sleep after 5 minutes without queries, and the next query wakes them in
-under a second, so they suit staging and small apps. Anything that queries the database more often, like a
-cron job or a health check, keeps it awake. Each has a monthly limit of active hours (shown in the
-picker); past it the database stops until the next month. The bigger sizes never sleep.
+A deploy that adds one without `--size` fails before building and lists the sizes with their monthly
+price.
+
+- **Free PostgreSQL** (`postgres-free`): 0.25 vCPU, 1 GB RAM and 1 GB of storage. It sleeps after 5
+  minutes without queries, and the next query wakes it in under a second, so it suits staging and
+  small apps. It works on every plan, Free included, up to 3 per organization, and the deploy creates
+  it straight away.
+- **Paid sizes** need a paid plan and never sleep. The deploy waits until someone approves them on
+  its build page: the CLI prints the link and carries on once they are approved. A deploy nobody
+  approves within 30 minutes fails, and can just be run again.
+
+An existing database keeps its size; changing it isn't supported yet. Deleting one is done in the
+dashboard.
 
 ## Lifecycle
 

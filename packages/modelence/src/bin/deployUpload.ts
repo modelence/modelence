@@ -16,46 +16,37 @@ export interface StartedDeploy {
   buildId: string | null;
 }
 
-export async function runDeploy({
-  session,
-  target,
-  kind,
-  archivePath,
-  spec,
-  checkEnv,
-  rebuildAll,
-  revision,
-}: {
+interface UploadUrl {
+  uploadUrl: string;
+  bundleName: string;
+  appAlias: string;
+  envAlias: string;
+  environmentId: string;
+}
+
+interface UploadRequest {
   session: Session;
   target: CliTarget;
   kind: UploadKind;
-  archivePath: string;
-  // The project's modelence.config.json; required by Studio for source uploads.
-  spec?: AppSpec;
-  // Have Studio refuse the deploy before building while a required declared
-  // variable has no value (CI deploys, which skip the browser picker).
-  checkEnv: boolean;
-  /*
-    Have Studio build and roll out every service of a multi-service app,
-    including the ones it would keep because nothing they are built from
-    changed. A Studio from before that ignores it.
-  */
-  rebuildAll: boolean;
-  revision: SourceRevision;
-}): Promise<StartedDeploy> {
-  const { host, token } = session;
-  const requestUpload = () =>
-    studioRequest<{
-      uploadUrl: string;
-      bundleName: string;
-      appAlias: string;
-      envAlias: string;
-      environmentId: string;
-    }>(host, '/api/upload-bundle', { method: 'POST', token, body: { ...target, kind } });
+}
 
-  // The first call also resolves an alias target to its environment, so it
-  // has to happen before the wait.
-  let upload = await requestUpload();
+function requestUploadUrl({ session, target, kind }: UploadRequest): Promise<UploadUrl> {
+  return studioRequest<UploadUrl>(session.host, '/api/upload-bundle', {
+    method: 'POST',
+    token: session.token,
+    body: { ...target, kind },
+  });
+}
+
+/*
+  Before anything is built: Studio checks the login for changes to this
+  target (it answers 401 for one that expired, was revoked, or can't change
+  the environment) and resolves an alias target to its environment, which
+  may not exist. It only signs a URL, so asking early creates nothing, and
+  a refused login costs no build.
+*/
+export async function prepareUpload(request: UploadRequest): Promise<string> {
+  const upload = await requestUploadUrl(request);
   /*
     Studio versions before source deploys answer without the environment
     id, ignore `kind` and `spec`, and would build the upload as a prebuilt
@@ -67,12 +58,44 @@ export async function runDeploy({
         'Try again later, or deploy with modelence@0.25.'
     );
   }
+  return upload.environmentId;
+}
 
-  // Provisioning can take minutes, which is long enough for the signed URL
-  // to expire before the upload starts, so it is signed again afterwards.
-  if (await waitForEnvironmentReady(host, token, upload.environmentId)) {
-    upload = await requestUpload();
-  }
+export async function runDeploy({
+  session,
+  target,
+  kind,
+  environmentId,
+  archivePath,
+  spec,
+  checkEnv,
+  rebuildAll,
+  sizes,
+  revision,
+}: UploadRequest & {
+  // From prepareUpload.
+  environmentId: string;
+  archivePath: string;
+  // The project's modelence.config.json; required by Studio for source uploads.
+  spec?: AppSpec;
+  // Have Studio refuse the deploy before building while a required declared
+  // variable has no value.
+  checkEnv: boolean;
+  /*
+    Have Studio build and roll out every service of a multi-service app,
+    including the ones it would keep because nothing they are built from
+    changed. A Studio from before that ignores it.
+  */
+  rebuildAll: boolean;
+  // The size of each database or cache the deploy adds, by name (--size).
+  sizes?: Record<string, string>;
+  revision: SourceRevision;
+}): Promise<StartedDeploy> {
+  const { host, token } = session;
+  await waitForEnvironmentReady(host, token, environmentId);
+  // Signed now: the URL from prepareUpload lasts minutes, less than a long
+  // build plus provisioning.
+  const upload = await requestUploadUrl({ session, target, kind });
 
   console.log(`Uploading to ${upload.appAlias}/${upload.envAlias}...`);
   const archive = await openAsBlob(archivePath, { type: 'application/zip' });
@@ -106,6 +129,7 @@ export async function runDeploy({
       spec,
       ...(checkEnv ? { checkEnv } : {}),
       ...(rebuildAll ? { rebuildAll } : {}),
+      ...(sizes ? { sizes } : {}),
       ...revision,
     },
   });

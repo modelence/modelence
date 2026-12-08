@@ -94,17 +94,16 @@ A database, cache or telemetry endpoint that a deploy creates in the environment
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `type` | `"postgres"` \| `"redis"` \| `"telemetry"` | required | `"postgres"` is a PostgreSQL database, `"redis"` a Redis cache, `"telemetry"` the environment's OpenTelemetry endpoint. |
-| `plan` | string | none | Deprecated. The size to create a database or cache with, such as `postgres-free`, `postgres-hobby`, `postgres-1gb` or `redis-250mb`. When set, the deploy that creates it uses this size without asking, so it also works from CI. Read only when the resource is created. Telemetry takes no `plan`. |
 
-The file doesn't set the size of a database or cache. `modelence deploy` asks for it in the browser,
-on the deploy that creates it, so staging can use a free database and production a bigger one from
-the same file. A deploy from CI can't ask, so it fails with a link: pick the size there, then deploy
-again. The picker shows the monthly price of each size.
+The file doesn't set the size of a database or cache. It is picked with `--size` on the deploy that
+adds it, so staging can use a free database and production a bigger one from the same file:
 
-Every plan, Free included, can create free PostgreSQL databases (up to 3 per organization). Other
-PostgreSQL sizes and Redis need a paid plan. The free and hobby sizes sleep after 5 minutes without
-queries, and the next query wakes them in under a second. Past their monthly active hours they stop
-until the next month. See [Databases](/cloud/databases#sizes).
+```bash
+npx modelence@latest deploy --env staging --size main-db=postgres-free
+```
+
+A deploy that adds one without `--size` fails and lists the sizes with their monthly price. A free
+size goes straight through; a paid one waits for approval. See [Databases](/cloud/databases#sizes).
 
 Telemetry needs a plan with monitoring (Pro and up). It gives the environment a private OpenTelemetry
 endpoint for the app's traces and metrics, kept for 30 days

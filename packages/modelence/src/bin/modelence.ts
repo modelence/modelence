@@ -7,11 +7,13 @@ import { dirname, join } from 'path';
 import { setup } from './setup';
 import { build } from './build';
 import { deploy } from './deploy';
+import { exitWithError } from './actionRequired';
 import { dev } from './dev';
 import { start } from './start';
 import { logout } from './logout';
 import { init } from './init';
 import { verify } from './verify';
+import { registerEnvironmentCommands } from './environmentCommands';
 import { loadEnv } from './config';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -47,10 +49,10 @@ program
 program
   .command('deploy')
   .description(
-    'Deploy the project described by modelence.config.json to Modelence Cloud (picks the target in the browser; in CI from --app/--env or the saved target)'
+    'Deploy the project described by modelence.config.json to a Modelence Cloud environment'
   )
-  .option('-a, --app <app>', 'Application alias (preselected in the browser; the target in CI)')
-  .option('-e, --env <env>', 'Environment alias (preselected in the browser; the target in CI)')
+  .option('-a, --app <app>', 'Application alias (default: the app in .modelence/project.json)')
+  .option('-e, --env <env>', 'Environment alias (a new project without one deploys to production)')
   .option('-h, --host <host>', 'Modelence host')
   .option(
     '--prebuilt',
@@ -58,20 +60,44 @@ program
   )
   .option(
     '--skip-env-check',
-    'In CI, deploy even when variables modelence.config.json requires have no value'
+    'Deploy even when variables modelence.config.json requires have no value'
+  )
+  .option(
+    '--size <name=size>',
+    'The size of a database or cache this deploy adds, e.g. main-db=postgres-free (repeatable)',
+    (value: string, previous: string[] = []) => [...previous, value]
   )
   .option(
     '--rebuild-all',
     'Rebuild and restart every service, including those unchanged since the last deploy'
   )
-  // Nothing asks for confirmation any more; still accepted so scripts keep working.
+  // Declared before --no-wait, so leaving both out keeps it undefined (deploy.ts decides).
+  .option(
+    '--wait',
+    "Follow the build until the app is live (the default, except in an agent's shell)"
+  )
+  .option('--no-wait', 'Print the deployment link and the commands that check on it, then exit')
+  .option(
+    '--confirm',
+    "The user confirmed the app and environment this deploy goes to (required in an agent's shell)"
+  )
+  /*
+    Released CLIs accepted it and asked nothing, so scripts may pass it; it
+    is still accepted, but confirms nothing. Agents add -y by habit, so it
+    would confirm a deploy before the user has seen anything.
+  */
   .addOption(new Option('-y, --yes').hideHelp())
+  .addHelpText(
+    'after',
+    '\nAI agents: before running a deploy, tell the user the app and environment it goes to, ' +
+      'and what the deploy changes there. Never pick the environment yourself. ' +
+      'Pass --confirm only once they confirm.'
+  )
   .action(async (options) => {
     try {
       await deploy(options);
     } catch (error) {
-      console.error(`Deploy failed: ${error instanceof Error ? error.message : String(error)}`);
-      process.exit(1);
+      exitWithError('Deploy', error, console.error);
     }
   });
 
@@ -108,10 +134,12 @@ program
     }
   });
 
+registerEnvironmentCommands(program);
+
 program
   .command('logout')
-  .description('Forget the saved Modelence Cloud login')
-  .option('-h, --host <host>', 'Only forget the login for this host')
+  .description('Sign out: revoke and forget the saved Modelence Cloud logins')
+  .option('-h, --host <host>', 'Only the logins for this host')
   .action(async (options) => {
     await logout(options);
   });

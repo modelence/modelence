@@ -384,7 +384,7 @@ describe('plan formatting', () => {
       formatAppSpec({
         resources: {
           api: { type: 'service', start: { commands: ['node server.js'] } },
-          'main-db': { type: 'postgres', plan: 'postgres-1gb' },
+          'main-db': { type: 'postgres' },
           cache: { type: 'redis' },
           telemetry: { type: 'telemetry' },
         },
@@ -401,7 +401,7 @@ describe('plan formatting', () => {
       '  image:   default (node-22-slim)',
       '  build:   default (npm install)',
       '  start:   node server.js',
-      '  db:      main-db (postgres, postgres-1gb)',
+      '  db:      main-db (postgres)',
       '  db:      cache (redis)',
       '  telemetry: telemetry',
       '  env:     DATABASE_URL (main-db.url)',

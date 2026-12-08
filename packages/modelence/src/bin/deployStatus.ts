@@ -19,6 +19,8 @@ interface DeployStatus {
   // On a failure: declared variables still without a value, and where to set them.
   missingEnvVars?: string[];
   configUrl?: string;
+  // While the deploy waits for someone to approve its paid databases: the build page.
+  approvalUrl?: string;
 }
 
 // An environment created moments ago in the browser is still provisioning
@@ -69,7 +71,7 @@ export async function followDeploy(
   environmentId: string,
   buildId: string
 ) {
-  const deadline = Date.now() + POLL_TIMEOUT_MS;
+  let deadline = Date.now() + POLL_TIMEOUT_MS;
   let lastStatus = '';
   let lastMessage = '';
   let logCursor: string | null = null;
@@ -101,6 +103,17 @@ export async function followDeploy(
     logCursor = status.logCursor ?? logCursor;
 
     if (status.status !== lastStatus) {
+      // Waiting for approval doesn't count toward the build's time; Studio
+      // fails a deploy nobody approves.
+      if (lastStatus === 'approval-pending') {
+        deadline = Date.now() + POLL_TIMEOUT_MS;
+      }
+      if (status.status === 'approval-pending') {
+        console.log(
+          `This deploy adds paid databases. Approve them at ${status.approvalUrl ?? 'the dashboard'}`
+        );
+        console.log('Waiting for approval...');
+      }
       lastStatus = status.status;
       const message = describeStatus(status);
       // Two statuses can share a message (deploy-pending and deploying).
@@ -114,6 +127,15 @@ export async function followDeploy(
       if (status.siteUrl) {
         console.log(`Live at ${status.siteUrl}`);
       }
+      return;
+    }
+    // Never built: nobody approved its databases in time, or Studio refused it.
+    if (status.status === 'upload-failed') {
+      console.error('The deploy did not start.');
+      for (const error of status.errors) {
+        console.error(`  ${error}`);
+      }
+      process.exitCode = 1;
       return;
     }
     if (status.status === 'build-failed' || status.status === 'deploy-failed') {
@@ -141,6 +163,9 @@ export async function followDeploy(
     }
 
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+    if (status.status === 'approval-pending') {
+      deadline = Math.max(deadline, Date.now() + POLL_TIMEOUT_MS);
+    }
   }
 
   console.error('Timed out waiting for the deployment; check the dashboard for its status.');

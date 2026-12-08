@@ -1,8 +1,13 @@
 import { promises as fs } from 'fs';
 import { join } from 'path';
 import { parse as parseDotenv } from 'dotenv';
-import { readCachedToken, writeCachedToken } from './authCache';
-import type { CliAuthTarget } from './auth';
+import {
+  loginAllows,
+  readLogin,
+  type AppRef,
+  type LoginAccess,
+  type LoginEnvironment,
+} from './authCache';
 import { DEFAULT_HOST, updateProject, withHostProject } from './project';
 import { StudioApiError } from './studioApi';
 
@@ -17,29 +22,45 @@ export function isUnauthorized(error: unknown): boolean {
   return error instanceof StudioApiError && error.status === 401;
 }
 
-export async function resolveToken(host: string): Promise<string | null> {
+export interface ResolvedLogin {
+  token: string;
+  // Absent for MODELENCE_TOKEN, whose app and environments only Studio knows.
+  appId?: string;
+  environments?: LoginEnvironment[];
+}
+
+/*
+  The token for a command on this app: MODELENCE_TOKEN (CI), else the saved
+  login for the app, with its app id (to record in the project) and what it
+  was approved for.
+*/
+export async function resolveLogin(host: string, app: AppRef): Promise<ResolvedLogin | null> {
   if (process.env.MODELENCE_TOKEN) {
-    return process.env.MODELENCE_TOKEN;
+    return { token: process.env.MODELENCE_TOKEN };
   }
-  return await readCachedToken(host);
+  if (!app.appId && !app.appAlias) {
+    return null;
+  }
+  const login = await readLogin(host, app);
+  return login
+    ? { token: login.token, appId: login.appId, environments: login.environments ?? [] }
+    : null;
 }
 
-export async function rememberToken(host: string, token: string, expiresAt?: string) {
-  if (!expiresAt) {
-    // Older Studio: the token lasts an hour, not worth caching.
-    return;
-  }
-  try {
-    await writeCachedToken(host, token, expiresAt);
-  } catch (error) {
-    console.warn('Could not save the login for next time:', error);
-  }
+/*
+  Whether the login can do this in the environment, as far as the CLI can
+  tell: a saved login lists what it was approved for, so one that doesn't
+  cover the environment signs in again before anything is built or sent.
+  MODELENCE_TOKEN lists nothing, and Studio decides.
+*/
+export function loginCovers(login: ResolvedLogin, envAlias: string, access: LoginAccess): boolean {
+  return !login.environments || loginAllows(login.environments, envAlias, access);
 }
 
-// Only the app: the environment is picked again on the next deploy.
-export async function rememberApp(target: CliAuthTarget, host: string) {
+// Only the app: the environment is named again on every command.
+export async function rememberApp(appId: string, host: string) {
   try {
-    await updateProject((project) => withHostProject(project, host, { appId: target.appId }));
+    await updateProject((project) => withHostProject(project, host, { appId }));
   } catch (error) {
     console.warn('Could not record the app in .modelence/project.json:', error);
   }
