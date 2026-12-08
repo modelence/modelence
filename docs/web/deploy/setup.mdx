@@ -350,7 +350,7 @@ Report the project as not compatible with Modelence Cloud, and say why, when:
 - **It keeps data on the local disk**: a SQLite file, or uploads written to a folder. Each deploy
   replaces the containers and loses those files. Suggest PostgreSQL or MongoDB for the data, and an
   external storage service for files.
-- **It needs more than 5 services.**
+- **It needs more than {{maxServices}} services.**
 
 A database hosted elsewhere is not a reason to report the project as not compatible. An app that
 connects over the network to Supabase, Neon, PlanetScale, a managed Redis or any other hosted
