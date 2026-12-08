@@ -1,0 +1,18 @@
+{
+  "uptimeTarget": "99.9%",
+  "maxServices": "5",
+  "maxPorts": "10",
+  "maxResources": "10",
+  "healthCheckIntervalSeconds": "5",
+  "healthCheckFailures": "10",
+  "healthCheckHttpTimeoutSeconds": "4",
+  "healthCheckGracePeriodDefault": "60",
+  "healthCheckGracePeriodMax": "300",
+  "stopTimeoutDefault": "30",
+  "stopTimeoutMin": "2",
+  "stopTimeoutMax": "120",
+  "requestsAfterSigtermSeconds": "10",
+  "drainSeconds": "10 to 15",
+  "backupInterval": "six hours",
+  "backupRetention": "12 months"
+}

@@ -29,7 +29,7 @@ its own. A service is built one of two ways:
   Use it for any language, or for a Node.js app that needs system packages. See
   [Dockerfile services](/deploy/dockerfile).
 
-An environment runs up to 5 services. More than one needs a paid plan. See
+An environment runs up to {{maxServices}} services. More than one needs a paid plan. See
 [Multiple services](/deploy/services).
 
 ### Keys of every service
@@ -40,11 +40,11 @@ An environment runs up to 5 services. More than one needs a paid plan. See
 | `root` | string | `"."` | Subdirectory that holds the service, relative to the project root (monorepos). For a Node.js service, commands run there and the whole repository is still copied. For a Dockerfile service, it is the build context: the build sees only the files under it. |
 | `start.commands` | string[] | see below | Commands that start the process, run in order; the last one must keep running. A Node.js service without `start` has no process: it serves only its `static` directories. A Dockerfile service without `start` runs its Dockerfile's `ENTRYPOINT` and `CMD`; with `start`, the commands replace them and run under `/bin/sh -c`. |
 | `dev.commands` | string[] | the package.json `dev` script in `root` | Commands `modelence dev` runs locally in `root`, in order, with the connected environment's variables; the last one must keep running. Never used by a deploy. |
-| `ports` | number[] | `[3000]` | The ports the process listens on, main port first, such as `[8000]` or `[15672, 5672]`. The container gets the main port as `PORT`, and the health check probes it. A Node.js service's main port is always `3000`, so it lists `3000` first, then any extra ports: `[3000, 9090]`. Up to 10. Which hostname goes to which port is set in the dashboard. See [Ports](/deploy/services#ports) and [Domains](/deploy/services#domains). |
+| `ports` | number[] | `[3000]` | The ports the process listens on, main port first, such as `[8000]` or `[15672, 5672]`. The container gets the main port as `PORT`, and the health check probes it. A Node.js service's main port is always `3000`, so it lists `3000` first, then any extra ports: `[3000, 9090]`. Up to {{maxPorts}}. Which hostname goes to which port is set in the dashboard. See [Ports](/deploy/services#ports) and [Domains](/deploy/services#domains). |
 | `watchPaths` | string[] | none: every deploy rebuilds the service | Files and folders, relative to the project root, whose changes rebuild the service, such as `["api", "shared", "package-lock.json"]`. 1 to 20 paths. See [What a deploy rebuilds](/deploy/services#what-a-deploy-rebuilds). |
 | `healthCheck` | object | `{ "type": "tcp" }` | How the platform decides a container is healthy. See [Health checks](#health-checks). |
 | `rollout` | `"overlap"` \| `"recreate"` | `"overlap"` | How a deploy replaces running containers. `"overlap"` starts the new ones and stops the old ones once the new ones are healthy, so both versions run for a while. `"recreate"` stops the old ones first, with a short gap, for a process that must never run twice, such as a bot that holds one connection. |
-| `stopTimeout` | number | `30` | Seconds a stopping container gets between `SIGTERM` and `SIGKILL`, 2 to 120. Requests can still reach it for about 10 seconds after `SIGTERM`, public and private alike: from callers that looked up its address just before, and over connections already open. To stop without dropping any, keep serving for 10 to 15 seconds after `SIGTERM`, then close open connections and exit. That needs a `stopTimeout` longer than the wait plus the time to close connections; the default of 30 is. With a lower one, the container is killed while it still serves. |
+| `stopTimeout` | number | `{{stopTimeoutDefault}}` | Seconds a stopping container gets between `SIGTERM` and `SIGKILL`, {{stopTimeoutMin}} to {{stopTimeoutMax}}. Requests can still reach it for about {{requestsAfterSigtermSeconds}} seconds after `SIGTERM`, public and private alike: from callers that looked up its address just before, and over connections already open. To stop without dropping any, keep serving for {{drainSeconds}} seconds after `SIGTERM`, then close open connections and exit. That needs a `stopTimeout` longer than the wait plus the time to close connections; the default of {{stopTimeoutDefault}} is. With a lower one, the container is killed while it still serves. |
 
 ### Keys of a Node.js service
 
@@ -65,17 +65,17 @@ receives traffic.
 
 ### Health checks
 
-A container is checked every 5 seconds. 10 failures in a row replace it, and a deploy whose new
+A container is checked every {{healthCheckIntervalSeconds}} seconds. {{healthCheckFailures}} failures in a row replace it, and a deploy whose new
 containers never become healthy rolls the service back.
 
 | Value | Healthy when |
 | --- | --- |
 | `{ "type": "tcp" }` | Something accepts connections on the service's main port. The default. |
-| `{ "type": "http", "path": "/health" }` | `GET` on the path answers with a 2xx status within 4 seconds. Redirects are followed, so point `path` at an endpoint that answers 2xx itself. The request goes to the main port and carries the `Host` that real traffic carries and `X-Forwarded-Proto: https`. |
+| `{ "type": "http", "path": "/health" }` | `GET` on the path answers with a 2xx status within {{healthCheckHttpTimeoutSeconds}} seconds. Redirects are followed, so point `path` at an endpoint that answers 2xx itself. The request goes to the main port and carries the `Host` that real traffic carries and `X-Forwarded-Proto: https`. |
 | `{ "type": "none" }` | The container is running. For a process that listens on no port, such as a queue worker. |
 
 `tcp` and `http` take `gracePeriod`: the seconds after a container starts during which failed checks
-don't count, 0 to 300, default 60. Raise it for an app that loads a model or warms a cache before it
+don't count, 0 to {{healthCheckGracePeriodMax}}, default {{healthCheckGracePeriodDefault}}. Raise it for an app that loads a model or warms a cache before it
 listens.
 
 The check connects from outside the container, so the process must listen on `0.0.0.0`, not only on
@@ -111,7 +111,7 @@ works in every environment:
   when it is no longer needed; a database or cache is billed until then.
 - Renaming a resource creates a new, empty one. The old one stays until it is deleted.
 
-An environment can have up to 10 managed resources, telemetry included, and at most one of them can
+An environment can have up to {{maxResources}} managed resources, telemetry included, and at most one of them can
 be telemetry.
 
 ## Platform resources
