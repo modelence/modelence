@@ -4,28 +4,28 @@ description: 'Failovers and deploys'
 icon: 'wave-pulse'
 ---
 
-Modelence Cloud operates production services to a 99.9% uptime target. Real-time and historical
+Modelence operates production services to a {{uptimeTarget}} uptime target. Real-time and historical
 availability, and any ongoing incidents, are published at
 [status.modelence.com](https://status.modelence.com).
 
 ## Containers
 
 An environment's service runs as one or more containers on AWS Fargate, spread across two
-availability zones in the environment's [region](/cloud/regions). Each container is checked every 30
-seconds to confirm the app still accepts connections on its `PORT`, and a container that fails three
-checks in a row is replaced.
+availability zones in the environment's [region](/cloud/regions). Each container is checked every
+{{healthCheckIntervalSeconds}} seconds, by default by connecting to its main port, and a container that fails
+{{healthCheckFailures}} checks in a row is replaced. A service can switch to an HTTP check or turn checks off, see
+[Health checks](/deploy/config#health-checks).
 
-Deploys and container replacements never take the app down: a new container is always started and
-checked before the one it replaces is stopped. To also keep serving through an app crash or the loss
-of a whole availability zone, run two or more containers, so the others handle traffic while one is
-replaced. Each container is billed separately.
+To keep serving through an app crash or the loss of a whole availability zone, run two or more
+containers, so the others handle traffic while one is replaced. Each container is billed separately.
 
 ## Deploys
 
-A deploy starts the new version's containers next to the running ones, and the old containers are
-stopped only once the new ones are up and passing checks. If the new version keeps crashing, the
-deploy is rolled back automatically and the previous version keeps serving, so a broken build never
-replaces a working one.
+By default a deploy starts the new version's containers next to the running ones, and the old
+containers are stopped only once the new ones are up and passing checks, so a deploy doesn't take the
+app down. A service set to [`"rollout": "recreate"`](/deploy/config#keys-of-every-service) stops its
+old containers first, for a process that must never run twice, so it has a short gap on each deploy.
+If the new version keeps crashing, the deploy is rolled back to the previous version automatically.
 
 ## Databases
 
@@ -34,4 +34,4 @@ the machine serving a database fails, the database is brought back on a healthy 
 which takes from a few seconds to a few minutes depending on the database, and most database clients
 reconnect on their own once it's back.
 
-Production databases are also [backed up](/cloud/backups) at least every six hours.
+Production databases are also [backed up](/cloud/backups) at least every {{backupInterval}}.
