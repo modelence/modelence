@@ -2049,7 +2049,7 @@ describe('app/server method endpoint', () => {
   };
 
   test('handles zod 3 errors with validation messages', async () => {
-    const { z } = await import('zod');
+    const { z } = await import('zod/v3');
     const schema = z
       .object({ email: z.string().email(), age: z.number().positive() })
       .refine(() => false, { message: 'Form invalid' });

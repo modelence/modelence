@@ -1,5 +1,6 @@
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
+import { z as z3 } from 'zod/v3';
 import { schema } from './types';
 
 describe('data/types', () => {
@@ -171,6 +172,29 @@ describe('data/types', () => {
         username: 'bob',
         bio: 'Hello',
       });
+    });
+  });
+
+  describe("schema.infer with an app's zod 3 fields", () => {
+    test('infers zod 3 fields like zod 4 ones', () => {
+      const definition = {
+        title: schema.string(),
+        status: z3.enum(['open', 'done']).default('open'),
+        tags: z3.array(z3.string()).optional(),
+        meta: { priority: z3.number(), note: schema.string().optional() },
+      };
+      type Doc = schema.infer<typeof definition>;
+
+      expectTypeOf<Doc['status']>().toEqualTypeOf<'open' | 'done'>();
+      expectTypeOf<Doc['tags']>().toEqualTypeOf<string[] | undefined>();
+      expectTypeOf<Doc['meta']['priority']>().toEqualTypeOf<number>();
+      // .optional() makes an optional key, .default() a required one.
+      expectTypeOf<{
+        title: string;
+        status: 'open';
+        meta: { priority: number };
+      }>().toMatchTypeOf<Doc>();
+      expectTypeOf<{ title: string; meta: { priority: number } }>().not.toMatchTypeOf<Doc>();
     });
   });
 });

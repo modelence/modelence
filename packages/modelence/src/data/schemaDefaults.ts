@@ -1,104 +1,54 @@
 import { Document } from 'mongodb';
-import { z } from 'zod';
-
-type ZodDefWithTypeName = {
-  typeName: string;
-};
-
-type ZodWrapperDef = ZodDefWithTypeName & {
-  innerType?: z.ZodType;
-  schema?: z.ZodType;
-  type?: z.ZodType;
-  out?: z.ZodType;
-};
-
-type ZodDefaultDef = ZodWrapperDef & {
-  defaultValue: () => unknown;
-};
-
-type ZodObjectDef = ZodDefWithTypeName & {
-  shape: () => Record<string, z.ZodType>;
-};
-
-type ZodArrayDef = ZodDefWithTypeName & {
-  type: z.ZodType;
-};
+import { isZodSchema, readZodSchema, ZodNode, ZodSchemaLike } from './zodIntrospection';
 
 const isDocumentRecord = (value: unknown): value is Document =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const isZodType = (value: unknown): value is z.ZodType =>
-  isDocumentRecord(value) && '_def' in value;
-
-const getZodDef = (zodType: z.ZodType): ZodDefWithTypeName => zodType._def as ZodDefWithTypeName;
-
-const getWrappedZodType = (zodType: z.ZodType): z.ZodType | undefined => {
-  const def = getZodDef(zodType) as ZodWrapperDef;
-
-  if (
-    def.typeName === 'ZodOptional' ||
-    def.typeName === 'ZodNullable' ||
-    def.typeName === 'ZodDefault' ||
-    def.typeName === 'ZodCatch' ||
-    def.typeName === 'ZodReadonly'
-  ) {
-    return def.innerType;
+// The schema a wrapper (optional, nullable, a default, catch, readonly, ...)
+// stores its value as, or undefined when the node wraps nothing.
+const getInnerSchema = (node: ZodNode): ZodSchemaLike | undefined => {
+  if (node.kind === 'optional' || node.kind === 'default' || node.kind === 'wrapper') {
+    return node.inner;
   }
-
-  if (def.typeName === 'ZodEffects') {
-    return def.schema;
-  }
-
-  if (def.typeName === 'ZodBranded') {
-    return def.type;
-  }
-
-  if (def.typeName === 'ZodPipeline') {
-    return def.out;
-  }
-
   return undefined;
 };
 
-const getZodDefaultValue = (zodType: z.ZodType): { hasDefault: boolean; value?: unknown } => {
-  const def = getZodDef(zodType);
+const getZodDefaultValue = (zodType: ZodSchemaLike): { hasDefault: boolean; value?: unknown } => {
+  const node = readZodSchema(zodType);
 
-  if (def.typeName === 'ZodDefault') {
-    return {
-      hasDefault: true,
-      value: (def as ZodDefaultDef).defaultValue(),
-    };
+  if (node.kind === 'default') {
+    return { hasDefault: true, value: node.getDefault() };
   }
 
-  const wrappedType = getWrappedZodType(zodType);
-  if (wrappedType) {
-    return getZodDefaultValue(wrappedType);
+  const inner = getInnerSchema(node);
+  if (inner) {
+    return getZodDefaultValue(inner);
   }
 
   return { hasDefault: false };
 };
 
-const applyDefaultsToZodValue = (zodType: z.ZodType, value: unknown): unknown => {
-  const def = getZodDef(zodType);
+const applyDefaultsToZodValue = (zodType: ZodSchemaLike, value: unknown): unknown => {
+  const node = readZodSchema(zodType);
 
-  if (def.typeName === 'ZodObject' && isDocumentRecord(value)) {
-    return applyDefaultsToModelSchema((def as ZodObjectDef).shape(), value);
+  if (node.kind === 'object' && isDocumentRecord(value)) {
+    return applyDefaultsToModelSchema(node.shape, value);
   }
 
-  if (def.typeName === 'ZodArray' && Array.isArray(value)) {
-    return value.map((item) => applyDefaultsToZodValue((def as ZodArrayDef).type, item));
+  if (node.kind === 'array' && Array.isArray(value)) {
+    return value.map((item) => applyDefaultsToZodValue(node.element, item));
   }
 
-  const wrappedType = getWrappedZodType(zodType);
-  if (wrappedType) {
-    return applyDefaultsToZodValue(wrappedType, value);
+  const inner = getInnerSchema(node);
+  if (inner) {
+    return applyDefaultsToZodValue(inner, value);
   }
 
   return value;
 };
 
 const applyDefaultsToSchemaDefinition = (schemaDefinition: unknown, value: unknown): unknown => {
-  if (isZodType(schemaDefinition)) {
+  if (isZodSchema(schemaDefinition)) {
     return applyDefaultsToZodValue(schemaDefinition, value);
   }
 
@@ -129,7 +79,7 @@ export const applyDefaultsToModelSchema = (
     const currentValue = result[key];
 
     if (currentValue === undefined) {
-      if (isZodType(schemaDefinition)) {
+      if (isZodSchema(schemaDefinition)) {
         const defaultValue = getZodDefaultValue(schemaDefinition);
         if (defaultValue.hasDefault) {
           result[key] = applyDefaultsToSchemaDefinition(schemaDefinition, defaultValue.value);

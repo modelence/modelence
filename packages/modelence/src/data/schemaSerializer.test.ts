@@ -1,8 +1,22 @@
 import { describe, expect, test } from 'vitest';
-import { z } from 'zod';
+import { ObjectId } from 'mongodb';
+import { z as z4 } from 'zod';
+import { z as z3 } from 'zod/v3';
 import { serializeModelSchema } from './schemaSerializer';
+import { schema as modelenceSchema } from './types';
 
-describe('data/schemaSerializer', () => {
+/*
+  Modelence builds schemas with zod 4, and an app can hand a Store schemas
+  from its own zod 3, so every case runs against both and must serialize the
+  same: Cloud's data viewer reads the result. The zod 3 namespace is typed as
+  zod 4's so one test body serves both; at runtime each builds its own kind.
+*/
+const zodVersions = [
+  ['zod 3', z3 as unknown as typeof z4, 3],
+  ['zod 4', z4, 4],
+] as const;
+
+describe.each(zodVersions)('data/schemaSerializer (%s)', (_label, z, version) => {
   describe('serializeModelSchema - primitive types', () => {
     test('serializes string schema', () => {
       const schema = {
@@ -474,10 +488,13 @@ describe('data/schemaSerializer', () => {
     });
 
     test('serializes custom type with unknown typeName', () => {
-      // Create a custom zod type with a custom typeName
+      // A schema kind this file doesn't know is passed on by its name.
       const customSchema = z.string();
-      // Modify the _def to have a custom typeName
-      (customSchema._def as { typeName: string }).typeName = 'ZodCustomType';
+      if (version === 3) {
+        (customSchema._def as unknown as { typeName: string }).typeName = 'ZodCustomType';
+      } else {
+        (customSchema._zod.def as unknown as { type: string }).type = 'customType';
+      }
 
       const schema = {
         customField: customSchema,
@@ -776,6 +793,64 @@ describe('data/schemaSerializer', () => {
         defaultThenOptional: { type: 'string', optional: true },
         nullableThenDefault: { type: 'number', optional: true },
       });
+    });
+  });
+
+  describe('serializeModelSchema - wrappers and markers', () => {
+    test('serializes a described instanceof as its description', () => {
+      const result = serializeModelSchema({
+        owner: z.instanceof(ObjectId).describe('UserId'),
+      });
+
+      expect(result).toEqual({ owner: { type: 'custom', typeName: 'UserId' } });
+    });
+
+    test('serializes catch, readonly, brand and pipe as the value they store', () => {
+      const result = serializeModelSchema({
+        caught: z.string().catch('x'),
+        frozen: z.array(z.number()).readonly(),
+        branded: z.string().brand('Slug'),
+        piped: z.string().pipe(z.string().min(1)),
+      });
+
+      expect(result).toEqual({
+        caught: { type: 'string' },
+        frozen: { type: 'array', items: { type: 'number' } },
+        branded: { type: 'string' },
+        piped: { type: 'string' },
+      });
+    });
+
+    test('passes other kinds on by name', () => {
+      const result = serializeModelSchema({
+        record: z.record(z.string(), z.number()),
+        literal: z.literal('a'),
+      });
+
+      expect(result).toEqual({
+        record: { type: 'custom', typeName: 'ZodRecord' },
+        literal: { type: 'custom', typeName: 'ZodLiteral' },
+      });
+    });
+  });
+});
+
+describe('data/schemaSerializer (mixed)', () => {
+  test("serializes Modelence's schema helpers and an app's zod 3 fields together", () => {
+    const result = serializeModelSchema({
+      title: modelenceSchema.string(),
+      owner: modelenceSchema.userId(),
+      ref: modelenceSchema.ref('todos'),
+      tags: z3.array(z3.string()).optional(),
+      nested: { count: z3.number(), done: modelenceSchema.boolean() },
+    });
+
+    expect(result).toEqual({
+      title: { type: 'string' },
+      owner: { type: 'custom', typeName: 'UserId' },
+      ref: { type: 'custom', typeName: 'Ref' },
+      tags: { type: 'array', items: { type: 'string' }, optional: true },
+      nested: { count: { type: 'number' }, done: { type: 'boolean' } },
     });
   });
 });
