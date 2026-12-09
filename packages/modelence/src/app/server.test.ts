@@ -1523,11 +1523,13 @@ describe('app/server startServer', () => {
 
     // CORS and the forged-request guards sit between the path and the handler:
     // the API surface opts in per-route, rather than being applied globally.
+    // The JSON parser comes last, so a refused request is never read.
     expect(mockApp.post).toHaveBeenCalledWith(
       '/api/_internal/method/:methodName(*)',
       expect.any(Function),
       expect.any(Function),
       expect.any(Function),
+      'json-middleware',
       expect.any(Function)
     );
   });
@@ -1568,7 +1570,24 @@ describe('app/server startServer', () => {
       };
     }
 
+    // A pass-through JSON parser that remembers its limit, so a test can tell
+    // whether a route read the body and with which limit.
+    type TaggedParser = MiddlewareFn & { limit?: string | number };
+    function taggedParser(options?: { limit?: string | number }): TaggedParser {
+      const parser = vi.fn((_req: unknown, _res: unknown, next: () => void) => next()) as unknown;
+      return Object.assign(parser as MiddlewareFn, { limit: options?.limit });
+    }
+
+    function routeParser(path: string): TaggedParser | undefined {
+      const call = mockApp.post.mock.calls.find(([p]) => p === path);
+      return call?.find(
+        (entry: unknown): entry is TaggedParser =>
+          typeof entry === 'function' && 'limit' in entry && entry.limit !== undefined
+      );
+    }
+
     beforeEach(async () => {
+      mockExpressJson.mockImplementation(taggedParser);
       await startServer(createMockServer(), { combinedModules: [], channels: [] });
     });
 
@@ -1609,6 +1628,52 @@ describe('app/server startServer', () => {
 
       expect(reached).toBe(true);
       expect(res.status).not.toHaveBeenCalled();
+    });
+
+    test.each(guardedRoutes)('%s answers 415 before reading the body', async (path) => {
+      const res = createMockRes();
+      await runRoute(
+        path,
+        postReq({ 'sec-fetch-site': 'same-origin' }, 'application/x-www-form-urlencoded'),
+        res
+      );
+
+      expect(res.status).toHaveBeenCalledWith(415);
+      expect(routeParser(path)).toBeDefined();
+      expect(routeParser(path)).not.toHaveBeenCalled();
+    });
+
+    test.each(guardedRoutes)('%s is registered before the global body parsers', (path) => {
+      // Express runs middleware in registration order: a global parser added
+      // first would read the whole body before the route could refuse it.
+      const routeIndex = mockApp.post.mock.calls.findIndex(([p]) => p === path);
+      const routeOrder = mockApp.post.mock.invocationCallOrder[routeIndex];
+      const globalParserOrders = mockApp.use.mock.calls
+        .map((args, i) => ({ args, order: mockApp.use.mock.invocationCallOrder[i] }))
+        .filter(
+          ({ args }) =>
+            args.length === 1 && args[0] === mockExpressUrlencoded.mock.results[0]?.value
+        )
+        .map(({ order }) => order);
+
+      expect(globalParserOrders.length).toBeGreaterThan(0);
+      for (const order of globalParserOrders) {
+        expect(routeOrder).toBeLessThan(order);
+      }
+    });
+
+    test('reads a method call with a 16mb limit by default', () => {
+      expect(routeParser('/api/_internal/method/:methodName(*)')?.limit).toBe('16mb');
+    });
+
+    test('reads a method call with security.methodBodyLimit when set', async () => {
+      vi.clearAllMocks();
+      mockExpressJson.mockImplementation(taggedParser);
+      mockGetSecurityConfig.mockReturnValue({ methodBodyLimit: '256kb' });
+
+      await startServer(createMockServer(), { combinedModules: [], channels: [] });
+
+      expect(routeParser('/api/_internal/method/:methodName(*)')?.limit).toBe('256kb');
     });
   });
 

@@ -27,6 +27,9 @@ import { getLocalSiteUrl } from '@/config/local';
 import { clearAuthTokenCookie, issueLinkNonce } from '@/auth/session';
 import { configureTrustedProxies, getClientIp, isTrustedProxyPeer } from './clientIp';
 
+// How much of a method call's JSON body is read when security.methodBodyLimit is unset.
+const DEFAULT_METHOD_BODY_LIMIT = '16mb';
+
 function getBodyParserMiddleware(config?: {
   json?: boolean | { limit?: string };
   urlencoded?: boolean | { limit?: string; extended?: boolean };
@@ -138,20 +141,16 @@ export async function startServer(
   // Register module routes first (with per-route body parser config)
   registerModuleRoutes(app, combinedModules, cors);
 
-  // Apply global body parsing for remaining routes
-  app.use(express.json({ limit: '16mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '16mb' }));
-
-  // Both OAuth routers register only under this prefix, so one mount covers
-  // every route they add, including the callbacks.
-  app.use('/api/_internal/auth', cors);
-  app.use(googleAuthRouter());
-  app.use(githubAuthRouter());
-
   // The routes below act as the user identified by the authToken cookie, so a
   // page on a sibling subdomain must not be able to trigger them with a plain
-  // form post (see requestGuards).
-  const cookieAuthGuards = [crossOriginProtection(), requireJsonBody()];
+  // form post (see requestGuards). They read their own JSON body, after the
+  // guards and before the global parsers further down, so a refused request
+  // is never read and a method call is read only up to methodBodyLimit.
+  const cookieAuthGuards = [
+    crossOriginProtection(),
+    requireJsonBody(),
+    express.json({ limit: getSecurityConfig().methodBodyLimit ?? DEFAULT_METHOD_BODY_LIMIT }),
+  ];
 
   // Browser OAuth linking: set httpOnly cookie so the authToken never travels in a URL.
   app.post(
@@ -214,6 +213,16 @@ export async function startServer(
       }
     }
   );
+
+  // Global body parsing for the routes registered from here on
+  app.use(express.json({ limit: '16mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '16mb' }));
+
+  // Both OAuth routers register only under this prefix, so one mount covers
+  // every route they add, including the callbacks.
+  app.use('/api/_internal/auth', cors);
+  app.use(googleAuthRouter());
+  app.use(githubAuthRouter());
 
   const httpServer = http.createServer(app);
 

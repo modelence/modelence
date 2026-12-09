@@ -55,6 +55,16 @@ import {
  *   },
  * });
  * ```
+ *
+ * @example
+ * ```typescript
+ * // No query or mutation takes large arguments: read at most 256 KB per call
+ * startApp({
+ *   security: {
+ *     methodBodyLimit: '256kb',
+ *   },
+ * });
+ * ```
  */
 export type SecurityConfig = {
   /**
@@ -207,9 +217,42 @@ export type SecurityConfig = {
    * ```
    */
   clientIpHeader?: string;
+
+  /**
+   * The largest JSON body a query or mutation call accepts, as a number of
+   * bytes or a size such as `'256kb'` or `'1mb'`. A larger call is refused
+   * with 413 before any method runs. Defaults to `'16mb'`.
+   *
+   * Lower it when no method takes large arguments: it bounds how much any
+   * caller can make the server read and parse per call. Custom routes set
+   * their own limits through their `body` option.
+   *
+   * @example
+   * ```typescript
+   * methodBodyLimit: '256kb'
+   * ```
+   */
+  methodBodyLimit?: string | number;
 };
 
 let securityConfig: SecurityConfig = Object.freeze({});
+
+// The forms Express's body parser (the `bytes` package) reads as written: a
+// whole number of bytes, or a size in kb, mb or gb, case-insensitive.
+const BODY_LIMIT_PATTERN = /^(\d+(?:\.\d+)?) *(kb|mb|gb)?$/i;
+
+function normalizeMethodBodyLimit(limit: string | number): string | number {
+  const isValidNumber = typeof limit === 'number' && Number.isInteger(limit) && limit > 0;
+  const match = typeof limit === 'string' ? BODY_LIMIT_PATTERN.exec(limit.trim()) : null;
+  const isValidString = match !== null && Number(match[1]) > 0;
+  if (!isValidNumber && !isValidString) {
+    throw new Error(
+      `Invalid security.methodBodyLimit ${JSON.stringify(limit)}: expected a positive whole ` +
+        "number of bytes or a size such as '256kb' or '1mb'."
+    );
+  }
+  return limit;
+}
 
 /**
  * Canonicalizes a configured origin into the form browsers actually send in the
@@ -314,7 +357,8 @@ function normalizeAllowedOrigins(allowedOrigins: string[]): string[] {
 }
 
 export function setSecurityConfig(newSecurityConfig: SecurityConfig) {
-  const { allowedOrigins, scriptSrc, hsts, referrerPolicy, noSniff } = newSecurityConfig;
+  const { allowedOrigins, scriptSrc, hsts, referrerPolicy, noSniff, methodBodyLimit } =
+    newSecurityConfig;
   const validated: SecurityConfig = {
     ...newSecurityConfig,
     ...(allowedOrigins && { allowedOrigins: normalizeAllowedOrigins(allowedOrigins) }),
@@ -324,6 +368,9 @@ export function setSecurityConfig(newSecurityConfig: SecurityConfig) {
       referrerPolicy: normalizeReferrerPolicy(referrerPolicy),
     }),
     ...(noSniff !== undefined && { noSniff: normalizeNoSniff(noSniff) }),
+    ...(methodBodyLimit !== undefined && {
+      methodBodyLimit: normalizeMethodBodyLimit(methodBodyLimit),
+    }),
   };
   securityConfig = Object.freeze(Object.assign({}, securityConfig, validated));
 }
