@@ -977,7 +977,7 @@ describe('app/server startServer', () => {
     expect(mockApp.set).toHaveBeenCalledWith('trust proxy', ['loopback']);
   });
 
-  test('does not warn at startup in production when clientIpHeader and trustedProxies are unset', async () => {
+  test('warns at startup in production when clientIpHeader and trustedProxies are unset', async () => {
     process.env.NODE_ENV = 'production';
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const mockServer = createMockServer();
@@ -989,7 +989,9 @@ describe('app/server startServer', () => {
       });
 
       expect(mockApp.set).toHaveBeenCalledWith('trust proxy', true);
-      expect(warnSpy).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Running in production without security.trustedProxies')
+      );
     } finally {
       warnSpy.mockRestore();
     }

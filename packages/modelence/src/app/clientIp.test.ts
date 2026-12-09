@@ -46,7 +46,7 @@ describe('app/clientIp', () => {
   }
 
   describe('configureTrustedProxies', () => {
-    test('does not warn in production when clientIpHeader and trustedProxies are both unset', () => {
+    test('warns in production when clientIpHeader and trustedProxies are both unset', () => {
       process.env.NODE_ENV = 'production';
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const { app } = createMockApp();
@@ -54,10 +54,15 @@ describe('app/clientIp', () => {
       configureTrustedProxies(app);
 
       expect(app.set).toHaveBeenCalledWith('trust proxy', true);
-      expect(warnSpy).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const warning = warnSpy.mock.calls[0][0] as string;
+      expect(warning).toContain('security.trustedProxies');
+      expect(warning).toContain('MODELENCE_TRUSTED_PROXIES');
+      expect(warning).toContain('X-Forwarded-For');
+      expect(warning).toMatch(/rate limits/i);
     });
 
-    test('does not warn in production when MODELENCE_TRUSTED_PROXIES is blank and clientIpHeader is unset', () => {
+    test('warns in production when MODELENCE_TRUSTED_PROXIES is blank and clientIpHeader is unset', () => {
       process.env.NODE_ENV = 'production';
       process.env.MODELENCE_TRUSTED_PROXIES = '   ';
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -66,7 +71,8 @@ describe('app/clientIp', () => {
       configureTrustedProxies(app);
 
       expect(app.set).toHaveBeenCalledWith('trust proxy', true);
-      expect(warnSpy).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0][0]).toContain('MODELENCE_TRUSTED_PROXIES');
     });
 
     test('does not warn outside production when clientIpHeader and trustedProxies are both unset', () => {
