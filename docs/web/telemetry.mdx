@@ -4,11 +4,11 @@ description: 'Logging and monitoring your Modelence application'
 icon: 'chart-line'
 ---
 
-Modelence includes built-in telemetry and logging functionality to help you monitor and debug your application. This guide covers the logging functions and environment variables you can use to control telemetry behavior.
+Modelence includes logging functions to help you monitor and debug your application. They write to stdout and stderr, which Modelence Cloud shows on your environment's Logs page. Cloud also records every request to your app on its own, without anything in your code.
 
 ## Logging Functions
 
-Modelence provides three logging functions for different severity levels. These functions automatically integrate with your telemetry provider when enabled, while also supporting console output for local development.
+Modelence provides three logging functions for different severity levels. `MODELENCE_LOG_LEVEL` decides which of them print.
 
 ### logDebug
 
@@ -23,9 +23,7 @@ logDebug('Processing user request', {
 });
 ```
 
-**When it logs:**
-- To telemetry provider: Always (when telemetry is enabled)
-- To console: Only when `MODELENCE_LOG_LEVEL=debug`
+**When it logs:** only when `MODELENCE_LOG_LEVEL=debug`
 
 ### logInfo
 
@@ -40,9 +38,7 @@ logInfo('User authenticated successfully', {
 });
 ```
 
-**When it logs:**
-- To telemetry provider: Always (when telemetry is enabled)
-- To console: When `MODELENCE_LOG_LEVEL=debug` or `MODELENCE_LOG_LEVEL=info`
+**When it logs:** when `MODELENCE_LOG_LEVEL` is `debug` or `info` (the default)
 
 ### logError
 
@@ -58,9 +54,7 @@ logError('Failed to process payment', {
 });
 ```
 
-**When it logs:**
-- To telemetry provider: Always (when telemetry is enabled)
-- To console: When `MODELENCE_LOG_LEVEL=debug`, `MODELENCE_LOG_LEVEL=info`, or `MODELENCE_LOG_LEVEL=error`
+**When it logs:** when `MODELENCE_LOG_LEVEL` is `debug`, `info` (the default) or `error`
 
 ## Function Signature
 
@@ -85,11 +79,7 @@ Controls the verbosity of console logging. This is especially useful during loca
 - `debug` - Logs all messages (debug, info, and error) to console
 - `info` - Logs info and error messages to console
 - `error` - Logs only error messages to console
-- Not set - No console logging (default when telemetry is enabled)
-
-**Default behavior:**
-- When telemetry is **enabled** and `MODELENCE_LOG_LEVEL` is **not set**: No console logging
-- When telemetry is **disabled** and `MODELENCE_LOG_LEVEL` is **not set**: Defaults to `info` level
+- Not set - Same as `info`
 
 **Example usage:**
 
@@ -111,50 +101,18 @@ MODELENCE_LOG_LEVEL=error npm start
 
 ## Log Level Behavior Matrix
 
-| Log Level | logDebug console | logInfo console | logError console | Telemetry |
-|-----------|------------------|-----------------|------------------|-----------|
-| `debug` | ✓ | ✓ | ✓ | ✓ (if enabled) |
-| `info` | ✗ | ✓ | ✓ | ✓ (if enabled) |
-| `error` | ✗ | ✗ | ✓ | ✓ (if enabled) |
-| Not set (telemetry enabled) | ✗ | ✗ | ✗ | ✓ |
-| Not set (telemetry disabled) | ✗ | ✓ | ✓ | ✗ |
+| Log Level | logDebug | logInfo | logError |
+|-----------|----------|---------|----------|
+| `debug` | ✓ | ✓ | ✓ |
+| `info` | ✗ | ✓ | ✓ |
+| `error` | ✗ | ✗ | ✓ |
+| Not set | ✗ | ✓ | ✓ |
 
-## Additional Telemetry Functions
-
-Modelence also provides advanced telemetry functions for performance monitoring and error tracking:
-
-### startTransaction
-
-Track performance of operations like routes, methods, or background jobs:
-
-```typescript
-import { startTransaction } from 'modelence/telemetry';
-
-const transaction = startTransaction('method', 'processOrder', {
-  orderId: order.id
-});
-
-try {
-  // Your operation here
-  await processOrder(order);
-
-  transaction.end('success');
-} catch (error) {
-  transaction.end('failure');
-  throw error;
-}
-```
-
-**Transaction types:**
-- `method` - API method calls
-- `route` - HTTP route handlers
-- `cron` - Scheduled jobs
-- `ai` - AI operations
-- `custom` - Custom operations
+## Reporting Errors
 
 ### captureError
 
-Capture and report errors to your telemetry provider:
+Prints an error with its stack trace to stderr, whatever the log level. A thrown value that isn't an `Error` is wrapped in one first:
 
 ```typescript
 import { captureError } from 'modelence/telemetry';
@@ -167,7 +125,9 @@ try {
 }
 ```
 
-When telemetry is disabled, `captureError` falls back to `console.error`.
+### startTransaction (deprecated)
+
+`startTransaction` used to send performance data to Elastic APM, which Modelence Cloud no longer runs. It now records nothing, and existing calls keep working. To trace your own operations, send OpenTelemetry to a `telemetry` resource in `modelence.config.json`.
 
 ## Best Practices
 
@@ -192,23 +152,14 @@ When telemetry is disabled, `captureError` falls back to `console.error`.
    logDebug('User login', { userId: user.id, method: 'password' });
    ```
 
-4. **Use transactions for performance tracking**: Wrap important operations in transactions to monitor their performance and success rates.
-
-5. **Configure log levels per environment**:
+4. **Configure log levels per environment**:
    - **Development**: `MODELENCE_LOG_LEVEL=debug` for maximum visibility
    - **Staging**: `MODELENCE_LOG_LEVEL=info` for important events
-   - **Production**: No `MODELENCE_LOG_LEVEL` set (rely on telemetry) or `MODELENCE_LOG_LEVEL=error` for critical issues only
+   - **Production**: No `MODELENCE_LOG_LEVEL` set (`info`) or `MODELENCE_LOG_LEVEL=error` for critical issues only
 
-## Telemetry Integration
+## In Modelence Cloud
 
-By default, Modelence logs are sent to your configured telemetry provider (like Modelence Cloud). To configure telemetry for your application:
-
-1. Visit [cloud.modelence.com](https://cloud.modelence.com)
-2. Select your project and environment
-3. Navigate to **Application** → **Telemetry** settings
-4. Configure your telemetry preferences
-
-All logging functions (`logDebug`, `logInfo`, `logError`) automatically send data to your telemetry provider when it's enabled, giving you centralized visibility into your application's behavior.
+What your app prints shows on the environment's **Logs** page. Cloud also records each request to the app (method, path, status, duration) for every environment, without any code. For traces and metrics from inside your app, declare a `telemetry` resource in [`modelence.config.json`](/deploy/config) and send OpenTelemetry to it.
 
 ## Next Steps
 

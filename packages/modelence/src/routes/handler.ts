@@ -5,7 +5,7 @@ import { authenticate } from '../auth';
 import { getMongodbUri } from '../db/client';
 import { isRequestFromAllowedOrigin } from '../app/requestGuards';
 import type { Context } from '../methods/types';
-import { startTransaction, redactSensitive, captureError, logError, logDebug } from '../telemetry';
+import { captureError, logError, logDebug } from '../telemetry';
 
 /**
  * Resolves the authentication token for a custom route.
@@ -71,15 +71,6 @@ export function createRouteHandler(
       }
     }
 
-    const transaction = startTransaction('route', `route:${method.toLowerCase()}:${path}`, {
-      method,
-      path,
-      // Redact secrets (e.g. tokens in the URL) before they reach the APM sink.
-      query: redactSensitive(req.query),
-      body: redactSensitive(req.body),
-      params: redactSensitive(req.params),
-    });
-
     try {
       const response = await handler(
         {
@@ -95,8 +86,6 @@ export function createRouteHandler(
         },
         context
       );
-
-      transaction.end();
 
       // If the handler returns null, we expect it to handle the response itself
       if (response) {
@@ -130,7 +119,6 @@ export function createRouteHandler(
       }
     } catch (error) {
       captureError(error instanceof Error ? error : new Error(String(error)));
-      transaction.end('error');
 
       if (error instanceof ModelenceError) {
         res.status(error.status).send(error.message);

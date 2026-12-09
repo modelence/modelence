@@ -2,7 +2,7 @@
 
 import { time } from '../time';
 import { CronJob, CronJobInputParams } from './types';
-import { startTransaction, captureError, logError } from '@/telemetry';
+import { captureError, logError } from '@/telemetry';
 import { Module } from '../app/module';
 import { schema } from '../data/types';
 import { Store } from '../data/store';
@@ -177,7 +177,6 @@ async function runCronJob(job: CronJob) {
   state.startTs = currentStartTs;
   state.lastTimeoutReportTs = undefined;
 
-  const transaction = startTransaction('cron', `cron:${alias}`);
   // TODO: enforce job timeout
   try {
     await cronJobsCollection.upsertOne(
@@ -188,14 +187,11 @@ async function runCronJob(job: CronJob) {
       }
     );
     await handler();
-    const result = state.lastTimeoutReportTs ? 'timeout' : 'success';
     handleCronJobCompletion(state, params, currentStartTs);
-    transaction.end(result);
   } catch (err) {
     handleCronJobCompletion(state, params, currentStartTs);
     const error = err instanceof Error ? err : new Error(String(err));
     captureError(error);
-    transaction.end('error');
     logError('Error in cron job:', { error: err, alias });
   }
 }

@@ -1,16 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-const mockGetApm = vi.fn();
-const mockIsTelemetryEnabled = vi.fn();
-
-vi.doMock('@/app/metrics', () => ({
-  getApm: mockGetApm,
-}));
-
-vi.doMock('@/app/state', () => ({
-  isTelemetryEnabled: mockIsTelemetryEnabled,
-}));
-
 const telemetry = await import('./index');
 
 describe('telemetry/index', () => {
@@ -133,46 +122,16 @@ describe('telemetry/index', () => {
     expect(consoleError).toHaveBeenCalledWith('error-msg', { foo: 'bar' });
   });
 
-  test('startTransaction returns noop handlers when telemetry disabled', () => {
-    mockIsTelemetryEnabled.mockReturnValue(false);
+  test('startTransaction returns handlers that record nothing', () => {
+    const txn = telemetry.startTransaction('method', 'noop', { key: 'value' });
 
-    const txn = telemetry.startTransaction('method', 'noop');
-    expect(typeof txn.end).toBe('function');
-    expect(typeof txn.setContext).toBe('function');
-
-    txn.setContext({ key: 'value' });
-    txn.end();
-
-    expect(mockGetApm).not.toHaveBeenCalled();
+    expect(() => {
+      txn.setContext({ key: 'value' });
+      txn.end('success');
+    }).not.toThrow();
   });
 
-  test('startTransaction wires through to APM when telemetry enabled', () => {
-    mockIsTelemetryEnabled.mockReturnValue(true);
-    const end = vi.fn();
-    const transaction = { end };
-    const apm = {
-      startTransaction: vi.fn<(name: string, type: string) => typeof transaction>(
-        () => transaction
-      ),
-      setCustomContext: vi.fn<(context: Record<string, unknown>) => void>(),
-    };
-    mockGetApm.mockReturnValue(apm);
-
-    const txn = telemetry.startTransaction('method', 'process', { initial: true });
-
-    expect(apm.startTransaction).toHaveBeenCalledWith('process', 'method');
-    expect(apm.setCustomContext).toHaveBeenCalledWith({ initial: true });
-
-    txn.setContext({ phase: 'mid' });
-    expect(apm.setCustomContext).toHaveBeenCalledWith({ phase: 'mid' });
-
-    txn.end('success', { endTime: 123, context: { phase: 'end' } });
-    expect(apm.setCustomContext).toHaveBeenCalledWith({ phase: 'end' });
-    expect(end).toHaveBeenCalledWith('success', 123);
-  });
-
-  test('captureError logs to console when telemetry disabled', () => {
-    mockIsTelemetryEnabled.mockReturnValue(false);
+  test('captureError prints the error', () => {
     const error = new Error('boom');
 
     telemetry.captureError(error);
@@ -180,35 +139,16 @@ describe('telemetry/index', () => {
     expect(consoleError).toHaveBeenCalledWith(error);
   });
 
-  test('captureError delegates to APM when telemetry enabled', () => {
-    mockIsTelemetryEnabled.mockReturnValue(true);
-    const captureError = vi.fn();
-    mockGetApm.mockReturnValue({ captureError });
-
-    const error = new Error('boom');
-    telemetry.captureError(error);
-
-    expect(captureError).toHaveBeenCalledWith(error);
-  });
-
   test('captureError wraps a non-Error value', () => {
-    mockIsTelemetryEnabled.mockReturnValue(true);
-    const captureError = vi.fn();
-    mockGetApm.mockReturnValue({ captureError });
-
     telemetry.captureError('plain string');
 
-    expect(captureError).toHaveBeenCalledWith(expect.objectContaining({ message: 'plain string' }));
+    expect(consoleError).toHaveBeenCalledWith(expect.objectContaining({ message: 'plain string' }));
   });
 
   test('captureError does not throw on a value that cannot be stringified', () => {
-    mockIsTelemetryEnabled.mockReturnValue(true);
-    const captureError = vi.fn();
-    mockGetApm.mockReturnValue({ captureError });
-
     // String(Object.create(null)) throws: there is no toString or Symbol.toPrimitive.
     expect(() => telemetry.captureError(Object.create(null))).not.toThrow();
-    expect(captureError).toHaveBeenCalledWith(
+    expect(consoleError).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'Unknown error' })
     );
   });

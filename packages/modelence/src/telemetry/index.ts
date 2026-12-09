@@ -1,9 +1,6 @@
-import { getApm } from '@/app/metrics';
-import { isTelemetryEnabled } from '@/app/state';
-
 type LogLevel = 'error' | 'info' | 'debug' | '';
 
-// Secret-bearing keys to scrub before request args/query/body reach the APM sink.
+// Secret-bearing keys to scrub before args, a query or a body is logged.
 // Matched case-insensitively as a substring (`authToken` matches `token`).
 const SENSITIVE_KEYS = ['token', 'password', 'secret', 'nonce', 'code'];
 
@@ -61,40 +58,23 @@ interface WrappedTransaction {
   setContext(context: Record<string, unknown>): void;
 }
 
+/**
+ * @deprecated Records nothing. Transactions went to Elastic APM, which Modelence
+ * Cloud no longer runs: Cloud records every request to the app itself, and an
+ * app can send its own OpenTelemetry to a telemetry resource. Kept so existing
+ * calls keep working; it will be removed in a future major version.
+ */
 export function startTransaction(
-  type: 'method' | 'cron' | 'ai' | 'custom' | 'route',
-  name: string,
-  context?: Record<string, unknown>
+  _type: 'method' | 'cron' | 'ai' | 'custom' | 'route',
+  _name: string,
+  _context?: Record<string, unknown>
 ): WrappedTransaction {
-  if (!isTelemetryEnabled()) {
-    return {
-      end: () => {
-        // do nothing
-      },
-      setContext: () => {
-        // do nothing
-      },
-    };
-  }
-
-  const apm = getApm();
-  const transaction = apm.startTransaction(name, type);
-  if (context) {
-    apm.setCustomContext(context);
-  }
-
   return {
-    end: (
-      result?: string,
-      { endTime, context }: { endTime?: number; context?: Record<string, unknown> } = {}
-    ) => {
-      if (context) {
-        apm.setCustomContext(context);
-      }
-      transaction.end(result, endTime);
+    end: () => {
+      // Nothing is recorded.
     },
-    setContext: (context: Record<string, unknown>) => {
-      apm.setCustomContext(context);
+    setContext: () => {
+      // Nothing is recorded.
     },
   };
 }
@@ -113,17 +93,10 @@ function describeThrownValue(value: unknown): string {
 }
 
 /**
- * Sends an error to APM when telemetry is enabled, or prints it otherwise.
- *
- * With telemetry enabled nothing is printed, so call sites that must also show
- * up in stdout/stderr (the Logs page) should pair this with {@link logError}.
+ * Prints an error, with its stack, to stderr, where Modelence Cloud's Logs page
+ * shows it. A thrown non-Error value is wrapped in an Error first.
  */
 export function captureError(error: unknown): void {
   const cause = error instanceof Error ? error : new Error(describeThrownValue(error));
-  if (!isTelemetryEnabled()) {
-    console.error(cause);
-    return;
-  }
-
-  getApm().captureError(cause);
+  console.error(cause);
 }

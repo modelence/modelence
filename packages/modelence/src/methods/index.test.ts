@@ -1,9 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Handler } from './types';
 
-const transactionEnd = vi.fn();
 const mockRequireServer = vi.fn();
-const mockStartTransaction = vi.fn();
 const mockCaptureError = vi.fn();
 const mockRequireAccess = vi.fn();
 
@@ -12,9 +10,7 @@ vi.doMock('../utils', () => ({
 }));
 
 vi.doMock('@/telemetry', () => ({
-  startTransaction: mockStartTransaction,
   captureError: mockCaptureError,
-  redactSensitive: (v: unknown) => v,
 }));
 
 vi.doMock('../auth/role', () => ({
@@ -30,12 +26,7 @@ describe('methods/index', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
-    transactionEnd.mockClear();
     mockRequireServer.mockImplementation(() => undefined);
-    mockStartTransaction.mockImplementation(() => ({
-      end: transactionEnd,
-      setContext: vi.fn(),
-    }));
     mockRequireAccess.mockImplementation(() => undefined);
   });
 
@@ -49,11 +40,6 @@ describe('methods/index', () => {
 
     expect(mockRequireServer).toHaveBeenCalled();
     expect(handlerSpy).toHaveBeenCalledWith({ id: 1 }, expect.any(Object));
-    expect(mockStartTransaction).toHaveBeenCalledWith(
-      'method',
-      'method:demo.getData',
-      expect.objectContaining({ type: 'query' })
-    );
     expect(response).toBe('ok');
   });
 
@@ -100,7 +86,7 @@ describe('methods/index', () => {
     );
   });
 
-  test('runMethod propagates errors and marks transaction', async () => {
+  test('runMethod captures and propagates errors', async () => {
     const { createQuery, runMethod } = await import('./index');
     const handler: Handler = async () => {
       throw new Error('fail');
@@ -110,10 +96,9 @@ describe('methods/index', () => {
 
     await expect(runMethod('demo.fail', {}, { roles: [] } as never)).rejects.toThrow('fail');
     expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
-    expect(transactionEnd).toHaveBeenCalledWith('error');
   });
 
-  test('runLiveMethod captures errors and marks transaction', async () => {
+  test('runLiveMethod captures and propagates errors', async () => {
     const { createQuery, runLiveMethod } = await import('./index');
     const handler: Handler = async () => {
       throw new Error('live fail');
@@ -124,6 +109,5 @@ describe('methods/index', () => {
       'live fail'
     );
     expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
-    expect(transactionEnd).toHaveBeenCalledWith('error');
   });
 });
