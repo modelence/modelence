@@ -1,4 +1,5 @@
 import { randomBytes } from 'crypto';
+import { MongoServerError } from 'mongodb';
 
 import type { AuthRateLimitsConfig } from '../app/authConfig';
 import { Module } from '../app/module';
@@ -53,6 +54,11 @@ function defaultAuthRateLimits(): RateLimitRule[] {
     // don't stop one client cycling through many addresses.
     { bucket: 'verification', type: 'ip', window: time.minutes(15), limit: 10 },
     { bucket: 'verification', type: 'ip', window: time.days(1), limit: 100 },
+    // Redeeming an email verification token. Tokens are 256-bit hex, so this guards
+    // against bulk guessing and replay floods while leaving ample room for shared NATs
+    // and email security scanners that open the link ahead of the user.
+    { bucket: 'verifyEmail', type: 'ip', window: time.minutes(15), limit: 60 },
+    { bucket: 'verifyEmail', type: 'ip', window: time.days(1), limit: 600 },
     { bucket: 'passwordReset', type: 'ip', window: time.minutes(15), limit: 10 },
     { bucket: 'passwordReset', type: 'ip', window: time.days(1), limit: 100 },
     { bucket: 'passwordReset', type: 'email', window: time.hours(1), limit: 5 },
@@ -71,6 +77,8 @@ function defaultAuthRateLimits(): RateLimitRule[] {
     { bucket: 'oauthExchange', type: 'ip', window: time.days(1), limit: 300 },
     { bucket: 'updateProfile', type: 'user', window: time.minutes(15), limit: 30 },
     { bucket: 'updateProfile', type: 'user', window: time.days(1), limit: 200 },
+    { bucket: 'sessionInit', type: 'ip', window: time.minutes(15), limit: 100 },
+    { bucket: 'sessionInit', type: 'ip', window: time.days(1), limit: 1000 },
   ];
 }
 
@@ -82,11 +90,13 @@ function collectOverrides(config: AuthRateLimitsConfig): RateLimitRule[] {
     'signupAttempt',
     'signin',
     'verification',
+    'verifyEmail',
     'passwordReset',
     'magicLink',
     'oneTimeCode',
     'oauthExchange',
     'updateProfile',
+    'sessionInit',
   ];
 
   for (const bucket of buckets) {
@@ -143,23 +153,32 @@ export function buildAuthRateLimits(config: AuthRateLimitsConfig = {}): RateLimi
 }
 
 export async function createGuestUser() {
-  // TODO: add rate-limiting and captcha handling
+  const maxAttempts = 5;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const guestId = randomBytes(9)
+      .toString('base64')
+      .replace(/[+/]/g, (c) => (c === '+' ? 'a' : 'b'));
 
-  const guestId = randomBytes(9)
-    .toString('base64')
-    .replace(/[+/]/g, (c) => (c === '+' ? 'a' : 'b'));
+    const handle = `guest_${guestId}`;
 
-  const handle = `guest_${guestId}`;
-  // TODO: re-try on handle collision
+    try {
+      const result = await usersCollection.insertOne({
+        handle,
+        status: 'active',
+        createdAt: new Date(),
+        authMethods: {},
+      });
 
-  const result = await usersCollection.insertOne({
-    handle,
-    status: 'active',
-    createdAt: new Date(),
-    authMethods: {},
-  });
+      return result.insertedId;
+    } catch (err: unknown) {
+      if (err instanceof MongoServerError && err.code === 11000) {
+        continue;
+      }
+      throw err;
+    }
+  }
 
-  return result.insertedId;
+  throw new Error('Could not generate unique guest handle after exhausting all attempts.');
 }
 
 export default new Module('_system.user', {

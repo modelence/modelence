@@ -1000,8 +1000,6 @@ describe('auth/magicLink', () => {
           onAfterEmailVerification,
           onAfterLogin,
         });
-        const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-
         const tokenDoc = createMockToken({ email });
         mockTokensFindOne.mockResolvedValue(tokenDoc);
         mockTokensFindOneAndDelete.mockResolvedValue(tokenDoc);
@@ -1014,30 +1012,26 @@ describe('auth/magicLink', () => {
 
         const { context, clearCookie } = createLoginContext({ cookieToken: 'raw-token' });
 
-        try {
-          // The login itself must succeed despite both hooks failing.
-          const result = await handleLoginWithMagicLink({}, context);
-          expect(result.session).toBeDefined();
-          expect(clearCookie).toHaveBeenCalled();
+        // The login itself must succeed despite both hooks failing.
+        const result = await handleLoginWithMagicLink({}, context);
+        expect(result.session).toBeDefined();
+        expect(clearCookie).toHaveBeenCalled();
 
-          // Drain the microtask queue so the rejected hook promise settles
-          // through fireAuthHook's .catch — vitest would fail the run on a
-          // genuinely unhandled rejection.
-          await new Promise((resolve) => setImmediate(resolve));
+        // Drain the microtask queue so the rejected hook promise settles
+        // through fireAuthHook's .catch — vitest would fail the run on a
+        // genuinely unhandled rejection.
+        await new Promise((resolve) => setImmediate(resolve));
 
-          expect(onAfterEmailVerification).toHaveBeenCalled();
-          expect(onAfterLogin).toHaveBeenCalled();
-          // Both failures are printed and sent to APM, not swallowed silently.
-          expect(mockLogError).toHaveBeenCalledWith('Error in onAfterEmailVerification hook:', {
-            error: expect.objectContaining({ message: 'async hook boom' }),
-          });
-          expect(mockLogError).toHaveBeenCalledWith('Error in onAfterLogin hook:', {
-            error: expect.objectContaining({ message: 'sync hook boom' }),
-          });
-          expect(mockCaptureError).toHaveBeenCalledTimes(2);
-        } finally {
-          consoleErrorSpy.mockRestore();
-        }
+        expect(onAfterEmailVerification).toHaveBeenCalled();
+        expect(onAfterLogin).toHaveBeenCalled();
+        // Both failures are printed and sent to APM, not swallowed silently.
+        expect(mockLogError).toHaveBeenCalledWith('Error in onAfterEmailVerification hook:', {
+          error: expect.objectContaining({ message: 'async hook boom' }),
+        });
+        expect(mockLogError).toHaveBeenCalledWith('Error in onAfterLogin hook:', {
+          error: expect.objectContaining({ message: 'sync hook boom' }),
+        });
+        expect(mockCaptureError).toHaveBeenCalledTimes(2);
       });
 
       test('does not fire onAfterEmailVerification when the email was already verified', async () => {
@@ -1093,6 +1087,92 @@ describe('auth/magicLink', () => {
         expect(onLoginError).toHaveBeenCalledWith(
           expect.objectContaining({ provider: 'magicLink', error: expect.any(Error) })
         );
+      });
+
+      describe('onBeforeLogin', () => {
+        const email = 'user@example.com';
+
+        const setupExistingLogin = (verified: boolean) => {
+          const tokenDoc = createMockToken({ email });
+          mockTokensFindOne.mockResolvedValue(tokenDoc);
+          mockTokensFindOneAndDelete.mockResolvedValue(tokenDoc);
+          const userDoc = createMockUser({ emails: [{ address: email, verified }] });
+          mockUsersFindOne.mockResolvedValue(userDoc);
+          mockUsersFindOneAndUpsert.mockResolvedValue({ doc: userDoc, isNew: false } as never);
+          return { tokenDoc, userDoc };
+        };
+
+        test('runs with the existing user before the session starts', async () => {
+          const onBeforeLogin = vi.fn();
+          mockGetAuthConfig.mockReturnValue({
+            magicLink: { enabled: true, allowSignup: true },
+            onBeforeLogin,
+          });
+          const { userDoc } = setupExistingLogin(true);
+          const { context } = createLoginContext({ cookieToken: 'raw-token' });
+
+          await handleLoginWithMagicLink({}, context);
+
+          expect(onBeforeLogin).toHaveBeenCalledWith({
+            provider: 'magicLink',
+            user: userDoc,
+            connectionInfo: context.connectionInfo,
+          });
+          expect(onBeforeLogin.mock.invocationCallOrder[0]).toBeLessThan(
+            mockStartUserSession.mock.invocationCallOrder[0]
+          );
+        });
+
+        test('a throwing hook restores the token, writes nothing and fires onLoginError', async () => {
+          const rejection = new Error('Your account is locked');
+          const onBeforeLogin = vi.fn().mockRejectedValue(rejection);
+          const onLoginError = vi.fn();
+          const onAfterLogin = vi.fn();
+          const onAfterEmailVerification = vi.fn();
+          mockGetAuthConfig.mockReturnValue({
+            magicLink: { enabled: true, allowSignup: true },
+            onBeforeLogin,
+            onLoginError,
+            onAfterLogin,
+            onAfterEmailVerification,
+          });
+          // Unverified, so an approved login would also claim the email: a veto
+          // must stop before that write.
+          const { tokenDoc } = setupExistingLogin(false);
+          const { context } = createLoginContext({ cookieToken: 'raw-token' });
+
+          await expect(handleLoginWithMagicLink({}, context)).rejects.toBe(rejection);
+
+          expect(mockTokensInsertOne).toHaveBeenCalledWith(tokenDoc);
+          expect(mockUsersFindOneAndUpdate).not.toHaveBeenCalled();
+          expect(mockStartUserSession).not.toHaveBeenCalled();
+          expect(onAfterLogin).not.toHaveBeenCalled();
+          expect(onAfterEmailVerification).not.toHaveBeenCalled();
+          expect(onLoginError).toHaveBeenCalledWith(
+            expect.objectContaining({ provider: 'magicLink', error: rejection })
+          );
+        });
+
+        test('is not called for a new account', async () => {
+          const onBeforeLogin = vi.fn();
+          mockGetAuthConfig.mockReturnValue({
+            magicLink: { enabled: true, allowSignup: true },
+            onBeforeLogin,
+          });
+          const tokenDoc = createMockToken({ email });
+          mockTokensFindOne.mockResolvedValue(tokenDoc);
+          mockTokensFindOneAndDelete.mockResolvedValue(tokenDoc);
+          mockUsersFindOne.mockResolvedValue(null);
+          mockUsersFindOneAndUpsert.mockResolvedValue({
+            doc: createMockUser({ emails: [{ address: email, verified: true }] }),
+            isNew: true,
+          } as never);
+          const { context } = createLoginContext({ cookieToken: 'raw-token' });
+
+          await handleLoginWithMagicLink({}, context);
+
+          expect(onBeforeLogin).not.toHaveBeenCalled();
+        });
       });
 
       test('aborts without logging in when the token was already claimed (double-spend)', async () => {
@@ -1577,7 +1657,6 @@ describe('auth/magicLink', () => {
       });
 
       test('a failing token restore does not mask the original upsert error', async () => {
-        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
         mockGetAuthConfig.mockReturnValue({ magicLink: { enabled: true, allowSignup: true } });
         const tokenDoc = createMockToken({ email });
         mockTokensFindOne.mockResolvedValue(tokenDoc);
@@ -1596,8 +1675,6 @@ describe('auth/magicLink', () => {
           { error: restoreError }
         );
         expect(mockCaptureError).toHaveBeenCalledWith(restoreError);
-
-        consoleError.mockRestore();
       });
     });
   });

@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Response } from 'express';
 import { ObjectId } from 'mongodb';
+import { setSecurityConfig } from '@/app/securityConfig';
+import { RateLimitError } from '@/error';
 
 const mockUsersFindOne = vi.fn();
 const mockUsersUpdateOne = vi.fn();
@@ -652,10 +654,125 @@ describe('auth/verification', () => {
         redirect: '/verified?status=error&message=User%20not%20found',
       });
     });
+
+    test('consumes verifyEmail rate limit by IP and redirects with readable message without calling captureError', async () => {
+      mockConsumeRateLimit.mockRejectedValueOnce(
+        new RateLimitError('Too many verification attempts. Please try again later.') as never
+      );
+
+      const result = await handleVerifyEmail(baseParams as never);
+
+      expect(mockConsumeRateLimit).toHaveBeenCalledWith({
+        bucket: 'verifyEmail',
+        type: 'ip',
+        value: '192.168.1.1',
+        message: 'Too many verification attempts. Please try again later.',
+      });
+      expect(result).toEqual({
+        status: 302,
+        headers: { 'Referrer-Policy': 'no-referrer' },
+        redirect:
+          '/verified?status=error&message=Too%20many%20verification%20attempts.%20Please%20try%20again%20later.',
+      });
+      expect(mockLogError).toHaveBeenCalledWith('Error verifying email:', {
+        error: expect.any(RateLimitError),
+      });
+      expect(mockCaptureError).not.toHaveBeenCalled();
+      expect(mockTokensFindOne).not.toHaveBeenCalled();
+    });
+
+    test('uses getClientIp to strip ::ffff: prefix and honor clientIpHeader behind a trusted proxy', async () => {
+      mockTokensFindOne.mockResolvedValue(null as never);
+
+      await handleVerifyEmail({
+        ...baseParams,
+        req: {
+          ip: '::ffff:192.168.1.1',
+          socket: { remoteAddress: '::ffff:192.168.1.1' },
+          headers: {},
+        },
+      } as never);
+
+      expect(mockConsumeRateLimit).toHaveBeenCalledWith({
+        bucket: 'verifyEmail',
+        type: 'ip',
+        value: '192.168.1.1',
+        message: 'Too many verification attempts. Please try again later.',
+      });
+
+      mockConsumeRateLimit.mockClear();
+      setSecurityConfig({
+        trustedProxies: ['loopback'],
+        clientIpHeader: 'cf-connecting-ip',
+      });
+      try {
+        await handleVerifyEmail({
+          ...baseParams,
+          req: {
+            ip: '10.0.0.1',
+            socket: { remoteAddress: '127.0.0.1' },
+            headers: { 'cf-connecting-ip': '203.0.113.50' },
+            app: { get: (key: string) => (key === 'trust proxy fn' ? () => true : undefined) },
+          },
+        } as never);
+
+        expect(mockConsumeRateLimit).toHaveBeenCalledWith({
+          bucket: 'verifyEmail',
+          type: 'ip',
+          value: '203.0.113.50',
+          message: 'Too many verification attempts. Please try again later.',
+        });
+      } finally {
+        setSecurityConfig({
+          trustedProxies: undefined,
+          clientIpHeader: undefined,
+        });
+      }
+    });
+
+    test('skips consuming verifyEmail rate limit when IP is not present', async () => {
+      const paramsWithoutIp = {
+        ...baseParams,
+        req: { ip: undefined, socket: {} },
+      };
+      mockTokensFindOne.mockResolvedValue(null as never);
+
+      await handleVerifyEmail(paramsWithoutIp as never);
+
+      expect(mockConsumeRateLimit).not.toHaveBeenCalled();
+    });
   });
 
   describe('handleVerifyEmailMutation', () => {
     const context = { connectionInfo: { ip: '192.168.1.1' } };
+
+    test('consumes verifyEmail rate limit by IP before looking up token', async () => {
+      mockConsumeRateLimit.mockRejectedValueOnce(
+        new RateLimitError('Too many verification attempts. Please try again later.') as never
+      );
+
+      await expect(
+        handleVerifyEmailMutation({ token: 'token' } as never, context as never)
+      ).rejects.toThrow('Too many verification attempts. Please try again later.');
+
+      expect(mockConsumeRateLimit).toHaveBeenCalledWith({
+        bucket: 'verifyEmail',
+        type: 'ip',
+        value: '192.168.1.1',
+        message: 'Too many verification attempts. Please try again later.',
+      });
+      expect(mockTokensFindOne).not.toHaveBeenCalled();
+    });
+
+    test('skips consuming verifyEmail rate limit when IP is not present', async () => {
+      mockTokensFindOne.mockResolvedValue(null as never);
+
+      await expect(
+        handleVerifyEmailMutation({ token: 'token' } as never, { connectionInfo: {} } as never)
+      ).rejects.toThrow('Invalid or expired verification token');
+
+      expect(mockConsumeRateLimit).not.toHaveBeenCalled();
+    });
 
     test('a rejecting onAfterEmailVerification hook does not fail the verification', async () => {
       const authConfig = {

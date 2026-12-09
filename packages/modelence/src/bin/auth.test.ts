@@ -12,6 +12,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
   tokenResponses = [];
   codeChallengeAccepted = true;
   vi.stubGlobal(
@@ -59,7 +60,7 @@ describe('authenticateCli polling', () => {
     );
     const result = authenticateCli(host);
     await vi.advanceTimersByTimeAsync(6000);
-    expect(await result).toEqual({ token: 'tok', expiresAt: undefined, target: undefined });
+    expect(await result).toEqual({ token: 'tok', login: undefined });
     expect(console.error).toHaveBeenCalledTimes(1);
   });
 });
@@ -93,7 +94,9 @@ describe('authenticateCli token pickup', () => {
     const printed = JSON.stringify([
       vi.mocked(console.log).mock.calls,
       vi.mocked(console.error).mock.calls,
+      vi.mocked(process.stderr.write).mock.calls,
     ]);
+    expect(printed).toContain('Code: c1');
     expect(printed).not.toContain(codeVerifier);
   });
 
@@ -179,61 +182,45 @@ describe('authenticateCli code creation', () => {
   });
 });
 
-describe('authenticateCli declared variables', () => {
-  const env = { DATABASE_URL: { type: 'secret' as const } };
+describe('authenticateCli login page', () => {
   const authRequest = () =>
     vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith('/api/cli/auth'))?.[1];
+  const openedUrl = async () => {
+    const open = (await import('open')).default;
+    return new URL(String(vi.mocked(open).mock.calls.at(-1)?.[0]));
+  };
 
-  it('sends what modelence.config.json declares to the deploy picker', async () => {
+  // A new environment created on the page is sized for every service.
+  it('sends the declared services with a login', async () => {
     tokenResponses.push(() => Response.json({ token: 'tok' }));
-    await authenticateCli(host, { pick: 'deploy', purpose: 'deploy', env });
-    expect(JSON.parse(String(authRequest()?.body))).toMatchObject({ env });
+    await authenticateCli(host, { purpose: 'cli', services: ['web', 'worker'] });
+    expect(JSON.parse(String(authRequest()?.body))).toEqual({
+      codeChallenge: expect.any(String),
+      services: ['web', 'worker'],
+    });
   });
 
-  // Studio checks the declarations by the file's version: from version 2 an untyped one is refused.
-  it("sends the file's $schema with the declarations", async () => {
-    const $schema = 'https://cloud.modelence.com/schema/modelence.config.json?version=2';
+  it('sends no services when the page creates no environment', async () => {
     tokenResponses.push(() => Response.json({ token: 'tok' }));
-    await authenticateCli(host, { pick: 'deploy', purpose: 'deploy', env, schema: $schema });
-    expect(JSON.parse(String(authRequest()?.body))).toMatchObject({ env, $schema });
-  });
-
-  // No picker, no variables step to fill.
-  it('sends nothing when the page only authorizes', async () => {
-    tokenResponses.push(() => Response.json({ token: 'tok' }));
-    await authenticateCli(host, { purpose: 'deploy', env, schema: 'https://x/schema' });
-    const body = JSON.parse(String(authRequest()?.body));
-    expect(body.env).toBeUndefined();
-    expect(body.$schema).toBeUndefined();
-  });
-
-  it('sends the declared services to the deploy picker', async () => {
-    tokenResponses.push(() => Response.json({ token: 'tok' }));
-    await authenticateCli(host, { pick: 'deploy', purpose: 'deploy', services: ['web', 'worker'] });
-    expect(JSON.parse(String(authRequest()?.body))).toMatchObject({ services: ['web', 'worker'] });
-  });
-
-  // No picker, no new environment to size.
-  it('sends no services when the page only authorizes', async () => {
-    tokenResponses.push(() => Response.json({ token: 'tok' }));
-    await authenticateCli(host, { purpose: 'deploy', services: ['web', 'worker'] });
+    // @ts-expect-error the setup picker takes no services
+    await authenticateCli(host, { pickEnvironment: true, services: ['web', 'worker'] });
     expect(JSON.parse(String(authRequest()?.body)).services).toBeUndefined();
   });
-});
 
-describe('authenticateCli deploy target hint', () => {
-  it('passes the named target for the picker to preselect', async () => {
-    const open = (await import('open')).default;
+  it('passes the named app and environment for the page to preselect', async () => {
     tokenResponses.push(() => Response.json({ token: 'tok' }));
-    await authenticateCli(host, {
-      pick: 'deploy',
-      purpose: 'deploy',
-      hint: { appAlias: 'app', envAlias: 'prod' },
-    });
-    const url = new URL(String(vi.mocked(open).mock.calls.at(-1)?.[0]));
+    await authenticateCli(host, { purpose: 'cli', hint: { appAlias: 'app', envAlias: 'prod' } });
+    const url = await openedUrl();
+    expect(url.searchParams.get('purpose')).toBe('cli');
     expect(url.searchParams.get('appAlias')).toBe('app');
     expect(url.searchParams.get('envAlias')).toBe('prod');
-    expect(url.searchParams.get('pick')).toBe('deploy');
+    expect(url.searchParams.has('pick')).toBe(false);
+  });
+
+  it('leaves out a hint that names nothing', async () => {
+    tokenResponses.push(() => Response.json({ token: 'tok' }));
+    await authenticateCli(host, { purpose: 'cli', hint: { envAlias: undefined } });
+    expect((await openedUrl()).searchParams.has('envAlias')).toBe(false);
   });
 });
 
@@ -258,10 +245,11 @@ describe('authenticateCli setup picker', () => {
     expect((await openedUrl()).searchParams.has('new')).toBe(false);
   });
 
-  // Only the setup picker creates; a deploy target is always the user's choice.
+  // Only the setup picker creates; a login's environments are the user's choice.
   it('ignores createOnly outside the setup picker', async () => {
     tokenResponses.push(() => Response.json({ token: 'tok' }));
-    await authenticateCli(host, { pick: 'deploy', purpose: 'deploy', createOnly: true });
+    // @ts-expect-error a login takes no createOnly
+    await authenticateCli(host, { purpose: 'cli', createOnly: true });
     expect((await openedUrl()).searchParams.has('new')).toBe(false);
   });
 });

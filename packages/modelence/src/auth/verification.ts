@@ -16,11 +16,26 @@ import { consumeRateLimit } from '@/rate-limit/rules';
 import { getConfig } from '@/config/server';
 import { hashToken } from './tokenHash';
 import { requireSiteUrl } from './siteUrl';
+import { getClientIp } from '@/app/clientIp';
+import { RateLimitError } from '@/error';
 import { setQueryParams, fireAuthHook } from './utils';
 
 const USER_COLLATION = { locale: 'en', strength: 2 } as const;
 
 const INVALID_TOKEN_MESSAGE = 'Invalid or expired verification token';
+const VERIFY_EMAIL_RATE_LIMIT_MESSAGE = 'Too many verification attempts. Please try again later.';
+
+async function consumeVerifyEmailRateLimit(ip?: string): Promise<void> {
+  if (!ip) {
+    return;
+  }
+  await consumeRateLimit({
+    bucket: 'verifyEmail',
+    type: 'ip',
+    value: ip,
+    message: VERIFY_EMAIL_RATE_LIMIT_MESSAGE,
+  });
+}
 
 async function findVerificationTokenDoc(rawToken: string) {
   const expiresAt = { $gt: new Date() };
@@ -149,6 +164,8 @@ export async function handleVerifyEmailMutation(args: Args, { connectionInfo }: 
   const authConfig = getAuthConfig();
 
   try {
+    await consumeVerifyEmailRateLimit(connectionInfo?.ip);
+
     const token = z.string().min(1).parse(args.token);
     const { userDoc, alreadyVerified } = await verifyEmailToken(token);
     if (alreadyVerified) {
@@ -185,7 +202,10 @@ export async function handleVerifyEmail(params: RouteParams): Promise<RouteRespo
     getEmailConfig().emailVerifiedRedirectUrl ||
     baseUrl ||
     '/';
+  const ip = getClientIp(params.req);
   try {
+    await consumeVerifyEmailRateLimit(ip);
+
     const token = z.string().parse(params.query.token);
     const { userDoc, alreadyVerified } = await verifyEmailToken(token);
 
@@ -198,7 +218,7 @@ export async function handleVerifyEmail(params: RouteParams): Promise<RouteRespo
           session: null,
           connectionInfo: {
             baseUrl,
-            ip: params.req.ip || params.req.socket.remoteAddress,
+            ip,
             userAgent: params.headers['user-agent'],
             acceptLanguage: params.headers['accept-language'],
             referrer: params.headers['referer'],
@@ -227,7 +247,7 @@ export async function handleVerifyEmail(params: RouteParams): Promise<RouteRespo
           session: null,
           connectionInfo: {
             baseUrl,
-            ip: params.req.ip || params.req.socket.remoteAddress,
+            ip,
             userAgent: params.headers['user-agent'],
             acceptLanguage: params.headers['accept-language'],
             referrer: params.headers['referer'],
@@ -236,7 +256,9 @@ export async function handleVerifyEmail(params: RouteParams): Promise<RouteRespo
       );
     }
     logError('Error verifying email:', { error });
-    captureError(error);
+    if (!(error instanceof RateLimitError)) {
+      captureError(error);
+    }
 
     return {
       status: 302,

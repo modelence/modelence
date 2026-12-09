@@ -146,7 +146,8 @@ describe('oauthCommon — mobile end-to-end invariants', () => {
     expect(mockIssueOAuthExchangeCode).toHaveBeenCalledWith(
       expect.any(String),
       'google',
-      CHALLENGE
+      CHALLENGE,
+      expect.anything()
     );
   });
 

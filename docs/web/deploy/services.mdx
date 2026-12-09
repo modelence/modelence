@@ -9,7 +9,7 @@ background worker next to the site. Each service is built its own way, Node.js o
 [Dockerfile](/deploy/dockerfile), and runs in containers of its own. The services share a private
 network that no other environment can reach.
 
-- An environment runs up to 5 services. More than one needs a paid plan.
+- An environment runs up to {{maxServices}} services. More than one needs a paid plan.
 - Multiple services are for different processes. To run more copies of the same process, raise the
   service's container count in the dashboard instead.
 
@@ -57,7 +57,7 @@ on `3000`.
 - **Every port** is reachable from the environment's other services, and any of them can take a
   hostname.
 
-A service can list up to 10 ports.
+A service can list up to {{maxPorts}} ports.
 
 ## Domains
 

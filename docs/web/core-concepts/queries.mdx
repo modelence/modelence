@@ -18,23 +18,39 @@ Typed client modules for queries require:
 Define queries inside a module's `queries` object:
 
 ```typescript
-import { Module } from 'modelence/server';
+import { Module, ObjectId, schema } from 'modelence/server';
+import { AuthError } from 'modelence';
 import { dbTodos } from './db';
+
+const idArgs = schema.object({ id: schema.string() });
 
 export default new Module('todo', {
   queries: {
-    // Get a single todo by ID
-    async getOne({ id }) {
-      return await dbTodos.findById(id);
+    // Get one of the current user's todos by ID
+    async getOne(args, { user }) {
+      if (!user) {
+        throw new AuthError('Not authenticated');
+      }
+
+      const { id } = idArgs.parse(args);
+      return await dbTodos.findOne({ _id: new ObjectId(id), userId: user.id });
     },
 
     // Get all todos for the current user
     async getAll({}, { user }) {
+      if (!user) {
+        throw new AuthError('Not authenticated');
+      }
+
       return await dbTodos.fetch({ userId: user.id });
     },
 
     // Get todos with filtering
     async getCompleted({}, { user }) {
+      if (!user) {
+        throw new AuthError('Not authenticated');
+      }
+
       return await dbTodos.fetch({
         userId: user.id,
         isCompleted: true,
@@ -48,9 +64,10 @@ export default new Module('todo', {
 
 Queries receive two arguments:
 
-1. **Input parameters** - data passed from the client.
+1. **Input parameters** - data passed from the client. These are not validated, so
+   [validate them](/core-concepts/modules#5-validate-method-arguments) before use.
 2. **Context** - server-side context including:
-   - `user` - current authenticated user (if logged in)
+   - `user` - current authenticated user, or `null` if not logged in
    - `req` - Express request object
    - `res` - Express response object
 
@@ -83,7 +100,7 @@ Since `modelence@0.15.0`, the query helpers (`modelenceQuery`,
 directly from `modelence/client` — this is the recommended import. The
 `@modelence/react-query` package still exports the same helpers and continues to
 work, but new code should import from `modelence/client`. See
-[Migrating from @modelence/react-query](/live-queries#migrating-from-modelence-react-query).
+[Migrating from @modelence/react-query](/live-queries#migrating-from-%40modelence%2Freact-query).
 </Note>
 
 ### `createClientModule(...).query()` (typed client modules)

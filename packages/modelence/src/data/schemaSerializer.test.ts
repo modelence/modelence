@@ -718,4 +718,64 @@ describe('data/schemaSerializer', () => {
       expect(result['field.name']).toEqual({ type: 'boolean' });
     });
   });
+
+  describe('serializeModelSchema - default fields', () => {
+    test('serializes ZodDefault fields as optional', () => {
+      const schema = {
+        status: z.string().default('pending'),
+        completed: z.boolean().default(false),
+        retries: z.number().default(0),
+        tags: z.array(z.string()).default([]),
+        meta: z
+          .object({
+            count: z.number().default(1),
+          })
+          .default({ count: 1 }),
+      };
+
+      const result = serializeModelSchema(schema);
+
+      expect(result).toEqual({
+        status: { type: 'string', optional: true },
+        completed: { type: 'boolean', optional: true },
+        retries: { type: 'number', optional: true },
+        tags: { type: 'array', items: { type: 'string' }, optional: true },
+        meta: {
+          type: 'object',
+          items: {
+            count: { type: 'number', optional: true },
+          },
+          optional: true,
+        },
+      });
+    });
+
+    test('serializes ZodDefault inside an array of plain objects', () => {
+      const schema = {
+        items: [{ x: z.number().default(0) }],
+      };
+
+      const result = serializeModelSchema(schema);
+
+      expect(result).toEqual({
+        items: [{ x: { type: 'number', optional: true } }],
+      });
+    });
+
+    test('preserves optional flag when combined with default', () => {
+      const schema = {
+        optionalThenDefault: z.string().optional().default('a'),
+        defaultThenOptional: z.string().default('a').optional(),
+        nullableThenDefault: z.number().nullable().default(null),
+      };
+
+      const result = serializeModelSchema(schema);
+
+      expect(result).toEqual({
+        optionalThenDefault: { type: 'string', optional: true },
+        defaultThenOptional: { type: 'string', optional: true },
+        nullableThenDefault: { type: 'number', optional: true },
+      });
+    });
+  });
 });
