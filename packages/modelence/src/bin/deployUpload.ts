@@ -119,6 +119,8 @@ export async function runDeploy({
     // Absent on Studio versions before it was reported.
     missingEnvVars?: string[];
     configUrl?: string;
+    // Set when the deploy adds paid databases: it starts once approved there.
+    approvalUrl?: string;
   }>(host, '/api/deploy', {
     method: 'POST',
     token,
@@ -135,6 +137,14 @@ export async function runDeploy({
   });
 
   console.log(`Deployment started: ${result.deploymentUrl}`);
+  // On stderr, so it shows at once even when stdout is held, and whether or
+  // not this command waits for the deploy.
+  if (result.approvalUrl) {
+    console.error(
+      `This deploy adds paid databases. It starts once someone approves them at ${result.approvalUrl} ` +
+        '(within 30 minutes).'
+    );
+  }
   const missing = describeMissingEnvVars(result.missingEnvVars, result.configUrl);
   if (missing) {
     console.warn(`Warning: ${missing}`);

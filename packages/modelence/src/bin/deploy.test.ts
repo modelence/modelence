@@ -972,6 +972,22 @@ describe('after the deploy starts', () => {
     expect(polled()).toBe(true);
   });
 
+  // An agent that doesn't wait still gets the link, or the deploy just expires.
+  it('prints the approval link of a deploy that adds paid databases, also without waiting', async () => {
+    vi.mocked(isAgentShell).mockReturnValue(true);
+    const deployRoute = request.getMockImplementation();
+    request.mockImplementation(async (host, path, args) => {
+      const result = (await deployRoute?.(host, path, args)) as Record<string, unknown>;
+      return path === '/api/deploy' ? { ...result, approvalUrl: 'https://approve' } : result;
+    });
+    await deploy({ ...options, confirm: true });
+    expect(polled()).toBe(false);
+    expect(vi.mocked(console.error).mock.calls.map(([line]) => line)).toContain(
+      'This deploy adds paid databases. It starts once someone approves them at https://approve ' +
+        '(within 30 minutes).'
+    );
+  });
+
   it('returns at once with --no-wait, also with a person at the terminal', async () => {
     await deploy({ ...options, wait: false });
     expect(polled()).toBe(false);
@@ -1086,7 +1102,7 @@ describe('status polling', () => {
     ]);
   });
 
-  it('prints the approval link once, waits, and keeps a full build deadline after it', async () => {
+  it('waits for approval, and keeps a full build deadline after it', async () => {
     vi.useFakeTimers();
     const pending = { ...completed, status: 'approval-pending', approvalUrl: 'https://approve' };
     request.mockImplementation(async () => pending);
@@ -1101,11 +1117,12 @@ describe('status polling', () => {
     request.mockImplementation(async () => completed);
     await vi.advanceTimersByTimeAsync(3000);
     await following;
-    const lines = vi.mocked(console.log).mock.calls.map(([line]) => line);
-    expect(
-      lines.filter((line) => String(line).startsWith('This deploy adds paid databases'))
-    ).toEqual(['This deploy adds paid databases. Approve them at https://approve']);
-    expect(lines).toContain('Live at https://site.example');
+    expect(vi.mocked(console.error).mock.calls.map(([line]) => line)).toEqual([
+      'Waiting for approval...',
+    ]);
+    expect(vi.mocked(console.log).mock.calls.map(([line]) => line)).toContain(
+      'Live at https://site.example'
+    );
     expect(process.exitCode).toBe(0);
   });
 

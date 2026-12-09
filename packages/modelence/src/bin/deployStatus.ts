@@ -103,16 +103,9 @@ export async function followDeploy(
     logCursor = status.logCursor ?? logCursor;
 
     if (status.status !== lastStatus) {
-      // Waiting for approval doesn't count toward the build's time; Studio
-      // fails a deploy nobody approves.
-      if (lastStatus === 'approval-pending') {
-        deadline = Date.now() + POLL_TIMEOUT_MS;
-      }
+      // The link was printed when the deploy started (runDeploy).
       if (status.status === 'approval-pending') {
-        console.log(
-          `This deploy adds paid databases. Approve them at ${status.approvalUrl ?? 'the dashboard'}`
-        );
-        console.log('Waiting for approval...');
+        console.error('Waiting for approval...');
       }
       lastStatus = status.status;
       const message = describeStatus(status);
@@ -163,6 +156,8 @@ export async function followDeploy(
     }
 
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+    // Waiting for approval doesn't count toward the build's time; Studio
+    // fails a deploy nobody approves.
     if (status.status === 'approval-pending') {
       deadline = Math.max(deadline, Date.now() + POLL_TIMEOUT_MS);
     }
