@@ -15,7 +15,7 @@ Dockerfile: that build needs no Dockerfile upkeep and serves `static` directorie
 
 ```json modelence.config.json
 {
-  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
     "api": {
       "type": "service",
@@ -130,7 +130,7 @@ CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 ```json modelence.config.json
 {
-  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
     "api": {
       "type": "service",
@@ -162,7 +162,7 @@ CMD ["/server"]
 
 ```json modelence.config.json
 {
-  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
     "api": {
       "type": "service",
@@ -184,7 +184,7 @@ http.ListenAndServe(":"+port, mux)
 
 ```json modelence.config.json
 {
-  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
     "worker": {
       "type": "service",
