@@ -9,7 +9,7 @@ import { Store } from '../data/store';
 import { acquireLock } from '../lock/helpers';
 import { getMongodbUri } from '@/db/client';
 
-const cronJobs: Record<string, CronJob> = {};
+const cronJobs: Record<string, CronJob> = Object.create(null);
 let cronJobsInterval: NodeJS.Timeout | null = null;
 let checkingDueJobs = false;
 const CRON_LOCK_CACHE_DURATION = time.seconds(10);
