@@ -31,14 +31,18 @@ type InferZodType<T> = T extends z.ZodType
     ? T['_output']
     : never;
 
-// A zod 4 field is optional when it's a ZodOptional. A zod 3 one, read by
-// shape, when its value may be undefined: .optional() is, .default() isn't.
+/*
+  A field is an optional key when its schema is a ZodOptional, in either
+  version. A zod 3 one is told by its definition's typeName, a string enum
+  member that the template literal turns into its value. z.any(), z.unknown()
+  and .default() fields stay required, as zod 4 infers them.
+*/
 type IsOptionalZodType<T> = T extends z.ZodType
   ? T extends z.ZodOptional<z.ZodType>
     ? true
     : false
-  : T extends Zod3TypeLike
-    ? undefined extends T['_output']
+  : T extends { readonly _def: { readonly typeName: infer Name extends string } }
+    ? `${Name}` extends 'ZodOptional'
       ? true
       : false
     : false;

@@ -196,5 +196,35 @@ describe('data/types', () => {
       }>().toMatchTypeOf<Doc>();
       expectTypeOf<{ title: string; meta: { priority: number } }>().not.toMatchTypeOf<Doc>();
     });
+
+    test('makes only .optional() zod 3 fields optional keys, as zod 4 does', () => {
+      type OptionalKeys<T> = {
+        [K in keyof T]-?: object extends Pick<T, K> ? K : never;
+      }[keyof T];
+
+      const _zod3Definition = {
+        anything: z3.any(),
+        unknownValue: z3.unknown(),
+        maybeNull: z3.string().nullable(),
+        orUndefined: z3.string().or(z3.undefined()),
+        withDefault: z3.string().default('x'),
+        optional: z3.string().optional(),
+      };
+      const _zod4Definition = {
+        anything: z.any(),
+        unknownValue: z.unknown(),
+        maybeNull: schema.string().nullable(),
+        orUndefined: z.string().or(z.undefined()),
+        withDefault: schema.string().default('x'),
+        optional: schema.string().optional(),
+      };
+
+      expectTypeOf<
+        OptionalKeys<schema.infer<typeof _zod3Definition>>
+      >().toEqualTypeOf<'optional'>();
+      expectTypeOf<
+        OptionalKeys<schema.infer<typeof _zod4Definition>>
+      >().toEqualTypeOf<'optional'>();
+    });
   });
 });

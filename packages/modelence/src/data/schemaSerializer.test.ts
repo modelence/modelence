@@ -11,6 +11,16 @@ import { schema as modelenceSchema } from './types';
   same: Cloud's data viewer reads the result. The zod 3 namespace is typed as
   zod 4's so one test body serves both; at runtime each builds its own kind.
 */
+enum Priority {
+  Low,
+  High,
+}
+
+enum Color {
+  Red = 'red',
+  Blue = 'blue',
+}
+
 const zodVersions = [
   ['zod 3', z3 as unknown as typeof z4, 3],
   ['zod 4', z4, 4],
@@ -825,13 +835,80 @@ describe.each(zodVersions)('data/schemaSerializer (%s)', (_label, z, version) =>
       const result = serializeModelSchema({
         record: z.record(z.string(), z.number()),
         literal: z.literal('a'),
+        bigint: z.bigint(),
+        nan: z.nan(),
       });
 
       expect(result).toEqual({
         record: { type: 'custom', typeName: 'ZodRecord' },
         literal: { type: 'custom', typeName: 'ZodLiteral' },
+        bigint: { type: 'custom', typeName: 'ZodBigInt' },
+        nan: { type: 'custom', typeName: 'ZodNaN' },
       });
     });
+
+    test('serializes a discriminated union as a union', () => {
+      const result = serializeModelSchema({
+        shape: z.discriminatedUnion('kind', [
+          z.object({ kind: z.literal('circle'), radius: z.number() }),
+          z.object({ kind: z.literal('square'), side: z.number() }),
+        ]),
+      });
+
+      expect(result).toEqual({
+        shape: {
+          type: 'union',
+          items: [
+            {
+              type: 'object',
+              items: {
+                kind: { type: 'custom', typeName: 'ZodLiteral' },
+                radius: { type: 'number' },
+              },
+            },
+            {
+              type: 'object',
+              items: {
+                kind: { type: 'custom', typeName: 'ZodLiteral' },
+                side: { type: 'number' },
+              },
+            },
+          ],
+        },
+      });
+    });
+
+    test("serializes a native enum by its values, not a numeric enum's reverse names", () => {
+      const result = serializeModelSchema({
+        priority: z.nativeEnum(Priority),
+        color: z.nativeEnum(Color),
+      });
+
+      expect(result).toEqual({
+        priority: { type: 'enum', items: ['0', '1'] },
+        color: { type: 'enum', items: ['red', 'blue'] },
+      });
+    });
+  });
+});
+
+describe('data/schemaSerializer (zod 4 only)', () => {
+  test('names a snake_case kind the way zod 3 would', () => {
+    const result = serializeModelSchema({ slug: z4.templateLiteral(['id-', z4.number()]) });
+
+    expect(result).toEqual({ slug: { type: 'custom', typeName: 'ZodTemplateLiteral' } });
+  });
+
+  test('serializes .optional().nonoptional() as required', () => {
+    const result = serializeModelSchema({ name: z4.string().optional().nonoptional() });
+
+    expect(result).toEqual({ name: { type: 'string' } });
+  });
+
+  test('keeps nullable inside nonoptional', () => {
+    const result = serializeModelSchema({ name: z4.string().nullable().nonoptional() });
+
+    expect(result).toEqual({ name: { type: 'string', optional: true } });
   });
 });
 

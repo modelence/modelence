@@ -35,6 +35,37 @@ type Zod4Def = Record<string, unknown> & { type?: string };
 
 const PRIMITIVES = new Set(['string', 'number', 'boolean', 'date']);
 
+// zod 4 types whose zod 3 name isn't just the type capitalized.
+const ZOD3_NAMES: Record<string, string> = {
+  bigint: 'ZodBigInt',
+  nan: 'ZodNaN',
+};
+
+/** The name zod 3 gives a zod 4 type: 'record' is 'ZodRecord', 'template_literal' 'ZodTemplateLiteral'. */
+function zod3Name(type: string): string {
+  if (ZOD3_NAMES[type]) {
+    return ZOD3_NAMES[type];
+  }
+  const words = type.split('_').map((word) => word.charAt(0).toUpperCase() + word.slice(1));
+  return `Zod${words.join('')}`;
+}
+
+/*
+  An enum's values from its entries, the way zod itself reads them. A numeric
+  TypeScript enum's object also maps each number back to its name
+  ({ A: 0, '0': 'A' }); those reverse entries aren't values.
+*/
+function getEnumValues(entries: Record<string, unknown>): unknown[] {
+  const numbers = Object.values(entries).filter((value) => typeof value === 'number');
+  return Object.entries(entries)
+    .filter(([key]) => !numbers.includes(Number(key)))
+    .map(([, value]) => value);
+}
+
+function zod4Type(schema: ZodSchemaLike): string | undefined {
+  return (schema as { _zod?: { def?: Zod4Def } })._zod?.def?.type;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -76,17 +107,28 @@ function readZod4(schema: ZodSchemaLike, def: Zod4Def): ZodNode {
       };
     case 'catch':
     case 'readonly':
-    case 'nonoptional':
       return { kind: 'wrapper', inner: def.innerType as ZodSchemaLike };
+    case 'nonoptional': {
+      // .optional().nonoptional() is required again: skip the optional it wraps.
+      let inner = def.innerType as ZodSchemaLike;
+      while (zod4Type(inner) === 'optional') {
+        inner = (inner as { _zod: { def: Zod4Def } })._zod.def.innerType as ZodSchemaLike;
+      }
+      return { kind: 'wrapper', inner };
+    }
     case 'pipe': {
       // A transform is a pipe into a 'transform' step: the input is stored.
       const out = def.out as ZodSchemaLike;
-      const outType = (out as { _zod?: { def?: Zod4Def } })._zod?.def?.type;
-      return { kind: 'wrapper', inner: outType === 'transform' ? (def.in as ZodSchemaLike) : out };
+      return {
+        kind: 'wrapper',
+        inner: zod4Type(out) === 'transform' ? (def.in as ZodSchemaLike) : out,
+      };
     }
     case 'enum':
-      return { kind: 'enum', values: Object.values(def.entries as Record<string, unknown>) };
+      // Also z.nativeEnum(), which zod 4 makes an enum.
+      return { kind: 'enum', values: getEnumValues(def.entries as Record<string, unknown>) };
     case 'union':
+      // Also z.discriminatedUnion(), which zod 4 makes a union.
       return { kind: 'union', options: def.options as ZodSchemaLike[] };
     case 'custom': {
       const description = (schema as { description?: unknown }).description;
@@ -96,7 +138,7 @@ function readZod4(schema: ZodSchemaLike, def: Zod4Def): ZodNode {
       };
     }
     default:
-      return { kind: 'custom', typeName: `Zod${type.charAt(0).toUpperCase()}${type.slice(1)}` };
+      return { kind: 'custom', typeName: zod3Name(type) };
   }
 }
 
@@ -140,7 +182,10 @@ function readZod3(def: Zod3Def): ZodNode {
         : { kind: 'wrapper', inner: def.schema as ZodSchemaLike };
     case 'ZodEnum':
       return { kind: 'enum', values: def.values as readonly unknown[] };
+    case 'ZodNativeEnum':
+      return { kind: 'enum', values: getEnumValues(def.values as Record<string, unknown>) };
     case 'ZodUnion':
+    case 'ZodDiscriminatedUnion':
       return { kind: 'union', options: def.options as ZodSchemaLike[] };
     default:
       return { kind: 'custom', typeName };
