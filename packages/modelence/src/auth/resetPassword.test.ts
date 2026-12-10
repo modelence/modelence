@@ -1354,11 +1354,11 @@ describe('auth/resetPassword', () => {
       expect(result?.redirect).toContain('status=error');
       expect(result?.redirect).toContain(friendlyParam);
       expect(result?.redirect).not.toContain('bad-token');
-      // Printed for the Logs page and sent to APM.
+      // Printed once, for the Logs page.
       expect(mockLogError).toHaveBeenCalledWith('Error handling password reset landing:', {
         error: expect.any(Error),
       });
-      expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+      expect(mockCaptureError).not.toHaveBeenCalled();
     });
 
     test('redirects with the friendly error when the token is expired', async () => {

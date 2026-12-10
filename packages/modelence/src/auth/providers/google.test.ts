@@ -282,9 +282,9 @@ describe('auth/providers/google', () => {
     expect(mockSendOAuthError).toHaveBeenCalledWith(res, 500, 'Authentication failed', {
       platform: 'web',
     });
-    // Printed for the Logs page and sent to APM.
+    // Printed once, for the Logs page.
     expect(mockLogError).toHaveBeenCalledWith('Google OAuth error:', { error: expect.any(Error) });
-    expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+    expect(mockCaptureError).not.toHaveBeenCalled();
     consoleError.mockRestore();
   });
 });

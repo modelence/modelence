@@ -86,7 +86,7 @@ describe('methods/index', () => {
     );
   });
 
-  test('runMethod captures and propagates errors', async () => {
+  test('runMethod propagates errors without printing them', async () => {
     const { createQuery, runMethod } = await import('./index');
     const handler: Handler = async () => {
       throw new Error('fail');
@@ -95,10 +95,10 @@ describe('methods/index', () => {
     createQuery('demo.fail', handlerSpy as never);
 
     await expect(runMethod('demo.fail', {}, { roles: [] } as never)).rejects.toThrow('fail');
-    expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+    expect(mockCaptureError).not.toHaveBeenCalled();
   });
 
-  test('runLiveMethod captures and propagates errors', async () => {
+  test('runLiveMethod propagates errors without printing them', async () => {
     const { createQuery, runLiveMethod } = await import('./index');
     const handler: Handler = async () => {
       throw new Error('live fail');
@@ -108,6 +108,6 @@ describe('methods/index', () => {
     await expect(runLiveMethod('demo.liveFail', {}, { roles: [] } as never)).rejects.toThrow(
       'live fail'
     );
-    expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+    expect(mockCaptureError).not.toHaveBeenCalled();
   });
 });

@@ -2,7 +2,7 @@
 
 import { time } from '../time';
 import { CronJob, CronJobInputParams } from './types';
-import { captureError, logError } from '@/telemetry';
+import { logError } from '@/telemetry';
 import { Module } from '../app/module';
 import { schema } from '../data/types';
 import { Store } from '../data/store';
@@ -128,10 +128,11 @@ async function tickCronJobs() {
       const { startTs, lastTimeoutReportTs } = state;
       if (startTs && (lastTimeoutReportTs ?? startTs) + params.timeout < now) {
         state.lastTimeoutReportTs = now;
-        const timeoutError = new Error(
-          `Cron job '${alias}' timed out after ${params.timeout}ms and is still running (${now - startTs}ms elapsed)`
-        );
-        captureError(timeoutError);
+        logError('Cron job timed out and is still running:', {
+          alias,
+          timeoutMs: params.timeout,
+          elapsedMs: now - startTs,
+        });
       }
       continue;
     }
@@ -163,7 +164,6 @@ async function tickCronJobs() {
       }
     }
   } catch (error) {
-    captureError(error instanceof Error ? error : new Error(String(error)));
     logError('Error refreshing cron job schedules:', { error });
   } finally {
     checkingDueJobs = false;
@@ -190,8 +190,6 @@ async function runCronJob(job: CronJob) {
     handleCronJobCompletion(state, params, currentStartTs);
   } catch (err) {
     handleCronJobCompletion(state, params, currentStartTs);
-    const error = err instanceof Error ? err : new Error(String(err));
-    captureError(error);
     logError('Error in cron job:', { error: err, alias });
   }
 }

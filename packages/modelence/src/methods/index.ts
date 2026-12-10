@@ -1,5 +1,4 @@
 import { requireServer } from '../utils';
-import { captureError } from '@/telemetry';
 import { requireAccess } from '../auth/role';
 import { Method, MethodDefinition, MethodType, Args, Context } from './types';
 import { LiveData } from '../live-query';
@@ -72,18 +71,11 @@ export async function runMethod(name: string, args: Args, context: Context) {
   if (!method) {
     throw new Error(`Method with name '${name}' is not defined.`);
   }
-  const { type, handler } = method;
+  const { handler } = method;
 
-  let response;
-  try {
-    requireAccess(context.roles, method.permissions);
-    response = await handler(args, context);
-  } catch (error) {
-    captureError(error instanceof Error ? error : new Error(String(error)));
-    throw error;
-  }
-
-  return response;
+  // A failure isn't logged here: the HTTP handler and live queries log it, so it prints once.
+  requireAccess(context.roles, method.permissions);
+  return await handler(args, context);
 }
 
 /**
@@ -103,20 +95,14 @@ export async function runLiveMethod(name: string, args: Args, context: Context):
     throw new Error(`Live methods are only supported for queries`);
   }
 
-  let result;
-  try {
-    requireAccess(context.roles, method.permissions);
+  requireAccess(context.roles, method.permissions);
 
-    result = await handler(args, context);
+  const result = await handler(args, context);
 
-    if (!(result instanceof LiveData)) {
-      throw new Error(
-        `Live query handler for '${name}' must return a LiveData object with fetch and watch functions. See https://docs.modelence.com/live-queries`
-      );
-    }
-  } catch (error) {
-    captureError(error instanceof Error ? error : new Error(String(error)));
-    throw error;
+  if (!(result instanceof LiveData)) {
+    throw new Error(
+      `Live query handler for '${name}' must return a LiveData object with fetch and watch functions. See https://docs.modelence.com/live-queries`
+    );
   }
 
   return result;

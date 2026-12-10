@@ -24,7 +24,11 @@ vi.doMock('../telemetry', () => ({
   logDebug: mockLogDebug,
 }));
 
-const { ValidationError } = await import('../error');
+const { ModelenceError, ValidationError } = await import('../error');
+
+class UpstreamError extends ModelenceError {
+  status = 503;
+}
 const { setSecurityConfig } = await import('../app/securityConfig');
 const { createRouteHandler } = await import('./handler');
 
@@ -509,7 +513,7 @@ describe('routes/handler', () => {
     expect(res.setHeader).toHaveBeenNthCalledWith(2, 'Content-Type', 'application/vnd.ms-excel');
   });
 
-  test('handles ModelenceError gracefully and reports to captureError', async () => {
+  test('sends a 4xx ModelenceError without printing it', async () => {
     const error = new ValidationError('fail');
     const handler = createRouteHandler('GET', '/test', async () => {
       throw error;
@@ -517,12 +521,28 @@ describe('routes/handler', () => {
 
     await handler(baseReq, res, next);
 
-    expect(mockCaptureError).toHaveBeenCalledWith(error);
+    expect(mockLogError).not.toHaveBeenCalled();
+    expect(mockCaptureError).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.send).toHaveBeenCalledWith('fail');
   });
 
-  test('logs generic errors, captures them, and sends 500', async () => {
+  test('prints a 5xx ModelenceError once and sends its status', async () => {
+    const error = new UpstreamError('upstream down');
+    const handler = createRouteHandler('GET', '/test', async () => {
+      throw error;
+    });
+
+    await handler(baseReq, res, next);
+
+    expect(mockLogError).toHaveBeenCalledTimes(1);
+    expect(mockLogError).toHaveBeenCalledWith('Error in route handler:', { error, path: '/test' });
+    expect(mockCaptureError).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.send).toHaveBeenCalledWith('upstream down');
+  });
+
+  test('prints a generic error once and sends 500', async () => {
     const error = new Error('boom');
     const handler = createRouteHandler('GET', '/test', async () => {
       throw error;
@@ -530,21 +550,26 @@ describe('routes/handler', () => {
 
     await handler(baseReq, res, next);
 
-    expect(mockCaptureError).toHaveBeenCalledWith(error);
+    expect(mockLogError).toHaveBeenCalledTimes(1);
     expect(mockLogError).toHaveBeenCalledWith('Error in route handler:', { error, path: '/test' });
+    expect(mockCaptureError).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(500);
     expect(res.send).toHaveBeenCalledWith('Error: boom');
   });
 
-  test('wraps non-Error thrown values before passing to captureError', async () => {
+  test('prints a thrown non-Error value once and sends 500', async () => {
     const handler = createRouteHandler('GET', '/test', async () => {
       throw 'string failure';
     });
 
     await handler(baseReq, res, next);
 
-    expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
-    expect(mockCaptureError.mock.calls[0][0].message).toBe('string failure');
+    expect(mockLogError).toHaveBeenCalledTimes(1);
+    expect(mockLogError).toHaveBeenCalledWith('Error in route handler:', {
+      error: 'string failure',
+      path: '/test',
+    });
+    expect(mockCaptureError).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(500);
     expect(res.send).toHaveBeenCalledWith('string failure');
   });

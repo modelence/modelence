@@ -223,7 +223,7 @@ describe('auth/providers/oauthCommon', () => {
           expect(mockLogError).toHaveBeenCalledWith('Error in login.onSuccess hook:', {
             error: expect.any(Error),
           });
-          expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+          expect(mockCaptureError).not.toHaveBeenCalled();
         } finally {
           consoleErrorSpy.mockRestore();
         }
@@ -261,7 +261,7 @@ describe('auth/providers/oauthCommon', () => {
           expect(mockLogError).toHaveBeenCalledWith('Error in onLoginError hook:', {
             error: expect.any(Error),
           });
-          expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+          expect(mockCaptureError).not.toHaveBeenCalled();
         } finally {
           consoleErrorSpy.mockRestore();
         }
@@ -595,7 +595,7 @@ describe('auth/providers/oauthCommon', () => {
           expect(mockLogError).toHaveBeenCalledWith('Error in signup.onError hook:', {
             error: expect.any(Error),
           });
-          expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+          expect(mockCaptureError).not.toHaveBeenCalled();
         } finally {
           consoleErrorSpy.mockRestore();
         }
@@ -752,7 +752,7 @@ describe('auth/providers/oauthCommon', () => {
           expect(mockLogError).toHaveBeenCalledWith('Error in login.onSuccess hook:', {
             error: expect.any(Error),
           });
-          expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+          expect(mockCaptureError).not.toHaveBeenCalled();
         } finally {
           consoleErrorSpy.mockRestore();
         }
@@ -1012,7 +1012,7 @@ describe('auth/providers/oauthCommon', () => {
           expect(mockLogError).toHaveBeenCalledWith('Error in onLoginError hook:', {
             error: expect.any(Error),
           });
-          expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+          expect(mockCaptureError).not.toHaveBeenCalled();
         } finally {
           consoleErrorSpy.mockRestore();
         }
@@ -1085,7 +1085,7 @@ describe('auth/providers/oauthCommon', () => {
           expect(mockLogError).toHaveBeenCalledWith('Error in signup.onSuccess hook:', {
             error: expect.any(Error),
           });
-          expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+          expect(mockCaptureError).not.toHaveBeenCalled();
         } finally {
           consoleErrorSpy.mockRestore();
         }
@@ -1453,7 +1453,7 @@ describe('auth/providers/oauthCommon', () => {
         expect(mockLogError).toHaveBeenCalledWith('Error in onAfterOAuthLink hook:', {
           error: expect.any(Error),
         });
-        expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+        expect(mockCaptureError).not.toHaveBeenCalled();
       } finally {
         consoleErrorSpy.mockRestore();
       }
@@ -1849,13 +1849,11 @@ describe('auth/providers/oauthCommon', () => {
 
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({ error: 'Server error' });
-      // Printed for the Logs page and sent to APM.
+      // Printed once, for the Logs page.
       expect(mockLogError).toHaveBeenCalledWith('Unhandled error in authConfig.errorComponent:', {
         error: expect.objectContaining({ message: 'render failed' }),
       });
-      expect(mockCaptureError).toHaveBeenCalledWith(
-        expect.objectContaining({ message: 'render failed' })
-      );
+      expect(mockCaptureError).not.toHaveBeenCalled();
     });
 
     describe('oauthErrorRedirectUrl', () => {
@@ -1961,7 +1959,7 @@ describe('auth/providers/oauthCommon', () => {
             error: expect.any(Error),
           })
         );
-        expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+        expect(mockCaptureError).not.toHaveBeenCalled();
 
         // clearAllMocks leaves a spy's implementation in place, so this one
         // would otherwise blank the site URL for every later test.

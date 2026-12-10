@@ -5,7 +5,7 @@ import { authenticate } from '../auth';
 import { getMongodbUri } from '../db/client';
 import { isRequestFromAllowedOrigin } from '../app/requestGuards';
 import type { Context } from '../methods/types';
-import { captureError, logError, logDebug } from '../telemetry';
+import { logError, logDebug } from '../telemetry';
 
 /**
  * Resolves the authentication token for a custom route.
@@ -118,12 +118,14 @@ export function createRouteHandler(
         }
       }
     } catch (error) {
-      captureError(error instanceof Error ? error : new Error(String(error)));
-
+      // Like method calls, a 4xx ModelenceError is the caller's mistake and isn't printed.
+      const isClientError = error instanceof ModelenceError && error.status < 500;
+      if (!isClientError) {
+        logError('Error in route handler:', { error, path: req.path });
+      }
       if (error instanceof ModelenceError) {
         res.status(error.status).send(error.message);
       } else {
-        logError('Error in route handler:', { error, path: req.path });
         res.status(500).send(String(error));
       }
     }

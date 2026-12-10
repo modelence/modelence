@@ -212,7 +212,7 @@ describe('auth/signup', () => {
       expect(mockLogError).toHaveBeenCalledWith('Error in signup.onSuccess hook:', {
         error: expect.any(Error),
       });
-      expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+      expect(mockCaptureError).not.toHaveBeenCalled();
     } finally {
       consoleErrorSpy.mockRestore();
     }

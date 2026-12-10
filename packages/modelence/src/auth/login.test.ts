@@ -211,7 +211,7 @@ describe('auth/login', () => {
       expect(mockLogError).toHaveBeenCalledWith('Error in login.onSuccess hook:', {
         error: expect.any(Error),
       });
-      expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+      expect(mockCaptureError).not.toHaveBeenCalled();
     } finally {
       consoleErrorSpy.mockRestore();
     }

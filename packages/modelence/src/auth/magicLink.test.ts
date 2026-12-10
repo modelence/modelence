@@ -577,11 +577,11 @@ describe('auth/magicLink', () => {
       expect(result?.redirect).toContain('status=error');
       expect(result?.redirect).toContain(friendlyParam);
       expect(result?.redirect).not.toContain('bad-token');
-      // Printed for the Logs page and sent to APM.
+      // Printed once, for the Logs page.
       expect(mockLogError).toHaveBeenCalledWith('Error handling magic link landing:', {
         error: expect.any(Error),
       });
-      expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+      expect(mockCaptureError).not.toHaveBeenCalled();
     });
 
     test('redirects with the friendly error when the token is expired', async () => {
@@ -1024,14 +1024,14 @@ describe('auth/magicLink', () => {
 
         expect(onAfterEmailVerification).toHaveBeenCalled();
         expect(onAfterLogin).toHaveBeenCalled();
-        // Both failures are printed and sent to APM, not swallowed silently.
+        // Both failures are printed once each, not swallowed silently.
         expect(mockLogError).toHaveBeenCalledWith('Error in onAfterEmailVerification hook:', {
           error: expect.objectContaining({ message: 'async hook boom' }),
         });
         expect(mockLogError).toHaveBeenCalledWith('Error in onAfterLogin hook:', {
           error: expect.objectContaining({ message: 'sync hook boom' }),
         });
-        expect(mockCaptureError).toHaveBeenCalledTimes(2);
+        expect(mockCaptureError).not.toHaveBeenCalled();
       });
 
       test('does not fire onAfterEmailVerification when the email was already verified', async () => {
@@ -1674,7 +1674,7 @@ describe('auth/magicLink', () => {
           'Failed to restore a magic link token after a failed signup:',
           { error: restoreError }
         );
-        expect(mockCaptureError).toHaveBeenCalledWith(restoreError);
+        expect(mockCaptureError).not.toHaveBeenCalled();
       });
     });
   });
