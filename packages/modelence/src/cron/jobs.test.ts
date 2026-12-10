@@ -111,6 +111,17 @@ describe('cron/jobs', () => {
     ).toThrow("Duplicate cron job declaration: 'nightlyCleanup' already exists");
   });
 
+  test('defineCronJob accepts aliases that match Object.prototype members', () => {
+    for (const alias of ['constructor', 'toString', 'hasOwnProperty']) {
+      expect(() =>
+        defineCronJob(alias, {
+          interval: mockSeconds(10),
+          handler: async () => {},
+        })
+      ).not.toThrow();
+    }
+  });
+
   test('startCronJobs initializes schedule, fetches last run, and sets interval', async () => {
     const now = Date.now();
     vi.spyOn(Date, 'now').mockReturnValue(now);
