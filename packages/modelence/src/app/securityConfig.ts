@@ -1,3 +1,4 @@
+import bytes from 'bytes';
 import {
   HstsConfig,
   ReferrerPolicy,
@@ -237,21 +238,27 @@ export type SecurityConfig = {
 
 let securityConfig: SecurityConfig = Object.freeze({});
 
-// The forms Express's body parser (the `bytes` package) reads as written: a
-// whole number of bytes, or a size in kb, mb or gb, case-insensitive.
-const BODY_LIMIT_PATTERN = /^(\d+(?:\.\d+)?) *(kb|mb|gb)?$/i;
+// The strings `bytes` reads as written: a whole number of bytes, or a size with
+// a unit. Anything else it reads with parseInt, so '1.5' or '1mb2' would
+// silently become 1 byte.
+const BODY_LIMIT_PATTERN = /^(?:\d+|\d+(?:\.\d+)? *(?:kb|mb|gb|tb|pb))$/i;
 
-function normalizeMethodBodyLimit(limit: string | number): string | number {
-  const isValidNumber = typeof limit === 'number' && Number.isInteger(limit) && limit > 0;
-  const match = typeof limit === 'string' ? BODY_LIMIT_PATTERN.exec(limit.trim()) : null;
-  const isValidString = match !== null && Number(match[1]) > 0;
-  if (!isValidNumber && !isValidString) {
+/**
+ * Reads the limit with `bytes`, the parser Express's body parser uses, and
+ * returns the byte count, so the limit Express enforces is the one checked here.
+ */
+function normalizeMethodBodyLimit(limit: string | number): number {
+  const trimmed = typeof limit === 'string' ? limit.trim() : null;
+  const isWellFormed =
+    typeof limit === 'number' || (trimmed !== null && BODY_LIMIT_PATTERN.test(trimmed));
+  const parsed = trimmed !== null ? bytes.parse(trimmed) : limit;
+  if (!isWellFormed || typeof parsed !== 'number' || !Number.isInteger(parsed) || parsed <= 0) {
     throw new Error(
       `Invalid security.methodBodyLimit ${JSON.stringify(limit)}: expected a positive whole ` +
         "number of bytes or a size such as '256kb' or '1mb'."
     );
   }
-  return limit;
+  return parsed;
 }
 
 /**
