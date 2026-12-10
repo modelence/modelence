@@ -203,7 +203,11 @@ describe('deploy orchestration', () => {
 
   // Its declarations are what Studio checks for values.
   it('sends modelence.config.json with a --prebuilt deploy too', async () => {
-    const declared = { ...spec, env: { DATABASE_URL: { type: 'secret' } } };
+    const declared = {
+      $schema: 'https://cloud.modelence.com/schema/modelence.config.json?version=2',
+      ...spec,
+      env: { DATABASE_URL: { type: 'secret' } },
+    };
     await writeFile(join(project, 'modelence.config.json'), JSON.stringify(declared));
     vi.mocked(getProjectPath).mockImplementation((...parts: string[]) => join(project, ...parts));
     await deploy({ ...options, prebuilt: true });
