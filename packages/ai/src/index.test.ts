@@ -217,11 +217,11 @@ describe('@modelence/ai generateText', () => {
     expect(mockGetConfig).toHaveBeenCalledWith('_system.gemini.apiKey');
     expect(mockCreateGoogleGenerativeAI).toHaveBeenCalledWith({ apiKey: 'google-key' });
     expect(mockGoogleModelFactory).toHaveBeenCalledWith('gemini-1.5-pro');
-    expect(mockCaptureError).toHaveBeenCalledWith(error);
+    expect(mockCaptureError).not.toHaveBeenCalled();
     expect(transaction.end).toHaveBeenCalledWith('error');
   });
 
-  test('captures unsupported provider failures and does not call AI SDK', async () => {
+  test('rethrows unsupported provider failures without printing them or calling AI SDK', async () => {
     const transaction = {
       end: vi.fn(),
       setContext: vi.fn(),
@@ -237,7 +237,7 @@ describe('@modelence/ai generateText', () => {
     ).rejects.toThrow('Unsupported provider: invalid');
 
     expect(mockGenerateText).not.toHaveBeenCalled();
-    expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+    expect(mockCaptureError).not.toHaveBeenCalled();
     expect(transaction.end).toHaveBeenCalledWith('error');
   });
 });

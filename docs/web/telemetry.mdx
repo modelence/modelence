@@ -110,20 +110,24 @@ MODELENCE_LOG_LEVEL=error npm start
 
 ## Reporting Errors
 
-### captureError
-
-Prints an error with its stack trace to stderr, whatever the log level. A thrown value that isn't an `Error` is wrapped in one first:
+Report a caught error with `logError`, passing the error in `args` along with any context:
 
 ```typescript
-import { captureError } from 'modelence/telemetry';
+import { logError } from 'modelence/telemetry';
 
 try {
   await riskyOperation();
 } catch (error) {
-  captureError(error);
+  logError('Risky operation failed:', { error });
   // Handle error...
 }
 ```
+
+Modelence already prints an error that a method, route or cron job throws, except 4xx errors such as `AuthError` or `ValidationError`. Use `logError` for errors you catch and handle.
+
+### captureError (deprecated)
+
+`captureError` used to send errors to Elastic APM, which Modelence Cloud no longer runs. It now prints the error with its stack trace to stderr, whatever the log level, and existing calls keep working. Use `logError` instead.
 
 ### startTransaction (deprecated)
 

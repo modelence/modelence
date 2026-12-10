@@ -1,5 +1,5 @@
 import { getConfig } from 'modelence/server';
-import { startTransaction, captureError } from 'modelence/telemetry';
+import { startTransaction } from 'modelence/telemetry';
 import { generateText as originalGenerateText } from 'ai';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createAnthropic } from '@ai-sdk/anthropic';
@@ -123,7 +123,7 @@ export async function generateText(
     }
     return result;
   } catch (error) {
-    captureError(error as Error);
+    // Not printed here: the method or route that called generateText logs it.
     transaction.end('error');
     throw error;
   }

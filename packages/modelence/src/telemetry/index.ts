@@ -95,6 +95,11 @@ function describeThrownValue(value: unknown): string {
 /**
  * Prints an error, with its stack, to stderr, where Modelence Cloud's Logs page
  * shows it. A thrown non-Error value is wrapped in an Error first.
+ *
+ * @deprecated Use {@link logError}, which follows `MODELENCE_LOG_LEVEL` and takes
+ * context: `logError('Payment failed:', { error, orderId })`. This used to send
+ * errors to Elastic APM, which Modelence Cloud no longer runs. Kept so existing
+ * calls keep working; it will be removed in a future major version.
  */
 export function captureError(error: unknown): void {
   const cause = error instanceof Error ? error : new Error(describeThrownValue(error));
