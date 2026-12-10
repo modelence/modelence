@@ -1,0 +1,241 @@
+import { describe, expect, test, vi } from 'vitest';
+import { ObjectId } from 'mongodb';
+
+import { ValidationError } from '../error';
+import { Store } from './store';
+import { schema } from './types';
+
+const ID = '507f1f77bcf86cd799439011';
+
+// Values a client can send as JSON in place of an id. `undefined` is an omitted argument.
+const NON_ID_VALUES: [string, unknown][] = [
+  ['an operator object', { $ne: null }],
+  ['an empty object', {}],
+  ['a filter on another field', { userId: 'victim' }],
+  ['an $expr filter', { $expr: { $eq: ['$userId', 'victim'] } }],
+  ['an extended JSON id', { $oid: ID }],
+  ['an object imitating an ObjectId', { _bsontype: 'ObjectId', id: ID, toHexString: ID }],
+  ['an array', [ID]],
+  ['a number', 5],
+  ['a boolean', true],
+  ['null', null],
+  ['undefined', undefined],
+];
+
+const NON_SELECTOR_VALUES = NON_ID_VALUES.filter(
+  ([, value]) => typeof value !== 'object' || value === null || Array.isArray(value)
+);
+
+function createStore() {
+  const store = new Store('todos', {
+    schema: { title: schema.string(), userId: schema.string() },
+    indexes: [],
+  });
+  const collection = {
+    findOne: vi.fn().mockResolvedValue(null as never),
+    updateOne: vi.fn().mockResolvedValue({ matchedCount: 1 } as never),
+    deleteOne: vi.fn().mockResolvedValue({ deletedCount: 1 } as never),
+    replaceOne: vi.fn().mockResolvedValue({ matchedCount: 1 } as never),
+    findOneAndUpdate: vi.fn().mockResolvedValue({ value: null } as never),
+    findOneAndDelete: vi.fn().mockResolvedValue(null as never),
+    findOneAndReplace: vi.fn().mockResolvedValue(null as never),
+    updateMany: vi.fn().mockResolvedValue({ matchedCount: 0 } as never),
+    deleteMany: vi.fn().mockResolvedValue({ deletedCount: 0 } as never),
+    find: vi.fn().mockReturnValue({ toArray: vi.fn().mockResolvedValue([] as never) }),
+    countDocuments: vi.fn().mockResolvedValue(0 as never),
+  };
+  (store as unknown as { collection: typeof collection }).collection = collection;
+  return { store, collection };
+}
+
+type TestStore = ReturnType<typeof createStore>['store'];
+type TestCollection = ReturnType<typeof createStore>['collection'];
+type Call = (store: TestStore, value: never) => Promise<unknown>;
+type MethodCase = [string, keyof TestCollection, Call];
+
+const UPDATE = { $set: { title: 'new' } };
+const REPLACEMENT = { title: 'new', userId: 'owner' };
+
+const ID_ONLY_METHODS: MethodCase[] = [
+  ['findById', 'findOne', (store, id) => store.findById(id)],
+  ['requireById', 'findOne', (store, id) => store.requireById(id)],
+  ['updateById', 'updateOne', (store, id) => store.updateById(id, UPDATE)],
+  ['deleteById', 'deleteOne', (store, id) => store.deleteById(id)],
+];
+
+const SELECTOR_METHODS: MethodCase[] = [
+  ['updateOne', 'updateOne', (store, value) => store.updateOne(value, UPDATE)],
+  ['upsertOne', 'updateOne', (store, value) => store.upsertOne(value, UPDATE)],
+  ['deleteOne', 'deleteOne', (store, value) => store.deleteOne(value)],
+  ['replaceOne', 'replaceOne', (store, value) => store.replaceOne(value, REPLACEMENT as never)],
+  ['findOneAndUpdate', 'findOneAndUpdate', (store, value) => store.findOneAndUpdate(value, UPDATE)],
+  ['findOneAndUpsert', 'findOneAndUpdate', (store, value) => store.findOneAndUpsert(value, UPDATE)],
+  ['findOneAndDelete', 'findOneAndDelete', (store, value) => store.findOneAndDelete(value)],
+  [
+    'findOneAndReplace',
+    'findOneAndReplace',
+    (store, value) => store.findOneAndReplace(value, REPLACEMENT as never),
+  ],
+];
+
+// These take only a filter. The driver reads a missing filter as `{}`, so `deleteMany(undefined)`
+// would delete every document.
+const FILTER_ONLY_METHODS: MethodCase[] = [
+  ['updateMany', 'updateMany', (store, value) => store.updateMany(value, UPDATE)],
+  ['upsertMany', 'updateMany', (store, value) => store.upsertMany(value, UPDATE)],
+  ['deleteMany', 'deleteMany', (store, value) => store.deleteMany(value)],
+];
+
+// These also take only a filter. The driver reads a missing filter as `{}`, so `findOne(undefined)`
+// would return the first document and `fetch(undefined)` every document.
+const QUERY_METHODS: MethodCase[] = [
+  ['findOne', 'findOne', (store, value) => store.findOne(value)],
+  ['requireOne', 'findOne', (store, value) => store.requireOne(value)],
+  ['fetch', 'find', (store, value) => store.fetch(value)],
+  ['countDocuments', 'countDocuments', (store, value) => store.countDocuments(value)],
+];
+
+function getFilter(collection: TestCollection, method: keyof TestCollection) {
+  return collection[method].mock.calls[0]?.[0] as { _id?: unknown };
+}
+
+describe.each(ID_ONLY_METHODS)('Store.%s', (_name, collectionMethod, call) => {
+  test.each(NON_ID_VALUES)('rejects %s', async (_label, value) => {
+    const { store, collection } = createStore();
+
+    await expect(call(store, value as never)).rejects.toThrow(ValidationError);
+    expect(collection[collectionMethod]).not.toHaveBeenCalled();
+  });
+
+  test('does not repeat the rejected value in the error', async () => {
+    const { store } = createStore();
+
+    await expect(call(store, { secret: 'hunter2' } as never)).rejects.not.toThrow(/hunter2/);
+  });
+
+  test('rejects a string that is not a valid id', async () => {
+    const { store, collection } = createStore();
+
+    await expect(call(store, 'not-an-id' as never)).rejects.toThrow(ValidationError);
+    expect(collection[collectionMethod]).not.toHaveBeenCalled();
+  });
+});
+
+describe.each([...ID_ONLY_METHODS, ...SELECTOR_METHODS])(
+  'Store.%s with an id',
+  (_name, collectionMethod, call) => {
+    // requireById throws because the mocked record doesn't exist; only the query matters here.
+    const run = (store: TestStore, value: unknown) =>
+      call(store, value as never).catch(() => undefined);
+
+    test('converts a string', async () => {
+      const { store, collection } = createStore();
+
+      await run(store, ID);
+
+      const { _id } = getFilter(collection, collectionMethod);
+      expect(_id).toBeInstanceOf(ObjectId);
+      expect(String(_id)).toBe(ID);
+    });
+
+    test('accepts an ObjectId', async () => {
+      const { store, collection } = createStore();
+      const id = new ObjectId(ID);
+
+      await run(store, id);
+
+      expect(getFilter(collection, collectionMethod)).toEqual({ _id: id });
+    });
+
+    test('accepts an ObjectId from another copy of bson', async () => {
+      const { store, collection } = createStore();
+      const foreignId = { _bsontype: 'ObjectId', toHexString: () => ID };
+
+      await run(store, foreignId);
+
+      expect(getFilter(collection, collectionMethod)._id).toBe(foreignId);
+    });
+  }
+);
+
+describe.each(SELECTOR_METHODS)('Store.%s', (_name, collectionMethod, call) => {
+  test.each(NON_SELECTOR_VALUES)('rejects %s', async (_label, value) => {
+    const { store, collection } = createStore();
+
+    await expect(call(store, value as never)).rejects.toThrow(ValidationError);
+    expect(collection[collectionMethod]).not.toHaveBeenCalled();
+  });
+
+  test('passes a filter through unchanged', async () => {
+    const { store, collection } = createStore();
+    const filter = { _id: new ObjectId(ID), userId: 'owner' };
+
+    await call(store, filter as never);
+
+    expect(getFilter(collection, collectionMethod)).toBe(filter);
+  });
+});
+
+const NON_FILTER_VALUES: [string, unknown][] = [
+  ...NON_SELECTOR_VALUES,
+  ['an id string', ID],
+  ['an ObjectId', new ObjectId(ID)],
+  ['an ObjectId from another copy of bson', { _bsontype: 'ObjectId', toHexString: () => ID }],
+];
+
+describe.each([...FILTER_ONLY_METHODS, ...QUERY_METHODS])(
+  'Store.%s',
+  (_name, collectionMethod, call) => {
+    // requireOne throws because the mocked record doesn't exist; only the query matters here.
+    const run = (store: TestStore, value: unknown) =>
+      call(store, value as never).catch(() => undefined);
+
+    test.each(NON_FILTER_VALUES)('rejects %s', async (_label, value) => {
+      const { store, collection } = createStore();
+
+      await expect(call(store, value as never)).rejects.toThrow(ValidationError);
+      expect(collection[collectionMethod]).not.toHaveBeenCalled();
+    });
+
+    test('passes a filter through unchanged', async () => {
+      const { store, collection } = createStore();
+      const filter = { userId: 'owner' };
+
+      await run(store, filter);
+
+      expect(getFilter(collection, collectionMethod)).toBe(filter);
+    });
+
+    test('passes an empty filter through, since a caller can mean every document', async () => {
+      const { store, collection } = createStore();
+
+      await run(store, {});
+
+      expect(getFilter(collection, collectionMethod)).toEqual({});
+    });
+  }
+);
+
+describe('Store.updateById and Store.deleteById', () => {
+  test('forward the update and options and return the result', async () => {
+    const { store, collection } = createStore();
+    const options = { session: {} as never };
+
+    await expect(store.updateById(ID, UPDATE, options)).resolves.toEqual({ matchedCount: 1 });
+    await expect(store.deleteById(ID, options)).resolves.toEqual({ deletedCount: 1 });
+
+    expect(collection.updateOne).toHaveBeenCalledWith(expect.anything(), UPDATE, options);
+    expect(collection.deleteOne).toHaveBeenCalledWith(expect.anything(), options);
+  });
+
+  test('do not accept a filter in their types', () => {
+    const { store } = createStore();
+    const assertTypes = () => {
+      // @ts-expect-error a filter is not an id
+      void store.updateById({ userId: 'owner' }, UPDATE);
+      // @ts-expect-error a filter is not an id
+      void store.deleteById({ userId: 'owner' });
+    };
+    expect(assertTypes).toBeTypeOf('function');
+  });
+});

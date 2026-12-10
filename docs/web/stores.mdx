@@ -177,8 +177,8 @@ await dbTodos.updateOne(
   { $set: { isCompleted: true } }
 );
 
-// Update one with convenience selector (by ID string)
-await dbTodos.updateOne(
+// Update one by ID
+await dbTodos.updateById(
   todoId,
   { $set: { isCompleted: true } }
 );
@@ -215,9 +215,19 @@ await dbTodos.updateMany(
 // Delete one
 await dbTodos.deleteOne({ _id: new ObjectId(todoId) });
 
+// Delete one by ID
+await dbTodos.deleteById(todoId);
+
 // Delete many
 await dbTodos.deleteMany({ isCompleted: true });
 ```
+
+<Warning>
+`updateOne`, `upsertOne`, `deleteOne`, `replaceOne` and the `findOneAnd*` methods accept an id or a
+filter. An object sent by the client in place of an id would be used as the filter, so
+[validate ids](/core-concepts/modules#5-validate-method-arguments) that come from the client.
+`findById`, `requireById`, `updateById` and `deleteById` only accept a string or an `ObjectId`.
+</Warning>
 
 ### Advanced Operations
 

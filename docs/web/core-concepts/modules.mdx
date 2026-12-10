@@ -80,9 +80,11 @@ Read `user` from the handler context and check it explicitly. For an
 unauthenticated caller, `user` is `null`:
 
 ```typescript
-import { Module, ObjectId } from 'modelence/server';
+import { Module, schema } from 'modelence/server';
 import { AuthError } from 'modelence';
 import { dbTodos } from './db';
+
+const idArgs = schema.object({ id: schema.string() });
 
 export default new Module('todo', {
   queries: {
@@ -103,7 +105,7 @@ export default new Module('todo', {
 
   mutations: {
     // Admin only
-    async adminDelete({ id }, { user }) {
+    async adminDelete(args, { user }) {
       if (!user) {
         throw new AuthError('Not authenticated');
       }
@@ -111,7 +113,8 @@ export default new Module('todo', {
       // Throws if the user doesn't have the "admin" role
       user.requireRole('admin');
 
-      return await dbTodos.deleteOne({ _id: new ObjectId(id) });
+      const { id } = idArgs.parse(args);
+      return await dbTodos.deleteById(id);
     }
   }
 });
@@ -220,7 +223,12 @@ Always handle potential errors and provide meaningful messages:
 
 ```typescript
 mutations: {
-  async delete({ id }, { user }) {
+  async delete(args, { user }) {
+    if (!user) {
+      throw new AuthError('Not authenticated');
+    }
+
+    const { id } = idArgs.parse(args);
     const todo = await dbTodos.findById(id);
 
     if (!todo) {
@@ -231,7 +239,7 @@ mutations: {
       throw new Error('Not authorized to delete this todo');
     }
 
-    return await dbTodos.deleteOne({ _id: new ObjectId(id) });
+    return await dbTodos.deleteById(id);
   }
 }
 ```
@@ -244,15 +252,24 @@ Don't put business logic directly in your database stores. Keep it in your modul
 // Good: Business logic in module
 export default new Module('todo', {
   mutations: {
-    async complete({ id }, { user }) {
+    async complete(args, { user }) {
+      if (!user) {
+        throw new AuthError('Not authenticated');
+      }
+
+      const { id } = idArgs.parse(args);
       const todo = await dbTodos.findById(id);
+
+      if (!todo || todo.userId !== user.id) {
+        throw new Error('Todo not found');
+      }
 
       // Business logic
       if (todo.isCompleted) {
         throw new Error('Todo is already completed');
       }
 
-      await dbTodos.updateOne(id, {
+      await dbTodos.updateById(id, {
         $set: {
           isCompleted: true,
           completedAt: new Date()
@@ -304,6 +321,31 @@ export default new Module('todo', {
   }
 });
 ```
+
+Ids need this too. `updateOne`, `upsertOne`, `deleteOne`, `replaceOne` and the
+`findOneAnd*` methods accept either an id or a filter, so an unvalidated `id` lets the
+client send a filter and choose which record is changed. Validate the id, and include
+the owner in the filter so users can only change their own records:
+
+```typescript
+import { ObjectId, schema } from 'modelence/server';
+
+const idArgs = schema.object({ id: schema.string() });
+
+// Avoid: `id` can be an object such as { userId: '...' }, and nothing checks the owner
+await dbTodos.deleteOne(args.id);
+
+// Good: `id` must be a string, and the filter only matches the caller's own todo
+const { id } = idArgs.parse(args);
+await dbTodos.deleteOne({ _id: new ObjectId(id), userId: new ObjectId(user.id) });
+```
+
+`findById`, `requireById`, `updateById` and `deleteById` only accept an id, and throw on
+anything else. They don't check who owns the record, so load the record and compare its
+owner first, or use them only for records any signed-in user may change.
+
+`user.id` is a string. If you store `userId` as an `ObjectId`, use `new ObjectId(user.id)` in
+selectors and compare with `todo.userId.toString() !== user.id`.
 
 ## Next Steps
 
