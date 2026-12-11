@@ -305,6 +305,9 @@ Follow these steps in order. Do not skip the verification step.
     - Without `--env`, a new project (no app yet) deploys to `production`. A project that has an
       app stops instead and lists the environments its sign-in covers; pass one of them, another of
       the app's environments, or a new name to create a new environment.
+    - The deploy checks `modelence.config.json` before it asks anyone to sign in. A file that is
+      missing, isn't valid JSON or has an unknown top-level key stops the deploy there, with an
+      error that names the problem: fix the file and run the command again.
     - The first deploy of an app prints a sign-in link and stops with exit code 2. Give the user the
       link: there they sign in, choose the access for each environment of the app, and create the
       environment if it doesn't exist yet. Once they say they approved it, run the same command
