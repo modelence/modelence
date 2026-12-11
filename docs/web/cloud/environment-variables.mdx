@@ -64,3 +64,9 @@ next restart or deploy. A build variable takes effect on the next deploy.
 
 In a [local environment](/setup), the environment's values reach the app when it starts on your
 machine, so they never need to be copied into the project.
+
+## Setting values from the CLI
+
+`modelence env` lists, sets and removes an environment's variables from the terminal, and
+`modelence restart` applies changed runtime values. Secret values are never printed or passed as
+arguments. See [Manage environments from the CLI](/cloud/cli#environment-variables).
