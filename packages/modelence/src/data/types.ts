@@ -33,19 +33,22 @@ type InferZodType<T> = T extends z.ZodType
 
 /*
   A field is an optional key when its schema is a ZodOptional, in either
-  version. A zod 3 one is told by its definition's typeName, a string enum
-  member that the template literal turns into its value. z.any(), z.unknown()
-  and .default() fields stay required, as zod 4 infers them.
+  version. A zod 4 one is told by `_zod.optout`, the marker zod 4's own object
+  types read, so it works for any copy of zod 4: an app's may be a different
+  version from Modelence's, and then isn't a z.ZodType here. A zod 3 one is
+  told by its definition's typeName, a string enum member that the template
+  literal turns into its value. z.any(), z.unknown() and .default() fields
+  stay required, as zod 4 infers them.
 */
-type IsOptionalZodType<T> = T extends z.ZodType
-  ? T extends z.ZodOptional<z.ZodType>
-    ? true
-    : false
-  : T extends { readonly _def: { readonly typeName: infer Name extends string } }
-    ? `${Name}` extends 'ZodOptional'
-      ? true
-      : false
-    : false;
+type IsOptionalZodType<T> = T extends { readonly _zod: { readonly optout: 'optional' } }
+  ? true
+  : T extends { readonly _zod: object }
+    ? false
+    : T extends { readonly _def: { readonly typeName: infer Name extends string } }
+      ? `${Name}` extends 'ZodOptional'
+        ? true
+        : false
+      : false;
 
 type SingularSchemaTypeDefinition = ZodTypeDefinition | ObjectTypeDefinition;
 

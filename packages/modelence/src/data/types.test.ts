@@ -226,5 +226,32 @@ describe('data/types', () => {
         OptionalKeys<schema.infer<typeof _zod4Definition>>
       >().toEqualTypeOf<'optional'>();
     });
+
+    /*
+      An app on another zod 4 version gets its own copy, whose schemas aren't
+      z.ZodType here. Described by shape, as such a copy's types look to this one;
+      checked against a real zod 4.1.12 too.
+    */
+    test("reads .optional() from another copy of zod 4 by zod 4's own marker", () => {
+      type OptionalKeys<T> = {
+        [K in keyof T]-?: object extends Pick<T, K> ? K : never;
+      }[keyof T];
+      type OtherZod4<Output, Optout extends 'optional' | undefined> = {
+        readonly _zod: { readonly optout: Optout; readonly output: Output };
+        readonly _output: Output;
+        readonly _input: Output;
+        readonly _def: object;
+        parse(data: unknown): Output;
+      };
+
+      type Definition = {
+        required: OtherZod4<string, undefined>;
+        optional: OtherZod4<string | undefined, 'optional'>;
+      };
+      type Doc = schema.infer<Definition>;
+
+      expectTypeOf<OptionalKeys<Doc>>().toEqualTypeOf<'optional'>();
+      expectTypeOf<Doc['optional']>().toEqualTypeOf<string | undefined>();
+    });
   });
 });
