@@ -116,13 +116,12 @@ be telemetry.
 
 ## Platform resources
 
-The platform's own MongoDB database and Elastic metrics storage. They take only a `type`, and a file
-can declare at most one of each.
+The platform's own MongoDB database. It takes only a `type`, and a file can declare at most one.
 
 | `type` | Meaning |
 | --- | --- |
 | `"mongodb"` | A MongoDB Atlas database for the environment. Every service gets its connection string as `MONGODB_URI` and `MONGO_URL`, and the dashboard shows it under **Database**. |
-| `"elastic"` | The metrics storage that Modelence framework apps send their metrics to. Other apps should use `telemetry` instead. |
+| `"elastic"` | No longer used: Modelence framework apps don't send metrics to Elastic anymore. A file that still declares it deploys, and nothing is created for it. Use `telemetry` for an app's traces and metrics. |
 
 ```json
 "resources": {
@@ -193,7 +192,6 @@ Apps built on the Modelence framework need no file: `npx modelence@latest deploy
 `modelence` dependency and keeps building them locally, as it always has. To build one on Modelence
 Cloud instead, describe it like any other Node.js app:
 `"build": { "commands": ["npm ci", "npm run build"] }` and `"start": { "commands": ["npm start"] }`,
-and declare its database and metrics storage: `"db": { "type": "mongodb" }` and
-`"metrics": { "type": "elastic" }`. When the file leaves them out, `modelence deploy` adds both for
-a Modelence app, so its deploy never starts without a database.
+and declare its database: `"db": { "type": "mongodb" }`. When the file leaves it out,
+`modelence deploy` adds it for a Modelence app, so its deploy never starts without a database.
 </Note>
