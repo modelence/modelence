@@ -1120,7 +1120,10 @@ describe('app/server startServer', () => {
       ...mockApp.use.mock.calls,
       ...mockApp.post.mock.calls,
       ...mockApp.get.mock.calls,
-    ].flatMap((call) => call.filter((arg: unknown) => typeof arg === 'function'));
+    ]
+      .flatMap((call) => call.filter((arg: unknown) => typeof arg === 'function'))
+      // Error handlers (four parameters) only run when a request failed.
+      .filter((fn: { length: number }) => fn.length !== 4);
 
     for (const fn of everyRegisteredFn) {
       const mockRes = createMockRes();
@@ -1523,13 +1526,15 @@ describe('app/server startServer', () => {
 
     // CORS and the forged-request guards sit between the path and the handler:
     // the API surface opts in per-route, rather than being applied globally.
-    // The JSON parser comes last, so a refused request is never read.
+    // The JSON parser comes last, so a refused request is never read, followed
+    // by the handler of its own refusals (too large, not JSON).
     expect(mockApp.post).toHaveBeenCalledWith(
       '/api/_internal/method/:methodName(*)',
       expect.any(Function),
       expect.any(Function),
       expect.any(Function),
       'json-middleware',
+      expect.any(Function),
       expect.any(Function)
     );
   });
@@ -1551,7 +1556,10 @@ describe('app/server startServer', () => {
     ) {
       const call = mockApp.post.mock.calls.find(([p]) => p === path);
       if (!call) throw new Error(`${path} not registered`);
-      const middlewares = call.slice(1, -1) as MiddlewareFn[];
+      // Express skips error handlers (four parameters) while nothing has failed.
+      const middlewares = (call.slice(1, -1) as MiddlewareFn[]).filter(
+        (middleware) => middleware.length !== 4
+      );
       for (const middleware of middlewares) {
         let proceeded = false;
         await middleware(req, res, () => {

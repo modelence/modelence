@@ -1,4 +1,4 @@
-import type { Request, RequestHandler } from 'express';
+import type { ErrorRequestHandler, Request, RequestHandler } from 'express';
 import { getConfig } from '@/config/server';
 import { getSecurityConfig } from './securityConfig';
 
@@ -28,6 +28,30 @@ export function requireJsonBody(): RequestHandler {
     }
     res.setHeader('X-Modelence-Error-Code', 'UNSUPPORTED_CONTENT_TYPE');
     res.status(415).send('Expected Content-Type: application/json');
+  };
+}
+
+/**
+ * Answers the JSON body parser's own refusals with a plain response and an
+ * error code, as the other guards do, instead of Express's default HTML error
+ * page and a logged stack trace. Goes right after `express.json` on routes
+ * that read their own body: with `security.methodBodyLimit` an app can set a
+ * limit its users actually reach. Anything else is passed on.
+ */
+export function handleJsonBodyErrors(): ErrorRequestHandler {
+  return (error, _req, res, next) => {
+    const type = (error as { type?: unknown } | null)?.type;
+    if (type === 'entity.too.large') {
+      res.setHeader('X-Modelence-Error-Code', 'PAYLOAD_TOO_LARGE');
+      res.status(413).send('Request body is larger than security.methodBodyLimit');
+      return;
+    }
+    if (type === 'entity.parse.failed') {
+      res.setHeader('X-Modelence-Error-Code', 'INVALID_JSON');
+      res.status(400).send('Request body is not valid JSON');
+      return;
+    }
+    next(error);
   };
 }
 

@@ -20,7 +20,7 @@ import { ConnectionInfo } from '@/methods/types';
 import { ServerChannel } from '@/websocket/serverChannel';
 import { getSecurityConfig } from './securityConfig';
 import { buildSecurityHeaders } from './securityHeaders';
-import { crossOriginProtection, requireJsonBody } from './requestGuards';
+import { crossOriginProtection, handleJsonBodyErrors, requireJsonBody } from './requestGuards';
 import { getWebsocketConfig } from './websocketConfig';
 import { getConfig } from '@/config/server';
 import { getLocalSiteUrl } from '@/config/local';
@@ -150,6 +150,7 @@ export async function startServer(
     crossOriginProtection(),
     requireJsonBody(),
     express.json({ limit: getSecurityConfig().methodBodyLimit ?? DEFAULT_METHOD_BODY_LIMIT }),
+    handleJsonBodyErrors(),
   ];
 
   // Browser OAuth linking: set httpOnly cookie so the authToken never travels in a URL.
