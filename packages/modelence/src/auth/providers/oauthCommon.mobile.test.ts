@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 const mockUsersFindOne = vi.fn();
 const mockUsersInsertOne = vi.fn();
 const mockUsersUpdateOne = vi.fn();
-const mockCreateSession = vi.fn();
+const mockStartUserSession = vi.fn();
 const mockSetAuthTokenCookie = vi.fn();
 const mockIssueOAuthExchangeCode = vi.fn();
 const mockGetAuthConfig = vi.fn<() => Record<string, unknown>>();
@@ -30,7 +30,7 @@ vi.doMock('../db', () => ({
 }));
 
 vi.doMock('../session', () => ({
-  createSession: mockCreateSession,
+  startUserSession: mockStartUserSession,
   setAuthTokenCookie: mockSetAuthTokenCookie,
   consumeLinkNonce: vi.fn(),
   issueOAuthExchangeCode: mockIssueOAuthExchangeCode,
@@ -86,7 +86,7 @@ describe('auth/providers/oauthCommon — mobile', () => {
       session: { authToken: 'token' },
       connectionInfo: { ip: '1.1.1.1' },
     } as never);
-    mockCreateSession.mockResolvedValue({ authToken: 'tok' } as never);
+    mockStartUserSession.mockResolvedValue({ authToken: 'tok' } as never);
     mockIssueOAuthExchangeCode.mockResolvedValue('exchange-code');
   });
 
@@ -110,7 +110,7 @@ describe('auth/providers/oauthCommon — mobile', () => {
     test('creates no session and sets no cookie', async () => {
       await oauth.authenticateUser(res, new ObjectId(), 'google', MOBILE_OUTCOME);
 
-      expect(mockCreateSession).not.toHaveBeenCalled();
+      expect(mockStartUserSession).not.toHaveBeenCalled();
       expect(mockSetAuthTokenCookie).not.toHaveBeenCalled();
       expect(res.cookie).not.toHaveBeenCalled();
     });
@@ -137,7 +137,7 @@ describe('auth/providers/oauthCommon — mobile', () => {
 
       await oauth.authenticateUser(res, userId, 'google');
 
-      expect(mockCreateSession).toHaveBeenCalledWith(userId);
+      expect(mockStartUserSession).toHaveBeenCalledWith(null, userId);
       expect(mockSetAuthTokenCookie).toHaveBeenCalledWith(res, 'tok');
       expect(res.redirect).toHaveBeenCalledWith('/');
       expect(mockIssueOAuthExchangeCode).not.toHaveBeenCalled();
@@ -1099,7 +1099,7 @@ describe('auth/providers/oauthCommon — mobile', () => {
       });
 
       expect(mockIssueOAuthExchangeCode).not.toHaveBeenCalled();
-      expect(mockCreateSession).not.toHaveBeenCalled();
+      expect(mockStartUserSession).not.toHaveBeenCalled();
       expect(mockSetAuthTokenCookie).not.toHaveBeenCalled();
     });
 
