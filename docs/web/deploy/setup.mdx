@@ -375,31 +375,80 @@ a service of its own, as described in [Multiple services](/deploy/services#examp
 
 ## Meteor
 
-<Note>Early support: the commands below work but Meteor is not yet a first-class runtime.</Note>
+<Note>Early support: Meteor is not yet a first-class runtime.</Note>
 
-Meteor bundles its own server; build it into a directory outside the source tree and start the bundle
-with Node.js. `ROOT_URL` and `MONGO_URL`, which Meteor reads at start, are injected; `MONGO_URL` needs
-the `mongodb` resource below. Match
-`image` to the Meteor release: Meteor 3 runs on Node 22.
+Deploy a Meteor app as a [Dockerfile service](/deploy/dockerfile) built in two stages: the first
+installs the Meteor release the app uses and builds the server bundle, the second runs the bundle
+with Node.js. Don't use the Node.js build for it: the Meteor tool needs `libatomic1`, which the Node.js
+image doesn't have, and it refuses to run as root unless `METEOR_ALLOW_SUPERUSER` is set.
+
+`MONGO_URL` and `ROOT_URL`, which Meteor reads at start, are injected: `MONGO_URL` from the `mongodb`
+resource below, and `ROOT_URL` from the environment's public URL. A `MONGO_URL` set in the dashboard
+replaces the injected one.
+
+```dockerfile Dockerfile
+# Build stage: install the Meteor release the app uses and build the bundle
+FROM public.ecr.aws/docker/library/node:22-slim AS build
+# curl fetches the Meteor installer, libatomic1 is needed by Meteor's own
+# Node.js, and python3, make and g++ compile npm packages with native code
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates libatomic1 python3 make g++ \
+  && rm -rf /var/lib/apt/lists/*
+# Docker builds run as root, which Meteor refuses without this
+ENV METEOR_ALLOW_SUPERUSER=true
+WORKDIR /src
+COPY .meteor/release .meteor/release
+RUN curl -sL "https://install.meteor.com/?release=$(cut -d@ -f2 .meteor/release)" | sh
+COPY package.json package-lock.json ./
+RUN meteor npm ci
+COPY . .
+RUN meteor build --directory /build --server-only
+RUN cd /build/bundle/programs/server && meteor npm install --omit=dev
+
+# Run stage: Node.js and the bundle, without the Meteor tool
+FROM public.ecr.aws/docker/library/node:26-slim
+ENV NODE_ENV=production
+WORKDIR /app
+COPY --from=build /build/bundle .
+# Fail the build if this Node.js major version isn't the one the bundle was built with
+RUN [ "$(node -v | cut -d. -f1)" = "$(cut -d. -f1 .node_version.txt)" ]
+USER node
+CMD ["node", "main.js"]
+```
+
+```text .dockerignore
+.git
+node_modules
+.meteor/local
+```
 
 ```json modelence.config.json
 {
   "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
-    "app": {
+    "web": {
       "type": "service",
-      "image": "node-22-slim",
-      "build": {
-        "commands": [
-          "curl https://install.meteor.com/ | sh",
-          "meteor npm install",
-          "meteor build --directory /tmp/meteor-build --server-only",
-          "cd /tmp/meteor-build/bundle/programs/server && npm install"
-        ]
-      },
-      "start": { "commands": ["node /tmp/meteor-build/bundle/main.js"] }
+      "dockerfile": "Dockerfile",
+      "healthCheck": { "type": "http", "path": "/" }
     },
     "db": { "type": "mongodb" }
+  },
+  "env": {
+    "METEOR_SETTINGS": { "type": "secret" }
   }
 }
 ```
+
+Adjust them to the project:
+
+- **Match the run stage's Node.js to the Meteor release.** Each release builds on its own Node.js
+  version, and a bundle only runs on that major version: Meteor 3.6 uses Node.js 26, 3.5 uses 24 and
+  3.4 uses 22. For another release, run `meteor node --version` in the project, or read
+  `bundle/.node_version.txt` after `meteor build`. Change only the second `FROM`: the build stage
+  never runs its own Node.js, because the Meteor tool brings one. The check after the `COPY` fails the
+  build when the two versions don't match.
+- **No `package-lock.json`:** run `meteor npm install` in the project and commit the lockfile it writes,
+  since the Dockerfile copies it.
+- **Settings:** the bundle reads `METEOR_SETTINGS` (the contents of `settings.json`) at start, so it is
+  declared as a secret and the user sets it in the dashboard. Remove it if the app has no settings, or
+  add `"required": false` if it starts without them.
+- The bundle listens on `PORT`, which the container gets, so the service needs no `ports` entry.
