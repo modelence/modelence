@@ -409,6 +409,8 @@ FROM public.ecr.aws/docker/library/node:26-slim
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /build/bundle .
+# Fail the build if this Node.js major version isn't the one the bundle was built with
+RUN [ "$(node -v | cut -d. -f1)" = "$(cut -d. -f1 .node_version.txt)" ]
 USER node
 CMD ["node", "main.js"]
 ```
@@ -441,16 +443,12 @@ Adjust them to the project:
 - **Match the run stage's Node.js to the Meteor release.** Each release builds on its own Node.js
   version, and a bundle only runs on that major version: Meteor 3.6 uses Node.js 26, 3.5 uses 24 and
   3.4 uses 22. For another release, run `meteor node --version` in the project, or read
-  `bundle/.node_version.txt` after `meteor build`. Change only the second `FROM`; the build stage can
-  stay on `node:22-slim`, because the Meteor tool brings its own Node.js.
-- **Meteor 2** bundles need Node.js 14: use `public.ecr.aws/docker/library/node:14-slim` for the run
-  stage, and `meteor npm install --production` in place of `--omit=dev`, which the npm 6 that comes
-  with Meteor 2 doesn't know.
+  `bundle/.node_version.txt` after `meteor build`. Change only the second `FROM`: the build stage
+  never runs its own Node.js, because the Meteor tool brings one. The check after the `COPY` fails the
+  build when the two versions don't match.
 - **No `package-lock.json`:** run `meteor npm install` in the project and commit the lockfile it writes,
   since the Dockerfile copies it.
 - **Settings:** the bundle reads `METEOR_SETTINGS` (the contents of `settings.json`) at start, so it is
   declared as a secret and the user sets it in the dashboard. Remove it if the app has no settings, or
   add `"required": false` if it starts without them.
-- **Health check:** Meteor answers `/` with the app's page. If `/` redirects signed-out visitors, point
-  `path` at a route that returns 2xx without a login.
 - The bundle listens on `PORT`, which the container gets, so the service needs no `ports` entry.
