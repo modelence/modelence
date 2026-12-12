@@ -500,6 +500,47 @@ describe('data/store', () => {
     }
   });
 
+  test.each(['blocking', 'background'] as const)(
+    'keeps both named collations on the same key during %s startup',
+    async (mode) => {
+      const indexes: IndexDescription[] = [
+        { name: 'name_en', key: { name: 1 }, collation: { locale: 'en' } },
+        { name: 'name_fr', key: { name: 1 }, collation: { locale: 'fr' } },
+      ];
+      const existing = new Map<string, IndexDescription>();
+      const collection = {
+        listIndexes: () => ({ toArray: async () => [...existing.values()] }),
+        createIndexes: vi.fn(async ([index]: IndexDescription[]) => {
+          existing.set(index.name!, index);
+        }),
+        dropIndex: vi.fn(async (name: string) => existing.delete(name)),
+      };
+
+      async function startup() {
+        const store = createStore({ indexes, indexCreationMode: mode });
+        (store as unknown as { collection: typeof collection }).collection = collection;
+        if (mode === 'blocking') {
+          await store.createIndexes('full');
+        } else {
+          await store.createIndexes('drop-only');
+          await store.createIndexes('create-only');
+        }
+      }
+
+      await startup();
+      expect([...existing.keys()]).toEqual(['_modelence_name_en', '_modelence_name_fr']);
+      await startup();
+      expect(collection.dropIndex).not.toHaveBeenCalled();
+      expect(collection.createIndexes).toHaveBeenCalledTimes(2);
+
+      indexes[1].collation = { locale: 'fr', strength: 2 };
+      await startup();
+      expect(collection.dropIndex.mock.calls).toEqual([['_modelence_name_fr']]);
+      expect(collection.createIndexes).toHaveBeenCalledTimes(3);
+      expect(existing.get('_modelence_name_fr')?.collation).toEqual(indexes[1].collation);
+    }
+  );
+
   test('createIndexes rebuilds a collation index when a declared collation field changes', async () => {
     const store = createStore({
       indexes: [{ key: { handle: 1 }, unique: true, collation: { locale: 'en', strength: 2 } }],

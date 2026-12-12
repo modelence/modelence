@@ -780,16 +780,13 @@ export class Store<
       removeIndexFromLookup(indexName);
     };
 
+    const declaredKeys = new Map(
+      this.indexes.map((index) => [index.name, getIndexKeySignature(index.key)])
+    );
+
     if (shouldDropIndexes) {
-      // Find all _modelence_ prefixed indexes that are not in the current schema
-      const currentIndexNames = new Set(
-        this.indexes
-          .map((idx) => idx.name)
-          .filter((name): name is string => typeof name === 'string')
-      );
       const orphanedIndexes = [...indexByName.values()].filter(
-        (existingIdx) =>
-          hasModelencePrefix(existingIdx.name) && !currentIndexNames.has(existingIdx.name)
+        (existingIdx) => hasModelencePrefix(existingIdx.name) && !declaredKeys.has(existingIdx.name)
       );
 
       // Drop orphaned indexes
@@ -820,7 +817,8 @@ export class Store<
         if (keySignature) {
           const existingNamesForKey = [...(indexNamesByKey.get(keySignature) || [])];
           for (const existingName of existingNamesForKey) {
-            if (existingName !== index.name) {
+            // named indexes can share a key with different collations
+            if (declaredKeys.get(existingName) !== keySignature) {
               if (shouldDropIndexes) {
                 await dropIndexIfNeeded(existingName);
               } else {
