@@ -5,7 +5,7 @@ import { ObjectId, RouteParams, RouteResponse } from '@/server';
 import { getEmailConfig } from '@/app/emailConfig';
 import { randomBytes } from 'crypto';
 import { time } from '@/time';
-import { captureError, logError } from '@/telemetry';
+import { logError } from '@/telemetry';
 import { htmlToText } from '@/utils';
 import { emailVerificationTemplate } from './templates/emailVerficationTemplate';
 import { getAuthConfig } from '@/app/authConfig';
@@ -17,7 +17,6 @@ import { getConfig } from '@/config/server';
 import { hashToken } from './tokenHash';
 import { requireSiteUrl } from './siteUrl';
 import { getClientIp } from '@/app/clientIp';
-import { RateLimitError } from '@/error';
 import { setQueryParams, fireAuthHook } from './utils';
 
 const USER_COLLATION = { locale: 'en', strength: 2 } as const;
@@ -256,9 +255,6 @@ export async function handleVerifyEmail(params: RouteParams): Promise<RouteRespo
       );
     }
     logError('Error verifying email:', { error });
-    if (!(error instanceof RateLimitError)) {
-      captureError(error);
-    }
 
     return {
       status: 302,

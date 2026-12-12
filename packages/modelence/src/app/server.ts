@@ -358,7 +358,7 @@ export async function getCallContext(req: Request, res: Response | null = null) 
 }
 
 function handleMethodError(res: Response, methodName: string, rawError: unknown) {
-  // TODO: add an option to silence these error console logs, especially when Elastic logs are configured
+  // TODO: add an option to silence these error console logs
 
   const error = isZodError(rawError) ? toValidationError(rawError, methodName) : rawError;
 

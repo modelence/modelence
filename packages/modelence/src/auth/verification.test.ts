@@ -266,7 +266,7 @@ describe('auth/verification', () => {
       expect(mockLogError).toHaveBeenCalledWith('Error in onAfterEmailVerification hook:', {
         error: expect.any(Error),
       });
-      expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+      expect(mockCaptureError).not.toHaveBeenCalled();
     });
 
     test('verifies a second address on an account that already has a verified one', async () => {
@@ -578,14 +578,14 @@ describe('auth/verification', () => {
         headers: { 'Referrer-Policy': 'no-referrer' },
         redirect: '/verified?status=error&message=Invalid%20or%20expired%20verification%20token',
       });
-      // Printed for the Logs page and sent to APM.
+      // Printed once, for the Logs page.
       expect(mockLogError).toHaveBeenCalledWith('Error verifying email:', {
         error: expect.any(Error),
       });
-      expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+      expect(mockCaptureError).not.toHaveBeenCalled();
     });
 
-    test('prints and captures a thrown non-Error value', async () => {
+    test('prints a thrown non-Error value once', async () => {
       const authConfig = {
         onAfterEmailVerification: vi.fn(),
         onEmailVerificationError: vi.fn(),
@@ -601,7 +601,7 @@ describe('auth/verification', () => {
         '/verified?status=error&message=An%20unexpected%20error%20occurred'
       );
       expect(mockLogError).toHaveBeenCalledWith('Error verifying email:', { error: 'db down' });
-      expect(mockCaptureError).toHaveBeenCalledWith('db down');
+      expect(mockCaptureError).not.toHaveBeenCalled();
     });
 
     test('appends status to a redirect URL that already has a query string', async () => {
@@ -655,7 +655,7 @@ describe('auth/verification', () => {
       });
     });
 
-    test('consumes verifyEmail rate limit by IP and redirects with readable message without calling captureError', async () => {
+    test('consumes verifyEmail rate limit by IP and redirects with readable message', async () => {
       mockConsumeRateLimit.mockRejectedValueOnce(
         new RateLimitError('Too many verification attempts. Please try again later.') as never
       );
@@ -804,7 +804,7 @@ describe('auth/verification', () => {
         expect(mockLogError).toHaveBeenCalledWith('Error in onAfterEmailVerification hook:', {
           error: expect.any(Error),
         });
-        expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+        expect(mockCaptureError).not.toHaveBeenCalled();
       } finally {
         consoleErrorSpy.mockRestore();
       }
@@ -828,7 +828,7 @@ describe('auth/verification', () => {
         expect(mockLogError).toHaveBeenCalledWith('Error in onEmailVerificationError hook:', {
           error: expect.any(Error),
         });
-        expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+        expect(mockCaptureError).not.toHaveBeenCalled();
       } finally {
         consoleErrorSpy.mockRestore();
       }

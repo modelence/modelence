@@ -17,16 +17,16 @@ import { dependsOnModelence } from './deployKind';
   Cloud: the CLI reads it, checks what only the local file system can tell
   (the file exists, root is a real directory in the upload) and sends
   it on. Studio validates it against the schema and fills in the runtime's
-  defaults. The one thing added here is the MongoDB and Elastic a Modelence
-  framework app always needs, when its file leaves them out.
+  defaults. The one thing added here is the MongoDB a Modelence framework
+  app always needs, when its file leaves it out.
 */
 
 const KNOWN_TOP_LEVEL_KEYS = ['$schema', 'resources', 'env'];
 
 /*
   Reads and checks modelence.config.json, prints the plan and returns the
-  spec for the deploy request: the file's content, plus the MongoDB and
-  Elastic a Modelence framework app needs when the file leaves them out
+  spec for the deploy request: the file's content, plus the MongoDB a
+  Modelence framework app needs when the file leaves it out
   (addFrameworkResources). Throws when there is no file.
 */
 export async function prepareSpec(cwd: string): Promise<AppSpec> {
@@ -52,7 +52,7 @@ export async function prepareSpec(cwd: string): Promise<AppSpec> {
     console.log(line);
   }
   if (added.length > 0) {
-    console.log(`  (${added.join(' and ')} added: a Modelence app always needs them)`);
+    console.log(`  (${added.join(' and ')} added: a Modelence app always needs it)`);
   }
   return spec;
 }

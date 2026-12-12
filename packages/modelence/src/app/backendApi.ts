@@ -15,10 +15,6 @@ type CloudBackendConnectOkResponse = {
   environmentId: string;
   appAlias: string;
   environmentAlias: string;
-  telemetry: {
-    isEnabled: boolean;
-    serviceName: string;
-  };
 };
 
 type CloudBackendConnectErrorResponse = {

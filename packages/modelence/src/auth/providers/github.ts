@@ -1,5 +1,5 @@
 import { getConfig } from '@/server';
-import { captureError, logError } from '@/telemetry';
+import { logError } from '@/telemetry';
 import {
   Router,
   type Request,
@@ -188,7 +188,6 @@ async function handleGitHubAuthenticationCallback(req: Request, res: Response) {
     }
   } catch (error) {
     logError('GitHub OAuth error:', { error });
-    captureError(error);
     if (mode === 'link') {
       clearOAuthLinkCookie(res);
     }

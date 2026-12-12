@@ -2,10 +2,6 @@ type AppMetadata = {
   environmentId: string;
   appAlias: string;
   environmentAlias: string;
-  telemetry: {
-    isEnabled: boolean;
-    serviceName: string;
-  };
 };
 
 let appStarted = false;
@@ -33,12 +29,4 @@ export function getAppAlias() {
 
 export function getEnvironmentAlias() {
   return metadata?.environmentAlias;
-}
-
-export function getTelemetryServiceName() {
-  return metadata?.telemetry?.serviceName;
-}
-
-export function isTelemetryEnabled() {
-  return Boolean(metadata?.telemetry?.isEnabled);
 }
