@@ -47,7 +47,7 @@ export const dbTodos = new Store('todos', {
 
 ## Schema Definition
 
-Modelence schemas are based on and closely resemble Zod types. Available schema types include:
+Modelence schema types are [Zod 4](https://zod.dev) types, so every Zod method (`.optional()`, `.default()`, `.min()`) works on them. A field can also be a schema from your app's own `zod`, version 3 or 4: Store reads both. Available schema types include:
 
 ```typescript
 {
