@@ -1,7 +1,7 @@
 import fs from 'fs/promises';
 import { getBuildPath, getModelencePath, getPostBuildCommand, getServerPath } from './config';
 import { build as tsupBuild } from 'tsup';
-import { build as viteBuild, mergeConfig, loadConfigFromFile } from 'vite';
+import { build as viteBuild } from 'vite';
 import path from 'path';
 import { execSync } from 'child_process';
 
@@ -21,47 +21,33 @@ async function buildClient() {
 async function buildVite() {
   console.log('Building client with Vite...');
 
-  const userConfig = await loadConfigFromFile({
-    command: 'build',
-    mode: process.env.NODE_ENV || 'production',
-  });
-
-  const modelenceConfig = {
+  await viteBuild({
     build: {
       outDir: path.resolve(process.cwd(), '.modelence/build/client').replace(/\\/g, '/'),
       emptyOutDir: true,
       // Emit `.vite/ssr-manifest.json` for ssr/collectCss.ts.
       ssrManifest: true,
     },
-  };
-
-  await viteBuild(mergeConfig(userConfig?.config || {}, modelenceConfig, true));
+  });
 }
 
 async function buildViteSsr() {
   console.log('Building SSR bundle with Vite...');
 
-  const userConfig = await loadConfigFromFile({
-    command: 'build',
-    mode: process.env.NODE_ENV || 'production',
-  });
-
   const ssrEntry = path.resolve(process.cwd(), 'src/client/index.tsx').replace(/\\/g, '/');
-  const modelenceConfig = {
+  await viteBuild({
     build: {
       ssr: ssrEntry,
       outDir: path.resolve(process.cwd(), '.modelence/build/ssr').replace(/\\/g, '/'),
       emptyOutDir: true,
       rollupOptions: {
         output: {
-          format: 'esm' as const,
+          format: 'esm',
           entryFileNames: 'index.mjs',
         },
       },
     },
-  };
-
-  await viteBuild(mergeConfig(userConfig?.config || {}, modelenceConfig, true));
+  });
 }
 
 async function buildServer() {
