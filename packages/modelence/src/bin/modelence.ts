@@ -63,6 +63,11 @@ program
     'Deploy even when variables modelence.config.json requires have no value'
   )
   .option(
+    '--size <name=size>',
+    'The size of a database or cache this deploy adds, e.g. main-db=postgres-free (repeatable)',
+    (value: string, previous: string[] = []) => [...previous, value]
+  )
+  .option(
     '--rebuild-all',
     'Rebuild and restart every service, including those unchanged since the last deploy'
   )
