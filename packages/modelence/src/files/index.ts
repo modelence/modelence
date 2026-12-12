@@ -11,20 +11,39 @@ type GetFileUrlResult = {
   url: string;
 };
 
+/**
+ * Returns a presigned URL to upload one file to Modelence Cloud storage. The
+ * URL expires after 60 seconds and accepts files up to 50 MB.
+ *
+ * @param maxSizeBytes - A lower cap for this upload, in bytes (1 to 50 MB),
+ *   for example when the URL goes to someone outside the app. Storage refuses
+ *   a larger file, so the uploader can't lift it.
+ */
 export async function getUploadUrl({
   filePath,
   contentType,
   visibility,
+  maxSizeBytes,
 }: {
   filePath: string;
   contentType: string;
   visibility: FileVisibility;
+  maxSizeBytes?: number;
 }): Promise<GetUploadUrlResult> {
-  return await callCloudApi<GetUploadUrlResult>('/api/files/upload', 'POST', {
+  const result = await callCloudApi<GetUploadUrlResult>('/api/files/upload', 'POST', {
     filePath,
     contentType,
     visibility,
+    maxSizeBytes,
   });
+  // A Cloud that predates maxSizeBytes ignores it and signs its 50 MB default.
+  if (maxSizeBytes !== undefined && result.maxSizeBytes !== maxSizeBytes) {
+    throw new Error(
+      'Modelence Cloud did not apply maxSizeBytes to this upload URL, so it was not returned. ' +
+        'Try again later or call getUploadUrl without maxSizeBytes.'
+    );
+  }
+  return result;
 }
 
 export async function deleteFile(filePath: string): Promise<void> {

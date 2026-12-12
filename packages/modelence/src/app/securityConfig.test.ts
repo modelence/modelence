@@ -230,4 +230,45 @@ describe('securityConfig', () => {
       noSniff: false,
     });
   });
+
+  test.each([
+    ['1mb', 1048576],
+    ['256kb', 262144],
+    ['512 KB', 524288],
+    ['2048', 2048],
+    ['1.5mb', 1572864],
+    ['1mb ', 1048576],
+    [' 256kb', 262144],
+    [1048576, 1048576],
+  ])('accepts methodBodyLimit %j as %d bytes', async (limit, expected) => {
+    const { setSecurityConfig, getSecurityConfig } = await import('./securityConfig');
+
+    setSecurityConfig({ methodBodyLimit: limit });
+
+    expect(getSecurityConfig().methodBodyLimit).toBe(expected);
+  });
+
+  test.each([
+    'lots',
+    '',
+    '   ',
+    '-1mb',
+    '0',
+    '0.5',
+    '1.5',
+    '0.0001kb',
+    '1mb2',
+    '1 2mb',
+    0,
+    -1,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+  ])('rejects methodBodyLimit %s at startup', async (limit) => {
+    const { setSecurityConfig } = await import('./securityConfig');
+
+    expect(() => setSecurityConfig({ methodBodyLimit: limit as string })).toThrow(
+      'security.methodBodyLimit'
+    );
+  });
 });
