@@ -2,7 +2,7 @@ import {
   SendRawEmailCommand,
   SESClient,
  } from '@aws-sdk/client-ses';
-import nodemailer, { createTransport } from "nodemailer";
+import MailComposer from 'nodemailer/lib/mail-composer/index.js';
 import type { EmailProvider } from 'modelence/types';
 import { getConfig } from 'modelence/server';
 
@@ -27,7 +27,6 @@ export type EmailPayload = {
 } & ({ html: string } | { text: string });
 
 let sesClient: SESClient | null = null;
-let nodemailerTransporter: nodemailer.Transporter | null = null;
 
 function initializeSESClient() {
   if (sesClient) {
@@ -48,19 +47,6 @@ function initializeSESClient() {
   });
 
   return sesClient;
-}
-
-function initializeTransporter() {
-  if (nodemailerTransporter) {
-    return nodemailerTransporter;
-  }
-  nodemailerTransporter = createTransport({
-    streamTransport: true,
-    newline: "unix",
-    buffer: true,
-  });
-
-  return nodemailerTransporter;
 }
 
 /**
@@ -95,8 +81,9 @@ export async function sendEmail(
   }: EmailPayload,
 ) {
   const client = initializeSESClient();
-  const transporter = initializeTransporter();
-  const { message } = await transporter.sendMail({
+  // MailComposer leaves Bcc out of the headers; the envelope still lists those
+  // recipients, so SES gets them as Destinations without anyone seeing them.
+  const mail = new MailComposer({
     from,
     to,
     subject,
@@ -107,9 +94,13 @@ export async function sendEmail(
     replyTo,
     headers,
     attachments,
-  });
+  }).compile();
+  const envelope = mail.getEnvelope();
+  const message = await mail.build();
 
   await client.send(new SendRawEmailCommand({
+    Source: envelope.from || undefined,
+    Destinations: envelope.to,
     RawMessage: {
       Data: message,
     },
