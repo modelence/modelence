@@ -1,3 +1,4 @@
+import bytes from 'bytes';
 import {
   HstsConfig,
   ReferrerPolicy,
@@ -52,6 +53,16 @@ import {
  * startApp({
  *   security: {
  *     allowedOrigins: ['http://localhost:8081'],
+ *   },
+ * });
+ * ```
+ *
+ * @example
+ * ```typescript
+ * // No query or mutation takes large arguments: read at most 256 KB per call
+ * startApp({
+ *   security: {
+ *     methodBodyLimit: '256kb',
  *   },
  * });
  * ```
@@ -207,9 +218,48 @@ export type SecurityConfig = {
    * ```
    */
   clientIpHeader?: string;
+
+  /**
+   * The largest JSON body a query or mutation call accepts, as a number of
+   * bytes or a size such as `'256kb'` or `'1mb'`. A larger call is refused
+   * with 413 before any method runs. Defaults to `'16mb'`.
+   *
+   * Lower it when no method takes large arguments: it bounds how much any
+   * caller can make the server read and parse per call. Custom routes set
+   * their own limits through their `body` option.
+   *
+   * @example
+   * ```typescript
+   * methodBodyLimit: '256kb'
+   * ```
+   */
+  methodBodyLimit?: string | number;
 };
 
 let securityConfig: SecurityConfig = Object.freeze({});
+
+// The strings `bytes` reads as written: a whole number of bytes, or a size with
+// a unit. Anything else it reads with parseInt, so '1.5' or '1mb2' would
+// silently become 1 byte.
+const BODY_LIMIT_PATTERN = /^(?:\d+|\d+(?:\.\d+)? *(?:kb|mb|gb|tb|pb))$/i;
+
+/**
+ * Reads the limit with `bytes`, the parser Express's body parser uses, and
+ * returns the byte count, so the limit Express enforces is the one checked here.
+ */
+function normalizeMethodBodyLimit(limit: string | number): number {
+  const trimmed = typeof limit === 'string' ? limit.trim() : null;
+  const isWellFormed =
+    typeof limit === 'number' || (trimmed !== null && BODY_LIMIT_PATTERN.test(trimmed));
+  const parsed = trimmed !== null ? bytes.parse(trimmed) : limit;
+  if (!isWellFormed || typeof parsed !== 'number' || !Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(
+      `Invalid security.methodBodyLimit ${JSON.stringify(limit)}: expected a positive whole ` +
+        "number of bytes or a size such as '256kb' or '1mb'."
+    );
+  }
+  return parsed;
+}
 
 /**
  * Canonicalizes a configured origin into the form browsers actually send in the
@@ -314,7 +364,8 @@ function normalizeAllowedOrigins(allowedOrigins: string[]): string[] {
 }
 
 export function setSecurityConfig(newSecurityConfig: SecurityConfig) {
-  const { allowedOrigins, scriptSrc, hsts, referrerPolicy, noSniff } = newSecurityConfig;
+  const { allowedOrigins, scriptSrc, hsts, referrerPolicy, noSniff, methodBodyLimit } =
+    newSecurityConfig;
   const validated: SecurityConfig = {
     ...newSecurityConfig,
     ...(allowedOrigins && { allowedOrigins: normalizeAllowedOrigins(allowedOrigins) }),
@@ -324,6 +375,9 @@ export function setSecurityConfig(newSecurityConfig: SecurityConfig) {
       referrerPolicy: normalizeReferrerPolicy(referrerPolicy),
     }),
     ...(noSniff !== undefined && { noSniff: normalizeNoSniff(noSniff) }),
+    ...(methodBodyLimit !== undefined && {
+      methodBodyLimit: normalizeMethodBodyLimit(methodBodyLimit),
+    }),
   };
   securityConfig = Object.freeze(Object.assign({}, securityConfig, validated));
 }

@@ -14,7 +14,9 @@ vi.doMock('@/config/server', () => ({
   getConfig: mockGetConfig,
 }));
 
-const { crossOriginProtection, requireJsonBody } = await import('./requestGuards');
+const { crossOriginProtection, handleJsonBodyErrors, requireJsonBody } = await import(
+  './requestGuards'
+);
 
 type TestResponse = { status: number; errorCode: string | undefined };
 
@@ -256,5 +258,43 @@ describe('crossOriginProtection', () => {
       const res = await send({ headers: { origin: 'http://localhost:8081' } });
       expect(res.status).toBe(200);
     });
+  });
+});
+
+describe('handleJsonBodyErrors', () => {
+  // The route reads its own body with a small limit, as method calls do.
+  async function startLimited() {
+    const app = express();
+    app.post(
+      '/guarded',
+      express.json({ limit: 32 }),
+      handleJsonBodyErrors(),
+      (_req: express.Request, res: express.Response) => {
+        res.status(200).send('ok');
+      }
+    );
+    server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    port = (server.address() as AddressInfo).port;
+  }
+
+  const json = { 'content-type': 'application/json' };
+
+  test('answers a body over the limit with a plain 413 and an error code', async () => {
+    await startLimited();
+    const res = await send({ headers: json, body: JSON.stringify({ args: 'x'.repeat(100) }) });
+    expect(res).toEqual({ status: 413, errorCode: 'PAYLOAD_TOO_LARGE' });
+  });
+
+  test('answers JSON that does not parse with a plain 400 and an error code', async () => {
+    await startLimited();
+    const res = await send({ headers: json, body: '{"args":' });
+    expect(res).toEqual({ status: 400, errorCode: 'INVALID_JSON' });
+  });
+
+  test('lets a body within the limit through', async () => {
+    await startLimited();
+    const res = await send({ headers: json, body: '{"args":{}}' });
+    expect(res).toEqual({ status: 200, errorCode: undefined });
   });
 });
