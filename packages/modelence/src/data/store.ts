@@ -780,13 +780,14 @@ export class Store<
       removeIndexFromLookup(indexName);
     };
 
-    const declaredKeys = new Map(
+    const declaredKeySignatureByName = new Map(
       this.indexes.map((index) => [index.name, getIndexKeySignature(index.key)])
     );
 
     if (shouldDropIndexes) {
       const orphanedIndexes = [...indexByName.values()].filter(
-        (existingIdx) => hasModelencePrefix(existingIdx.name) && !declaredKeys.has(existingIdx.name)
+        (existingIdx) =>
+          hasModelencePrefix(existingIdx.name) && !declaredKeySignatureByName.has(existingIdx.name)
       );
 
       // Drop orphaned indexes
@@ -817,8 +818,8 @@ export class Store<
         if (keySignature) {
           const existingNamesForKey = [...(indexNamesByKey.get(keySignature) || [])];
           for (const existingName of existingNamesForKey) {
-            // named indexes can share a key with different collations
-            if (declaredKeys.get(existingName) !== keySignature) {
+            // skip other indexes declared on this key and let mongodb decide whether they can coexist
+            if (declaredKeySignatureByName.get(existingName) !== keySignature) {
               if (shouldDropIndexes) {
                 await dropIndexIfNeeded(existingName);
               } else {
