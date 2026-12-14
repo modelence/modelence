@@ -935,7 +935,7 @@ describe('app/server startServer', () => {
     ]);
   });
 
-  test('MODELENCE_TRUSTED_PROXIES overrides the application security config', async () => {
+  test('MODELENCE_TRUSTED_PROXIES adds to the application security config', async () => {
     process.env.MODELENCE_TRUSTED_PROXIES = '10.0.0.0/8';
     mockGetSecurityConfig.mockReturnValue({
       trustedProxies: ['loopback'],
@@ -947,7 +947,7 @@ describe('app/server startServer', () => {
       channels: [],
     });
 
-    expect(mockApp.set).toHaveBeenCalledWith('trust proxy', ['10.0.0.0/8']);
+    expect(mockApp.set).toHaveBeenCalledWith('trust proxy', ['10.0.0.0/8', 'loopback']);
   });
 
   test('trims whitespace around MODELENCE_TRUSTED_PROXIES entries', async () => {

@@ -188,6 +188,10 @@ export type SecurityConfig = {
    * caller from choosing its rate-limit identity by prepending a forged
    * `X-Forwarded-For` value.
    *
+   * When `MODELENCE_TRUSTED_PROXIES` is also set, as on Modelence Cloud, both
+   * lists are trusted: the variable names the platform's proxies, and this
+   * option adds the app's own, such as a proxy in front of the platform.
+   *
    * @example
    * ```typescript
    * trustedProxies: ['loopback', '10.0.0.0/8']

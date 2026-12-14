@@ -11,10 +11,22 @@ export function configureTrustedProxies(app: Application) {
   app.set('trust proxy', getTrustedProxySetting(trustProxy));
 }
 
+/*
+  MODELENCE_TRUSTED_PROXIES names the hosting platform's own proxies, and
+  security.trustedProxies the app's, such as a customer's proxy in front of
+  the platform. Both are trusted, so a hosted app can still list its own.
+*/
 function resolveTrustedProxies(): string | string[] | undefined {
   const { trustedProxies } = getSecurityConfig();
   const envTrustedProxies = parseTrustedProxies(process.env.MODELENCE_TRUSTED_PROXIES);
-  return envTrustedProxies ?? trustedProxies;
+  if (!envTrustedProxies) {
+    return trustedProxies;
+  }
+  const configTrustedProxies =
+    typeof trustedProxies === 'string'
+      ? (parseTrustedProxies(trustedProxies) ?? [])
+      : (trustedProxies ?? []);
+  return [...new Set([...envTrustedProxies, ...configTrustedProxies])];
 }
 
 function getTrustedProxySetting(trustProxy = resolveTrustedProxies()) {
