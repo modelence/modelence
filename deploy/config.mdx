@@ -50,7 +50,7 @@ An environment runs up to {{maxServices}} services. More than one needs a paid p
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `image` | string | `"node-22-slim"` | Base image, `node-<version>-<variant>`: a Node.js major (`"node-22-slim"`) or exact version (`"node-22.23.1-alpine"`), `18` or newer. `slim` is glibc and works with prebuilt native binaries; `alpine` is smaller. |
+| `image` | string | `"node-22-slim"` | Base image, `node-<version>-<variant>`: a Node.js major (`"node-22-slim"`) or exact version (`"node-22.23.5-alpine"`), `18` or newer. `slim` is glibc and works with prebuilt native binaries; `alpine` is smaller. |
 | `build.commands` | string[] | `["npm install"]` | Commands that install dependencies and build the app, run in order in `root`. `[]` means there is no build step. Only npm is preinstalled. |
 | `static` | `[{ path, dir }]` | `[]` | Directories the platform serves in front of the process. `path` is an absolute URL prefix (`"/"`, `"/docs"`); `dir` is relative to `root` and must exist after the build. Requests that match no file fall back to the directory's `index.html`, so single-page apps route on the client. Requests that no directory answers go to the process. |
 

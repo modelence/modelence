@@ -5,18 +5,22 @@ title: getUploadUrl
 
 [API Reference](/api-reference/modelence/server/functions/../../../index) / [modelence](/api-reference/modelence/server/functions/../../index) / [server](/api-reference/modelence/server/functions/../index) / getUploadUrl
 
-> **getUploadUrl**(`__namedParameters`): `Promise`\<`GetUploadUrlResult`\>
+> **getUploadUrl**(`maxSizeBytes`): `Promise`\<`GetUploadUrlResult`\>
 
-Defined in: [packages/modelence/src/files/index.ts:14](https://github.com/modelence/modelence/blob/main/packages/modelence/src/files/index.ts#L14)
+Defined in: [packages/modelence/src/files/index.ts:22](https://github.com/modelence/modelence/blob/main/packages/modelence/src/files/index.ts#L22)
+
+Returns a presigned URL to upload one file to Modelence Cloud storage. The
+URL expires after 60 seconds and accepts files up to 50 MB.
 
 ## Parameters
 
-| Parameter | Type |
-| ------ | ------ |
-| `__namedParameters` | \{ `contentType`: `string`; `filePath`: `string`; `visibility`: [`FileVisibility`](/api-reference/modelence/server/functions/../type-aliases/FileVisibility); \} |
-| `__namedParameters.contentType` | `string` |
-| `__namedParameters.filePath` | `string` |
-| `__namedParameters.visibility` | [`FileVisibility`](/api-reference/modelence/server/functions/../type-aliases/FileVisibility) |
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `maxSizeBytes` | \{ `contentType`: `string`; `filePath`: `string`; `maxSizeBytes?`: `number`; `visibility`: [`FileVisibility`](/api-reference/modelence/server/functions/../type-aliases/FileVisibility); \} | A lower cap for this upload, in bytes (1 to 50 MB), for example when the URL goes to someone outside the app. Storage refuses a larger file, so the uploader can't lift it. |
+| `maxSizeBytes.contentType` | `string` | - |
+| `maxSizeBytes.filePath` | `string` | - |
+| `maxSizeBytes.maxSizeBytes?` | `number` | - |
+| `maxSizeBytes.visibility` | [`FileVisibility`](/api-reference/modelence/server/functions/../type-aliases/FileVisibility) | - |
 
 ## Returns
 
