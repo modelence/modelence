@@ -81,6 +81,68 @@ URL.
 See [Queries](/core-concepts/queries) and [Live Queries](/live-queries) for how to
 call methods from the client.
 
+## Link previews and the response head
+
+Preview crawlers can read the HTML response without running JavaScript. Check
+the response's `<head>`, even if the browser shows the desired title and Open
+Graph tags after hydration. With the Vite SSR server, Modelence sends the head
+from `src/client/index.html` before it streams the React tree into `#root`.
+Page-level tags from that tree can appear in the response body.
+
+For a site-wide preview, put the defaults in `src/client/index.html`. For a
+route-specific preview, you can serve a separate share URL with its own complete
+HTML response. This example gives `/share/journal` a preview and a link that
+opens the existing `/journal` page.
+
+```typescript title="src/server/share.ts"
+import { Module } from 'modelence/server';
+
+export default new Module('share', {
+  routes: [
+    {
+      path: '/share/journal',
+      handlers: {
+        get: () => ({
+          contentType: 'text/html; charset=utf-8',
+          data: `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Roastery journal</title>
+    <meta name="description" content="Coffee stories and brewing notes.">
+    <meta property="og:title" content="Roastery journal">
+    <meta property="og:description" content="Coffee stories and brewing notes.">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://example.com/share/journal">
+    <meta property="og:image" content="https://example.com/images/journal.png">
+    <link rel="canonical" href="https://example.com/journal">
+  </head>
+  <body>
+    <main>
+      <h1>Roastery journal</h1>
+      <p>Coffee stories and brewing notes.</p>
+      <a href="/journal">Read the journal</a>
+    </main>
+  </body>
+</html>`,
+        }),
+      },
+    },
+  ],
+});
+```
+
+Import the module and add it to the existing `modules` array in `startApp`.
+Use your public origin and an absolute URL to a publicly accessible image. The
+example uses fixed public text. If you generate metadata from data, HTML-escape
+the title and attribute values before inserting them.
+
+Share `/share/journal` and fetch it with a plain HTTP GET. The response should
+return 200 with an HTML content type and the route's metadata inside `<head>`.
+Then open the share URL in a browser and follow **Read the journal** to the
+original page.
+
 ## Related
 
 - [Queries](/core-concepts/queries)
