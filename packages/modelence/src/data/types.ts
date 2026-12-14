@@ -6,7 +6,51 @@ type ObjectTypeDefinition = {
   [key: string]: SchemaTypeDefinition;
 };
 
-type SingularSchemaTypeDefinition = z.ZodType | ObjectTypeDefinition; // ReturnType<typeof schema[keyof typeof schema]>;
+/*
+  A schema from an app's own zod 3. It is described by shape rather than by
+  zod 3's own types: the app's copy of zod 3 is a different package from any
+  zod 3 types Modelence could import, and comparing the two class hierarchies
+  is too deep for TypeScript.
+*/
+type Zod3TypeLike = {
+  readonly _output: unknown;
+  readonly _input: unknown;
+  readonly _def: object;
+  parse(data: unknown): unknown;
+};
+
+/*
+  A field's zod schema. The schema helpers build zod 4 ones; an app may also
+  use its own zod 3 (Store reads both, see zodIntrospection).
+*/
+type ZodTypeDefinition = z.ZodType | Zod3TypeLike;
+
+type InferZodType<T> = T extends z.ZodType
+  ? z.infer<T>
+  : T extends Zod3TypeLike
+    ? T['_output']
+    : never;
+
+/*
+  A field is an optional key when its schema is a ZodOptional, in either
+  version. A zod 4 one is told by `_zod.optout`, the marker zod 4's own object
+  types read, so it works for any copy of zod 4: an app's may be a different
+  version from Modelence's, and then isn't a z.ZodType here. A zod 3 one is
+  told by its definition's typeName, a string enum member that the template
+  literal turns into its value. z.any(), z.unknown() and .default() fields
+  stay required, as zod 4 infers them.
+*/
+type IsOptionalZodType<T> = T extends { readonly _zod: { readonly optout: 'optional' } }
+  ? true
+  : T extends { readonly _zod: object }
+    ? false
+    : T extends { readonly _def: { readonly typeName: infer Name extends string } }
+      ? `${Name}` extends 'ZodOptional'
+        ? true
+        : false
+      : false;
+
+type SingularSchemaTypeDefinition = ZodTypeDefinition | ObjectTypeDefinition;
 
 type SchemaTypeDefinition = SingularSchemaTypeDefinition | Array<SingularSchemaTypeDefinition>;
 
@@ -57,12 +101,12 @@ export const schema = {
 } as const;
 
 export type InferDocumentType<T extends SchemaTypeDefinition> = {
-  [K in keyof T as T[K] extends z.ZodOptional<z.ZodTypeAny> ? K : never]?: T[K] extends z.ZodType
-    ? z.infer<T[K]>
-    : never;
+  [K in keyof T as IsOptionalZodType<T[K]> extends true
+    ? K
+    : never]?: T[K] extends ZodTypeDefinition ? InferZodType<T[K]> : never;
 } & {
-  [K in keyof T as T[K] extends z.ZodOptional<z.ZodTypeAny> ? never : K]: T[K] extends z.ZodType
-    ? z.infer<T[K]>
+  [K in keyof T as IsOptionalZodType<T[K]> extends true ? never : K]: T[K] extends ZodTypeDefinition
+    ? InferZodType<T[K]>
     : T[K] extends Array<infer ElementType extends SchemaTypeDefinition>
       ? Array<InferDocumentType<ElementType>>
       : T[K] extends ObjectTypeDefinition
