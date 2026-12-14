@@ -6,7 +6,7 @@ import { ModelenceError, ValidationError } from '@/error';
 const mockUsersFindOne = vi.fn();
 const mockUsersInsertOne = vi.fn();
 const mockUsersUpdateOne = vi.fn();
-const mockCreateSession = vi.fn();
+const mockStartUserSession = vi.fn();
 const mockGetAuthConfig = vi.fn();
 const mockGetCallContext = vi.fn();
 const mockGetConfig = vi.fn();
@@ -30,7 +30,7 @@ vi.doMock('../db', () => ({
 }));
 
 vi.doMock('../session', () => ({
-  createSession: mockCreateSession,
+  startUserSession: mockStartUserSession,
   setAuthTokenCookie: vi.fn((res: Response, authToken: string) => {
     res.cookie('authToken', authToken, {
       httpOnly: true,
@@ -94,19 +94,18 @@ describe('auth/providers/oauthCommon', () => {
     mockUsersFindOne.mockReset();
     mockUsersInsertOne.mockReset();
     mockUsersUpdateOne.mockReset();
-    mockCreateSession.mockReset();
+    mockStartUserSession.mockReset();
     mockGetAuthConfig.mockReset();
     mockGetCallContext.mockReset();
     mockGetConfig.mockReset();
 
-    mockCreateSession.mockResolvedValue({ authToken: 'tok' } as never);
+    mockStartUserSession.mockResolvedValue({ authToken: 'tok' } as never);
     mockGetAuthConfig.mockReturnValue(authConfig);
     mockGetCallContext.mockResolvedValue({
       session: { authToken: 'token' },
       connectionInfo: { ip: '1.1.1.1' },
     } as never);
     mockGetConfig.mockReturnValue('https://app.example.com');
-    mockCreateSession.mockResolvedValue({ authToken: 'tok' } as never);
     mockResolveUniqueHandle.mockImplementation(
       async (_raw: unknown, email: unknown) => (email as string).split('@')[0]
     );
@@ -114,12 +113,21 @@ describe('auth/providers/oauthCommon', () => {
 
   describe('authenticateUser', () => {
     test('creates session and sets cookie', async () => {
-      mockCreateSession.mockResolvedValue({ authToken: 'tok' } as never);
-      const userId = new ObjectId();
+      const createdSession = { authToken: 'tok', userId: new ObjectId(), expiresAt: new Date() };
+      mockStartUserSession.mockResolvedValue(createdSession as never);
+      const userId = createdSession.userId!;
 
-      await moduleExports.authenticateUser(res, userId, 'google');
+      const result = await moduleExports.authenticateUser(
+        res,
+        userId,
+        'google',
+        { platform: 'web' },
+        {},
+        'prev-tok'
+      );
 
-      expect(mockCreateSession).toHaveBeenCalledWith(userId);
+      expect(mockStartUserSession).toHaveBeenCalledWith('prev-tok', userId);
+      expect(result).toEqual(createdSession);
       expect(res.cookie).toHaveBeenCalledWith(
         'authToken',
         'tok',
@@ -176,14 +184,31 @@ describe('auth/providers/oauthCommon', () => {
           avatarUrl: 'https://new-pic.com',
         };
 
+        const preLoginSession = {
+          authToken: 'token',
+          userId: new ObjectId(),
+          expiresAt: new Date(),
+        };
+        const newSession = {
+          authToken: 'new-tok',
+          userId: existingUser._id,
+          expiresAt: new Date(),
+        };
+        mockGetCallContext.mockResolvedValueOnce({
+          session: preLoginSession,
+          connectionInfo: { ip: '1.1.1.1' },
+        } as never);
+        mockStartUserSession.mockResolvedValueOnce(newSession as never);
+
         await moduleExports.handleOAuthUserAuthentication(req, res, userData);
 
         expect(mockUsersFindOne).toHaveBeenCalledWith({
           'authMethods.google.id': 'provider-id',
         });
         expect(mockUsersUpdateOne).not.toHaveBeenCalled();
+        expect(mockStartUserSession).toHaveBeenCalledWith('token', existingUser._id);
         expect(authConfig.onAfterLogin).toHaveBeenCalledWith(
-          expect.objectContaining({ user: existingUser })
+          expect.objectContaining({ user: existingUser, session: newSession })
         );
         expect(authConfig.login.onSuccess).toHaveBeenCalledWith(existingUser);
       });
@@ -349,7 +374,7 @@ describe('auth/providers/oauthCommon', () => {
         expect(res.json).toHaveBeenCalledWith({
           error: 'User account is not active.',
         });
-        expect(mockCreateSession).not.toHaveBeenCalled();
+        expect(mockStartUserSession).not.toHaveBeenCalled();
       });
 
       test('rejects login for existing linked user if account is deleted', async () => {
@@ -368,7 +393,7 @@ describe('auth/providers/oauthCommon', () => {
         expect(res.json).toHaveBeenCalledWith({
           error: 'User account is not active.',
         });
-        expect(mockCreateSession).not.toHaveBeenCalled();
+        expect(mockStartUserSession).not.toHaveBeenCalled();
       });
     });
 
@@ -401,7 +426,7 @@ describe('auth/providers/oauthCommon', () => {
           connectionInfo: { ip: '1.1.1.1' },
         });
         expect(onBeforeLogin.mock.invocationCallOrder[0]).toBeLessThan(
-          mockCreateSession.mock.invocationCallOrder[0]
+          mockStartUserSession.mock.invocationCallOrder[0]
         );
       });
 
@@ -416,7 +441,7 @@ describe('auth/providers/oauthCommon', () => {
           firstName: 'New',
         });
 
-        expect(mockCreateSession).not.toHaveBeenCalled();
+        expect(mockStartUserSession).not.toHaveBeenCalled();
         // Vetoed before the profile backfill, so nothing is written.
         expect(mockUsersUpdateOne).not.toHaveBeenCalled();
         expect(authConfig.onAfterLogin).not.toHaveBeenCalled();
@@ -460,7 +485,7 @@ describe('auth/providers/oauthCommon', () => {
           failure
         );
 
-        expect(mockCreateSession).not.toHaveBeenCalled();
+        expect(mockStartUserSession).not.toHaveBeenCalled();
         expect(res.json).not.toHaveBeenCalled();
         // Reported by the veto helper alone, not again by the caller's catch.
         expect(authConfig.onLoginError).toHaveBeenCalledTimes(1);
@@ -497,7 +522,7 @@ describe('auth/providers/oauthCommon', () => {
           connectionInfo: { ip: '1.1.1.1' },
         });
         expect(mockUsersUpdateOne).not.toHaveBeenCalled();
-        expect(mockCreateSession).not.toHaveBeenCalled();
+        expect(mockStartUserSession).not.toHaveBeenCalled();
         expect(res.json).toHaveBeenCalledWith({ error: 'Use your company SSO to sign in' });
         expect(authConfig.onLoginError).toHaveBeenCalledTimes(1);
       });
@@ -641,7 +666,7 @@ describe('auth/providers/oauthCommon', () => {
           error: 'User with this email already exists. Please log in instead.',
         });
         expect(mockUsersUpdateOne).not.toHaveBeenCalled();
-        expect(mockCreateSession).not.toHaveBeenCalled();
+        expect(mockStartUserSession).not.toHaveBeenCalled();
       });
 
       test('rejects auto-link for disabled user accounts', async () => {
@@ -668,7 +693,7 @@ describe('auth/providers/oauthCommon', () => {
           error: 'User account is not active.',
         });
         expect(mockUsersUpdateOne).not.toHaveBeenCalled();
-        expect(mockCreateSession).not.toHaveBeenCalled();
+        expect(mockStartUserSession).not.toHaveBeenCalled();
       });
 
       test('auto-links OAuth provider when oauthAccountLinking is auto and email is verified', async () => {
@@ -683,7 +708,7 @@ describe('auth/providers/oauthCommon', () => {
           .mockResolvedValueOnce(null as never)
           .mockResolvedValueOnce(existingUser as never);
         mockUsersUpdateOne.mockResolvedValue({ matchedCount: 1 } as never);
-        mockCreateSession.mockResolvedValue({ authToken: 'tok' } as never);
+        mockStartUserSession.mockResolvedValue({ authToken: 'tok' } as never);
 
         mockGetAuthConfig.mockReturnValue({
           ...authConfig,
@@ -708,9 +733,13 @@ describe('auth/providers/oauthCommon', () => {
           },
           { $set: { 'authMethods.google.id': 'google-id' } }
         );
-        expect(mockCreateSession).toHaveBeenCalledWith(existingUser._id);
+        expect(mockStartUserSession).toHaveBeenCalledWith('token', existingUser._id);
         expect(authConfig.onAfterLogin).toHaveBeenCalledWith(
-          expect.objectContaining({ user: updatedUser, provider: 'google' })
+          expect.objectContaining({
+            user: updatedUser,
+            provider: 'google',
+            session: { authToken: 'tok' },
+          })
         );
         expect(authConfig.login.onSuccess).toHaveBeenCalledWith(updatedUser);
       });
@@ -776,7 +805,7 @@ describe('auth/providers/oauthCommon', () => {
           .mockResolvedValueOnce(null as never)
           .mockResolvedValueOnce(existingUser as never);
         mockUsersUpdateOne.mockResolvedValue({ matchedCount: 1 } as never);
-        mockCreateSession.mockResolvedValue({ authToken: 'tok' } as never);
+        mockStartUserSession.mockResolvedValue({ authToken: 'tok' } as never);
 
         mockGetAuthConfig.mockReturnValue({
           ...authConfig,
@@ -818,7 +847,7 @@ describe('auth/providers/oauthCommon', () => {
           .mockResolvedValueOnce(null as never) // provider ID lookup
           .mockResolvedValueOnce(existingUser as never); // email lookup
         mockUsersUpdateOne.mockResolvedValue({ matchedCount: 1 } as never); // update succeeds via $or
-        mockCreateSession.mockResolvedValue({ authToken: 'tok' } as never);
+        mockStartUserSession.mockResolvedValue({ authToken: 'tok' } as never);
 
         mockGetAuthConfig.mockReturnValue({
           ...authConfig,
@@ -833,9 +862,13 @@ describe('auth/providers/oauthCommon', () => {
         });
 
         expect(mockUsersUpdateOne).toHaveBeenCalled();
-        expect(mockCreateSession).toHaveBeenCalledWith(existingUser._id);
+        expect(mockStartUserSession).toHaveBeenCalledWith('token', existingUser._id);
         expect(authConfig.onAfterLogin).toHaveBeenCalledWith(
-          expect.objectContaining({ user: updatedUser, provider: 'google' })
+          expect.objectContaining({
+            user: updatedUser,
+            provider: 'google',
+            session: { authToken: 'tok' },
+          })
         );
         expect(authConfig.login.onSuccess).toHaveBeenCalledWith(updatedUser);
       });
@@ -870,7 +903,7 @@ describe('auth/providers/oauthCommon', () => {
         expect(res.json).toHaveBeenCalledWith({
           error: 'User with this email already exists. Please log in instead.',
         });
-        expect(mockCreateSession).not.toHaveBeenCalled();
+        expect(mockStartUserSession).not.toHaveBeenCalled();
       });
 
       test('rejects auto-link when oauthAccountLinking is auto but email is NOT verified', async () => {
@@ -901,7 +934,7 @@ describe('auth/providers/oauthCommon', () => {
           error: 'User with this email already exists. Please log in instead.',
         });
         expect(mockUsersUpdateOne).not.toHaveBeenCalled();
-        expect(mockCreateSession).not.toHaveBeenCalled();
+        expect(mockStartUserSession).not.toHaveBeenCalled();
       });
 
       test('rejects auto-link when provider email is verified but local email is unverified', async () => {
@@ -932,7 +965,7 @@ describe('auth/providers/oauthCommon', () => {
           error: 'User with this email already exists. Please log in instead.',
         });
         expect(mockUsersUpdateOne).not.toHaveBeenCalled();
-        expect(mockCreateSession).not.toHaveBeenCalled();
+        expect(mockStartUserSession).not.toHaveBeenCalled();
       });
 
       test('auto-link errors trigger login error callbacks, not signup', async () => {
@@ -1026,6 +1059,17 @@ describe('auth/providers/oauthCommon', () => {
         mockUsersInsertOne.mockResolvedValue({ insertedId } as never);
         const userDocument = { _id: insertedId, handle: 'user' };
         mockUsersFindOne.mockResolvedValueOnce(userDocument as never);
+        const preSignupSession = { authToken: 'anon-tok', userId: null, expiresAt: new Date() };
+        const newSession = {
+          authToken: 'new-signup-tok',
+          userId: insertedId,
+          expiresAt: new Date(),
+        };
+        mockGetCallContext.mockResolvedValueOnce({
+          session: preSignupSession,
+          connectionInfo: { ip: '1.1.1.1' },
+        } as never);
+        mockStartUserSession.mockResolvedValueOnce(newSession as never);
 
         await moduleExports.handleOAuthUserAuthentication(req, res, {
           id: 'provider-id',
@@ -1049,8 +1093,9 @@ describe('auth/providers/oauthCommon', () => {
             avatarUrl: 'pic-url',
           })
         );
+        expect(mockStartUserSession).toHaveBeenCalledWith('anon-tok', insertedId);
         expect(authConfig.onAfterSignup).toHaveBeenCalledWith(
-          expect.objectContaining({ user: userDocument })
+          expect.objectContaining({ user: userDocument, session: newSession })
         );
         expect(authConfig.signup.onSuccess).toHaveBeenCalledWith(userDocument);
       });
@@ -1131,7 +1176,7 @@ describe('auth/providers/oauthCommon', () => {
         await moduleExports.handleOAuthUserAuthentication(req, res, newUserData);
 
         expect(mockUsersInsertOne).not.toHaveBeenCalled();
-        expect(mockCreateSession).not.toHaveBeenCalled();
+        expect(mockStartUserSession).not.toHaveBeenCalled();
         expect(authConfig.onAfterSignup).not.toHaveBeenCalled();
         // The error's own status, as a method call would answer with.
         expect(res.status).toHaveBeenCalledWith(400);
@@ -1190,7 +1235,7 @@ describe('auth/providers/oauthCommon', () => {
         ).rejects.toBe(failure);
 
         expect(mockUsersInsertOne).not.toHaveBeenCalled();
-        expect(mockCreateSession).not.toHaveBeenCalled();
+        expect(mockStartUserSession).not.toHaveBeenCalled();
         expect(res.json).not.toHaveBeenCalled();
         expect(authConfig.onSignupError).toHaveBeenCalledWith(
           expect.objectContaining({ provider: 'google', error: failure })

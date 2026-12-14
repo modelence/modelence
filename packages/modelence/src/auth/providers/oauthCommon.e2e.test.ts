@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 const mockUsersFindOne = vi.fn();
 const mockUsersInsertOne = vi.fn();
 const mockUsersUpdateOne = vi.fn();
-const mockCreateSession = vi.fn();
+const mockStartUserSession = vi.fn();
 const mockSetAuthTokenCookie = vi.fn();
 const mockIssueOAuthExchangeCode = vi.fn();
 const mockGetAuthConfig = vi.fn<() => Record<string, unknown>>();
@@ -24,7 +24,7 @@ vi.doMock('../db', () => ({
   },
 }));
 vi.doMock('../session', () => ({
-  createSession: mockCreateSession,
+  startUserSession: mockStartUserSession,
   setAuthTokenCookie: mockSetAuthTokenCookie,
   consumeLinkNonce: mockConsumeLinkNonce,
   issueOAuthExchangeCode: mockIssueOAuthExchangeCode,
@@ -98,7 +98,7 @@ describe('oauthCommon — mobile end-to-end invariants', () => {
       connectionInfo: { ip: '1.1.1.1' },
     } as never);
     mockIssueOAuthExchangeCode.mockResolvedValue('exchange-code');
-    mockCreateSession.mockResolvedValue({ authToken: 'tok' } as never);
+    mockStartUserSession.mockResolvedValue({ authToken: 'tok' } as never);
     mockConsumeLinkNonce.mockResolvedValue(new ObjectId().toString());
   });
 
@@ -157,7 +157,7 @@ describe('oauthCommon — mobile end-to-end invariants', () => {
       redirectUri: DEEP_LINK,
     });
     expect(mockIssueOAuthExchangeCode).not.toHaveBeenCalled();
-    expect(mockCreateSession).not.toHaveBeenCalled();
+    expect(mockStartUserSession).not.toHaveBeenCalled();
   });
 
   test('I2c: challenge-less mobile login initiation is refused outright', async () => {
@@ -218,7 +218,7 @@ describe('oauthCommon — mobile end-to-end invariants', () => {
     );
     await oauth.authenticateUser(res, new ObjectId(), 'google', r!.outcome);
     expect(mockSetAuthTokenCookie).not.toHaveBeenCalled();
-    expect(mockCreateSession).not.toHaveBeenCalled();
+    expect(mockStartUserSession).not.toHaveBeenCalled();
   });
 
   // ---- INVARIANT 5: tampering cannot upgrade privilege ----
@@ -264,7 +264,7 @@ describe('oauthCommon — mobile state tampering', () => {
       k === '_system.user.auth.mobile.redirectUrls' ? DEEP_LINK : undefined
     );
     mockIssueOAuthExchangeCode.mockResolvedValue('code');
-    mockCreateSession.mockResolvedValue({ authToken: 'tok' } as never);
+    mockStartUserSession.mockResolvedValue({ authToken: 'tok' } as never);
   });
 
   // A hand-forged cookie claiming mobile+challenge but for an unlisted target.
@@ -303,7 +303,7 @@ describe('oauthCommon — mobile state tampering', () => {
 
     await oauth.authenticateUser(res, new ObjectId(), 'google', outcome);
     expect(mockIssueOAuthExchangeCode).not.toHaveBeenCalled();
-    expect(mockCreateSession).not.toHaveBeenCalled();
+    expect(mockStartUserSession).not.toHaveBeenCalled();
     // and it still reports back into the app rather than the browser
     expect(res.redirect).toHaveBeenCalledWith(expect.stringContaining('myapp://auth?error='));
   });
