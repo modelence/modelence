@@ -20,7 +20,7 @@ import { ModelenceError } from '@/error';
 import { getConfig } from '@/config/server';
 import { getLocalSiteUrl } from '@/config/local';
 import { time } from '@/time';
-import { captureError, logError } from '@/telemetry';
+import { logError } from '@/telemetry';
 import { fireAuthHook, resolveUniqueHandle } from '../utils';
 import { User, Session, UserEmail, OAuthProvider } from '@/auth/types';
 import { ConnectionInfo } from '@/methods/types';
@@ -221,7 +221,6 @@ export function sendOAuthError(
         siteUrl,
         error: err,
       });
-      captureError(err);
     }
 
     if (redirectUrl) {
@@ -240,7 +239,6 @@ export function sendOAuthError(
       if (html) return response.send(html);
     } catch (err) {
       logError('Unhandled error in authConfig.errorComponent:', { error: err });
-      captureError(err);
     }
   }
 

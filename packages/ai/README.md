@@ -1,6 +1,6 @@
 # @modelence/ai
 
-AI engine for Modelence applications with built-in telemetry, based on https://ai-sdk.dev
+AI engine for Modelence applications, based on https://ai-sdk.dev
 
 ## Installation
 
@@ -12,7 +12,7 @@ npm install @modelence/ai
 
 ### generateText
 
-A wrapper around [AI SDK](https://ai-sdk.dev)'s `generateText` with built-in Modelence configuration and telemetry.
+A wrapper around [AI SDK](https://ai-sdk.dev)'s `generateText` with built-in Modelence configuration.
 
 ```typescript
 import { generateText } from '@modelence/ai';

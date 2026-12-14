@@ -64,24 +64,31 @@ describe('Modelence framework apps', () => {
       JSON.stringify({ dependencies: { modelence: '^0.18.0' } })
     );
 
-  it('adds the MongoDB and Elastic the file leaves out, without touching the file', async () => {
+  it('adds the MongoDB the file leaves out, without touching the file', async () => {
     await dependOnModelence();
     await writeFile(join(dir, 'modelence.config.json'), JSON.stringify({ resources: service }));
     expect(await prepareSpec(dir)).toEqual({
-      resources: { ...service, db: { type: 'mongodb' }, metrics: { type: 'elastic' } },
+      resources: { ...service, db: { type: 'mongodb' } },
     });
     expect(logged).toContain('  db:      db (mongodb)');
-    expect(logged).toContain('  metrics: metrics (elastic)');
-    expect(logged).toContain('  (db and metrics added: a Modelence app always needs them)');
+    expect(logged).toContain('  (db added: a Modelence app always needs it)');
     expect(await readAppSpecFile(dir)).toEqual({ resources: service });
   });
 
-  it('keeps the ones the file declares, under their own names', async () => {
+  it('keeps the one the file declares, under its own name', async () => {
     await dependOnModelence();
     const spec = { resources: { ...service, main: { type: 'mongodb' }, db: { type: 'redis' } } };
     await writeFile(join(dir, 'modelence.config.json'), JSON.stringify(spec));
+    expect(await prepareSpec(dir)).toEqual(spec);
+  });
+
+  // Elastic is gone: an older file that still declares it deploys as it is.
+  it('no longer adds Elastic, and keeps one the file declares', async () => {
+    await dependOnModelence();
+    const spec = { resources: { ...service, metrics: { type: 'elastic' } } };
+    await writeFile(join(dir, 'modelence.config.json'), JSON.stringify(spec));
     expect(await prepareSpec(dir)).toEqual({
-      resources: { ...spec.resources, metrics: { type: 'elastic' } },
+      resources: { ...spec.resources, db: { type: 'mongodb' } },
     });
   });
 
@@ -95,7 +102,6 @@ describe('Modelence framework apps', () => {
       resources: {
         ...spec.resources,
         'db-2': { type: 'mongodb' },
-        'metrics-2': { type: 'elastic' },
       },
     });
   });
@@ -109,7 +115,7 @@ describe('Modelence framework apps', () => {
     const resources = { web: { type: 'service', root: 'apps/web' } };
     await writeFile(join(dir, 'modelence.config.json'), JSON.stringify({ resources }));
     expect(await prepareSpec(dir)).toEqual({
-      resources: { ...resources, db: { type: 'mongodb' }, metrics: { type: 'elastic' } },
+      resources: { ...resources, db: { type: 'mongodb' } },
     });
   });
 

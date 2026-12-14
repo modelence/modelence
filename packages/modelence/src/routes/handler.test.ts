@@ -4,7 +4,6 @@ import type { Context } from '../methods/types';
 
 const mockAuthenticate = vi.fn();
 const mockGetMongodbUri = vi.fn();
-const mockStartTransaction = vi.fn();
 const mockCaptureError = vi.fn();
 const mockLogError = vi.fn();
 const mockLogDebug = vi.fn();
@@ -19,36 +18,21 @@ vi.doMock('../db/client', () => ({
   connect: vi.fn(),
 }));
 
-// Faithful copy of the real redactSensitive (kept in sync with telemetry/index.ts)
-// so the redaction test exercises the same logic without pulling APM deps.
-const SENSITIVE_KEYS = ['token', 'password', 'secret', 'nonce', 'code'];
-function redactSensitive(value: unknown): unknown {
-  if (!value || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map(redactSensitive);
-  const result: Record<string, unknown> = {};
-  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-    result[key] = SENSITIVE_KEYS.some((k) => key.toLowerCase().includes(k))
-      ? '[redacted]'
-      : redactSensitive(val);
-  }
-  return result;
-}
-
 vi.doMock('../telemetry', () => ({
-  startTransaction: mockStartTransaction,
-  redactSensitive,
   captureError: mockCaptureError,
   logError: mockLogError,
   logDebug: mockLogDebug,
 }));
 
-const { ValidationError } = await import('../error');
+const { ModelenceError, ValidationError } = await import('../error');
+
+class UpstreamError extends ModelenceError {
+  status = 503;
+}
 const { setSecurityConfig } = await import('../app/securityConfig');
 const { createRouteHandler } = await import('./handler');
 
 describe('routes/handler', () => {
-  const transactionEnd = vi.fn();
-
   const createRequest = (overrides?: Partial<Request>): Request =>
     ({
       method: 'GET',
@@ -83,10 +67,6 @@ describe('routes/handler', () => {
     setSecurityConfig({ allowedOrigins: [] });
     mockAuthenticate.mockResolvedValue({ session: null, user: null } as never);
     mockGetMongodbUri.mockReturnValue(undefined);
-    mockStartTransaction.mockImplementation(() => ({
-      end: transactionEnd,
-      setContext: vi.fn(),
-    }));
     res = createResponse();
     next = vi.fn() as NextFunction;
   });
@@ -111,7 +91,6 @@ describe('routes/handler', () => {
     expect(mockAuthenticate).toHaveBeenCalledWith('token', { persistNewSession: false });
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.send).toHaveBeenCalledWith({ ok: true });
-    expect(transactionEnd).toHaveBeenCalledWith();
   });
 
   test('ignores the cookie token when the route does not opt in (GET)', async () => {
@@ -454,30 +433,6 @@ describe('routes/handler', () => {
     }
   );
 
-  test('redacts secrets from the telemetry transaction context', async () => {
-    const handler = createRouteHandler('GET', '/landing', async () => ({ status: 200 }));
-    const req = createRequest({
-      query: { token: 'raw-secret', status: 'ok' } as never,
-      body: { password: 'hunter2', email: 'a@b.com' } as never,
-      params: { linkNonce: 'nonce-value' } as never,
-    });
-
-    await handler(req, res, next);
-
-    const ctx = mockStartTransaction.mock.calls[0][2] as {
-      query: Record<string, unknown>;
-      body: Record<string, unknown>;
-      params: Record<string, unknown>;
-    };
-    // Sensitive keys redacted...
-    expect(ctx.query.token).toBe('[redacted]');
-    expect(ctx.body.password).toBe('[redacted]');
-    expect(ctx.params.linkNonce).toBe('[redacted]');
-    // ...non-sensitive values preserved.
-    expect(ctx.query.status).toBe('ok');
-    expect(ctx.body.email).toBe('a@b.com');
-  });
-
   test('applies custom headers before redirecting and does not send a body', async () => {
     const handler = createRouteHandler('GET', '/landing', async () => ({
       status: 302,
@@ -558,7 +513,7 @@ describe('routes/handler', () => {
     expect(res.setHeader).toHaveBeenNthCalledWith(2, 'Content-Type', 'application/vnd.ms-excel');
   });
 
-  test('handles ModelenceError gracefully and reports to captureError', async () => {
+  test('sends a 4xx ModelenceError without printing it', async () => {
     const error = new ValidationError('fail');
     const handler = createRouteHandler('GET', '/test', async () => {
       throw error;
@@ -566,13 +521,28 @@ describe('routes/handler', () => {
 
     await handler(baseReq, res, next);
 
-    expect(mockCaptureError).toHaveBeenCalledWith(error);
+    expect(mockLogError).not.toHaveBeenCalled();
+    expect(mockCaptureError).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.send).toHaveBeenCalledWith('fail');
-    expect(transactionEnd).toHaveBeenCalledWith('error');
   });
 
-  test('logs generic errors, captures in telemetry, and sends 500', async () => {
+  test('prints a 5xx ModelenceError once and sends its status', async () => {
+    const error = new UpstreamError('upstream down');
+    const handler = createRouteHandler('GET', '/test', async () => {
+      throw error;
+    });
+
+    await handler(baseReq, res, next);
+
+    expect(mockLogError).toHaveBeenCalledTimes(1);
+    expect(mockLogError).toHaveBeenCalledWith('Error in route handler:', { error, path: '/test' });
+    expect(mockCaptureError).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.send).toHaveBeenCalledWith('upstream down');
+  });
+
+  test('prints a generic error once and sends 500', async () => {
     const error = new Error('boom');
     const handler = createRouteHandler('GET', '/test', async () => {
       throw error;
@@ -580,24 +550,27 @@ describe('routes/handler', () => {
 
     await handler(baseReq, res, next);
 
-    expect(mockCaptureError).toHaveBeenCalledWith(error);
+    expect(mockLogError).toHaveBeenCalledTimes(1);
     expect(mockLogError).toHaveBeenCalledWith('Error in route handler:', { error, path: '/test' });
+    expect(mockCaptureError).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(500);
     expect(res.send).toHaveBeenCalledWith('Error: boom');
-    expect(transactionEnd).toHaveBeenCalledWith('error');
   });
 
-  test('wraps non-Error thrown values before passing to captureError', async () => {
+  test('prints a thrown non-Error value once and sends 500', async () => {
     const handler = createRouteHandler('GET', '/test', async () => {
       throw 'string failure';
     });
 
     await handler(baseReq, res, next);
 
-    expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
-    expect(mockCaptureError.mock.calls[0][0].message).toBe('string failure');
+    expect(mockLogError).toHaveBeenCalledTimes(1);
+    expect(mockLogError).toHaveBeenCalledWith('Error in route handler:', {
+      error: 'string failure',
+      path: '/test',
+    });
+    expect(mockCaptureError).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(500);
     expect(res.send).toHaveBeenCalledWith('string failure');
-    expect(transactionEnd).toHaveBeenCalledWith('error');
   });
 });

@@ -30,10 +30,10 @@ const mockConnectCloudBackend = vi.fn<
     environmentId: string;
     appAlias: string;
     environmentAlias: string;
-    telemetry: Record<string, unknown>;
+    // Still sent by Cloud, and ignored.
+    telemetry?: Record<string, unknown>;
   }>
 >();
-const mockInitMetrics = vi.fn();
 const mockStartConfigSync = vi.fn();
 const mockLoadRemoteConfigs = vi.fn();
 const mockRunMigrations = vi.fn();
@@ -124,10 +124,6 @@ vi.doMock('./state', () => ({
 vi.doMock('./backendApi', () => ({
   connectCloudBackend: mockConnectCloudBackend,
   callCloudApi: vi.fn(),
-}));
-
-vi.doMock('./metrics', () => ({
-  initMetrics: mockInitMetrics,
 }));
 
 vi.doMock('../config/sync', () => ({
@@ -631,9 +627,7 @@ describe('app/index', () => {
       environmentId: 'env-123',
       appAlias: 'test-app',
       environmentAlias: 'test-env',
-      telemetry: { enabled: true },
     });
-    expect(mockInitMetrics).toHaveBeenCalled();
     expect(mockStartConfigSync).toHaveBeenCalled();
   });
 
@@ -688,7 +682,6 @@ describe('app/index', () => {
       }),
       expect.objectContaining({ key: '_system.site.url', value: 'https://example.com' }),
     ]);
-    expect(mockInitMetrics).not.toHaveBeenCalled();
     expect(mockStartConfigSync).not.toHaveBeenCalled();
   });
 

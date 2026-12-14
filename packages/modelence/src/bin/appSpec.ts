@@ -112,11 +112,12 @@ export interface ManagedResource {
 }
 
 /*
-  The platform's MongoDB database or Elastic metrics storage. Unlike a
-  managed resource it has no plan and no outputs. Other apps get one only
-  when the file declares it; a Modelence framework app always gets both,
-  since `modelence deploy` adds the ones its file leaves out
-  (addFrameworkResources) and a build without a file gets them from Studio.
+  The platform's MongoDB database. Unlike a managed resource it has no plan
+  and no outputs. Other apps get one only when the file declares it; a
+  Modelence framework app always gets it, since `modelence deploy` adds it
+  when its file leaves it out (addFrameworkResources) and a build without a
+  file gets it from Studio. `elastic` is still accepted so older files
+  deploy, but Studio no longer creates anything for it.
 */
 export interface PlatformResource {
   type: PlatformResourceType;
@@ -147,15 +148,11 @@ export function getServices(spec: AppSpec): (readonly [string, ServiceResource])
   );
 }
 
-const FRAMEWORK_RESOURCES = [
-  ['mongodb', 'db'],
-  ['elastic', 'metrics'],
-] as const;
+const FRAMEWORK_RESOURCES = [['mongodb', 'db']] as const;
 
 /*
-  A Modelence framework app always keeps its data in the platform's MongoDB
-  and sends its metrics to Elastic, so the spec a deploy sends declares both
-  even when the file leaves them out. Only the sent spec changes, never the
+  A Modelence framework app always keeps its data in the platform's MongoDB,
+  so the spec a deploy sends declares it even when the file leaves it out. Only the sent spec changes, never the
   file. Returns the names of the entries it added.
 */
 export function addFrameworkResources(spec: AppSpec): { spec: AppSpec; added: string[] } {
@@ -200,7 +197,7 @@ export interface AppSpec {
     Everything the app is made of, by the name the project chose: services
     (type/image/root/build/start/static, or a dockerfile; up to 5) and the
     postgres, redis and telemetry resources a deploy creates (type/plan), and
-    the platform's mongodb and elastic (type).
+    the platform's mongodb (type; elastic is still accepted, and unused).
   */
   resources?: Record<string, AppResource>;
   // The variables the app expects; values live in the dashboard.

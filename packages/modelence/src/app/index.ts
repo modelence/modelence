@@ -31,7 +31,6 @@ import lockModule, { acquireLock, releaseLock } from '../lock';
 import filesModule from '../files';
 import { viteServer } from '../viteServer';
 import { connectCloudBackend } from './backendApi';
-import { initMetrics } from './metrics';
 import { Module } from './module';
 import { startServer } from './server';
 import { markAppStarted, setMetadata } from './state';
@@ -154,15 +153,14 @@ export async function startApp({
   };
 
   if (hasRemoteBackend) {
-    const { configs, environmentId, appAlias, environmentAlias, telemetry } =
-      await connectCloudBackend({
-        configSchema,
-        cronJobsMetadata: getCronJobsMetadata(),
-        stores: effectiveStores,
-        roles,
-      });
+    const { configs, environmentId, appAlias, environmentAlias } = await connectCloudBackend({
+      configSchema,
+      cronJobsMetadata: getCronJobsMetadata(),
+      stores: effectiveStores,
+      roles,
+    });
     loadRemoteConfigs(configs);
-    setMetadata({ environmentId, appAlias, environmentAlias, telemetry });
+    setMetadata({ environmentId, appAlias, environmentAlias });
   } else {
     loadConfigs(getLocalConfigs(configSchema));
   }
@@ -203,7 +201,6 @@ export async function startApp({
   }
 
   if (hasRemoteBackend) {
-    await initMetrics();
     startConfigSync();
   }
 

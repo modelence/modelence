@@ -4,9 +4,6 @@ import type { Mock, MockInstance } from 'vitest';
 const mockSeconds = vi.fn((value: number) => value * 1000);
 const mockMinutes = vi.fn((value: number) => value * 60 * 1000);
 const mockDays = vi.fn((value: number) => value * 24 * 60 * 60 * 1000);
-const mockStartTransaction = vi.fn(() => ({
-  end: vi.fn(),
-}));
 const mockCaptureError = vi.fn();
 const mockLogError = vi.fn();
 const mockAcquireLock: Mock = vi.fn();
@@ -27,7 +24,6 @@ function registerMocks() {
   }));
 
   vi.doMock('@/telemetry', () => ({
-    startTransaction: mockStartTransaction,
     captureError: mockCaptureError,
     logError: mockLogError,
   }));
@@ -250,7 +246,8 @@ describe('cron/jobs', () => {
       await tickAt(startTs);
       expect(handler).not.toHaveBeenCalled();
       expect(cronStoreMocks.upsertOne).not.toHaveBeenCalled();
-      expect(mockCaptureError).toHaveBeenCalledWith(error);
+      expect(mockLogError).toHaveBeenCalledWith('Error refreshing cron job schedules:', { error });
+      expect(mockCaptureError).not.toHaveBeenCalled();
 
       await tickAt(startTs + 1000);
       expect(handler).toHaveBeenCalledTimes(1);
@@ -304,13 +301,10 @@ describe('cron/jobs', () => {
         $setOnInsert: { alias: 'hourly' },
       }
     );
-    const transactionCall = (mockStartTransaction as Mock).mock.calls.slice(-1)[0];
-    expect(transactionCall).toEqual(['cron', 'cron:hourly']);
-    const transaction = mockStartTransaction.mock.results.slice(-1)[0]?.value as { end: Mock };
-    expect(transaction.end).toHaveBeenCalledWith('success');
+    expect(mockCaptureError).not.toHaveBeenCalled();
   });
 
-  test('cron loop captures errors and continues schedule', async () => {
+  test('cron loop prints errors once and continues schedule', async () => {
     const error = new Error('boom');
     const handler = vi.fn(async () => {
       throw error;
@@ -327,10 +321,9 @@ describe('cron/jobs', () => {
     await Promise.resolve();
 
     expect(handler).toHaveBeenCalledTimes(1);
-    expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+    expect(mockLogError).toHaveBeenCalledTimes(1);
     expect(mockLogError).toHaveBeenCalledWith('Error in cron job:', { error, alias: 'hourly' });
-    const transaction = mockStartTransaction.mock.results.slice(-1)[0]?.value as { end: Mock };
-    expect(transaction.end).toHaveBeenCalledWith('error');
+    expect(mockCaptureError).not.toHaveBeenCalled();
   });
 
   test('cron loop recovers when the lastStartDate write fails', async () => {
@@ -349,14 +342,15 @@ describe('cron/jobs', () => {
     await Promise.resolve();
 
     // With the write outside the try/catch, its rejection escaped runCronJob,
-    // so the error was never captured and isRunning was left true, wedging the
-    // job until its timeout. It must be caught and the run marked as errored.
-    expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
-    const transaction = mockStartTransaction.mock.results.slice(-1)[0]?.value as { end: Mock };
-    expect(transaction.end).toHaveBeenCalledWith('error');
+    // so the error was never reported and isRunning was left true, wedging the
+    // job until its timeout. It must be caught and reported.
+    expect(mockLogError).toHaveBeenCalledWith('Error in cron job:', {
+      error: expect.objectContaining({ message: 'write failed' }),
+      alias: 'hourly',
+    });
   });
 
-  test('cron loop handles and captures timeout when job runs past its timeout limit', async () => {
+  test('cron loop reports a timeout when a job runs past its timeout limit', async () => {
     let resolveHandler: () => void;
     const handlerPromise = new Promise<void>((resolve) => {
       resolveHandler = resolve;
@@ -381,11 +375,11 @@ describe('cron/jobs', () => {
     (Date.now as Mock).mockReturnValue(startTs + 6000);
     await intervalCallback?.();
 
-    expect(mockCaptureError).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: expect.stringContaining("Cron job 'timeoutJob' timed out after 5000ms"),
-      })
-    );
+    expect(mockLogError).toHaveBeenCalledWith('Cron job timed out and is still running:', {
+      alias: 'timeoutJob',
+      timeoutMs: 5000,
+      elapsedMs: 6000,
+    });
 
     resolveHandler!();
     (Date.now as Mock).mockRestore();
@@ -405,14 +399,14 @@ describe('cron/jobs', () => {
       await flushPromises();
     }
 
-    function getTimeoutErrors() {
-      return mockCaptureError.mock.calls
-        .map(([error]) => error)
-        .filter((error) => error instanceof Error && error.message.includes('timed out'));
+    function getTimeoutReports() {
+      return mockLogError.mock.calls
+        .filter(([message]) => message === 'Cron job timed out and is still running:')
+        .map(([, args]) => args);
     }
 
     function countTimeoutErrors() {
-      return getTimeoutErrors().length;
+      return getTimeoutReports().length;
     }
 
     beforeEach(() => {
@@ -467,7 +461,7 @@ describe('cron/jobs', () => {
         await tickAt(startTs + offset);
       }
       expect(countTimeoutErrors()).toBe(3);
-      expect(getTimeoutErrors().at(-1).message).toContain('still running (18000ms elapsed)');
+      expect(getTimeoutReports().at(-1)).toMatchObject({ elapsedMs: 18_000 });
 
       resolveHandler();
       await handlerPromise;
@@ -508,34 +502,6 @@ describe('cron/jobs', () => {
 
         resolveSecondRun();
         await secondRun;
-      }
-    );
-
-    test.each([
-      ['success', 'timeout'],
-      ['error', 'error'],
-    ] as const)(
-      'end a run that settles with %s after timing out as %s',
-      async (outcome, expectedResult) => {
-        let settleHandler!: () => void;
-        const handlerPromise = new Promise<void>((resolve, reject) => {
-          settleHandler = () => (outcome === 'error' ? reject(new Error('run failed')) : resolve());
-        });
-        defineCronJob('hungJob', {
-          interval: mockSeconds(10),
-          timeout: 5000,
-          handler: vi.fn(() => handlerPromise),
-        });
-
-        await startCronJobs();
-        await tickAt(startTs);
-        await tickAt(startTs + 6000);
-
-        settleHandler();
-        await flushPromises();
-
-        const transaction = mockStartTransaction.mock.results.slice(-1)[0]?.value as { end: Mock };
-        expect(transaction.end).toHaveBeenCalledWith(expectedResult);
       }
     );
   });
