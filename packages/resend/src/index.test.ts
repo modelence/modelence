@@ -41,6 +41,7 @@ describe('@modelence/resend', () => {
     expect(body.attachments).toHaveLength(1);
     expect(body.attachments[0]).toMatchObject({
       filename: 'invoice.pdf',
+      content: Buffer.from('%PDF-1.4').toString('base64'),
       content_type: 'application/pdf',
     });
   });
