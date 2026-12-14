@@ -21,7 +21,7 @@ connection string to the app:
       "build": { "commands": ["npm ci"] },
       "start": { "commands": ["node server.js"] }
     },
-    "main-db": { "type": "postgres", "plan": "postgres-1gb" },
+    "main-db": { "type": "postgres" },
     "cache": { "type": "redis" }
   },
   "env": {
@@ -33,7 +33,30 @@ connection string to the app:
 
 A `url` output is the full connection string, over TLS. The other outputs are its parts, for
 clients that read them separately. The [reference](/deploy/config)
-lists every plan and output.
+lists every output.
+
+## Sizes
+
+The size of a new PostgreSQL database or Redis cache is picked with `--size <name>=<size>` on the
+deploy that adds it, once per database:
+
+```bash
+npx modelence@latest deploy --env production --size main-db=postgres-1gb --size cache=redis-250mb
+```
+
+A deploy that adds one without `--size` fails before building and lists the sizes with their monthly
+price.
+
+- **Free PostgreSQL** (`postgres-free`): 0.25 vCPU, 1 GB RAM and 1 GB of storage. It sleeps after 5
+  minutes without queries, and the next query wakes it in under a second, so it suits staging and
+  small apps. It works on every plan, Free included, up to 3 per organization, and the deploy creates
+  it straight away.
+- **Paid sizes** need a paid plan and never sleep. The deploy waits until someone approves them on
+  its build page: the CLI prints the link and carries on once they are approved. A deploy nobody
+  approves within 30 minutes fails, and can just be run again.
+
+An existing database keeps its size; changing it isn't supported yet. Deleting one is done in the
+dashboard.
 
 ## Lifecycle
 
@@ -41,8 +64,7 @@ A deploy creates every managed resource the file declares that the environment d
 the new version starts only once they are ready. Resources are matched by name, so the same file
 works in every environment:
 
-- A resource that already exists is kept as it is, with its data. `plan` is read only when the
-  resource is created, so changing it later has no effect.
+- A resource that already exists is kept as it is, with its data and its size.
 - A resource removed from the file is not deleted, and it is billed until it is.
 - Renaming a resource creates a new, empty one, and the old one stays until it is deleted.
 
