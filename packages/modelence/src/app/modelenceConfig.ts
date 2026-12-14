@@ -17,7 +17,13 @@ export async function loadModelenceConfig(): Promise<ModelenceConfig> {
     requireCache: false,
   });
 
-  const configModule = await jiti.import(configPath);
+  /*
+    The default export itself. Without `default: true`, jiti returns a proxy
+    that reads `serverDir` from the default export but doesn't say it has
+    that key ('serverDir' in it is false), and zod 4 checks for each key
+    before reading it, so every field came out missing.
+  */
+  const configModule = await jiti.import(configPath, { default: true });
   if (typeof configModule !== 'object') {
     throw new Error('modelence.config.ts should export an object');
   }
