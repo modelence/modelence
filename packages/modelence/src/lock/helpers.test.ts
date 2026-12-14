@@ -3,6 +3,7 @@ import type { MockInstance } from 'vitest';
 import { MongoError } from 'mongodb';
 
 const mockUpsertOne = vi.fn();
+const mockUpdateOne = vi.fn();
 const mockDeleteOne = vi.fn();
 const mockFindOne = vi.fn();
 const mockLogDebug = vi.fn();
@@ -14,6 +15,7 @@ const mockRandomBytes = vi.fn(() => ({
 vi.doMock('./db', () => ({
   locksCollection: {
     upsertOne: mockUpsertOne,
+    updateOne: mockUpdateOne,
     deleteOne: mockDeleteOne,
     findOne: mockFindOne,
   },
@@ -219,9 +221,8 @@ describe('lock/helpers', () => {
     vi.useFakeTimers();
 
     try {
-      mockUpsertOne
-        .mockResolvedValueOnce({ upsertedCount: 1, modifiedCount: 0 } as never)
-        .mockResolvedValue({ upsertedCount: 0, modifiedCount: 1 } as never);
+      mockUpsertOne.mockResolvedValueOnce({ upsertedCount: 1, modifiedCount: 0 } as never);
+      mockUpdateOne.mockResolvedValue({ matchedCount: 1, modifiedCount: 1 } as never);
       mockDeleteOne.mockResolvedValue({ deletedCount: 1 } as never);
 
       const acquired = await acquireLock('heartbeat', {
@@ -233,16 +234,150 @@ describe('lock/helpers', () => {
       expect(mockUpsertOne).toHaveBeenCalledTimes(1);
 
       await vi.advanceTimersByTimeAsync(1000);
-      expect(mockUpsertOne).toHaveBeenCalledTimes(2);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+      expect(mockUpdateOne).toHaveBeenCalledWith(
+        { _id: 'heartbeat', instanceId: 'instance-1' },
+        { $set: { acquiredAt: expect.any(Date) } }
+      );
+      expect(mockUpsertOne).toHaveBeenCalledTimes(1);
 
       await releaseLock('heartbeat');
       await vi.advanceTimersByTimeAsync(3000);
 
-      expect(mockUpsertOne).toHaveBeenCalledTimes(2);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(1);
       expect(mockDeleteOne).toHaveBeenCalledWith({
         _id: 'heartbeat',
         instanceId: 'instance-1',
       });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('releaseLock fences in-flight heartbeat refresh without resurrecting lock or poisoning cache', async () => {
+    vi.useFakeTimers();
+
+    try {
+      let resolveRefresh!: (val: { matchedCount: number; modifiedCount: number }) => void;
+      mockUpsertOne
+        .mockResolvedValueOnce({ upsertedCount: 1, modifiedCount: 0 } as never)
+        .mockResolvedValueOnce({ upsertedCount: 1, modifiedCount: 0 } as never);
+      mockUpdateOne.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveRefresh = resolve;
+          })
+      );
+      mockDeleteOne.mockResolvedValue({ deletedCount: 1 } as never);
+
+      expect(
+        await acquireLock('race-lock', {
+          lockDuration: 3_000,
+          heartbeat: true,
+        })
+      ).toBe(true);
+
+      // Fire first heartbeat refresh; keep updateOne pending while releaseLock starts.
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+
+      let releaseResolved = false;
+      const releasePromise = releaseLock('race-lock').then((res) => {
+        releaseResolved = true;
+        return res;
+      });
+      await Promise.resolve();
+
+      // releaseLock waits for the in-flight refresh before deleting the DB lock row.
+      expect(releaseResolved).toBe(false);
+      expect(mockDeleteOne).not.toHaveBeenCalled();
+
+      resolveRefresh({ matchedCount: 1, modifiedCount: 1 });
+      expect(await releasePromise).toBe(true);
+      expect(mockDeleteOne).toHaveBeenCalledTimes(1);
+      expect(mockUpsertOne).toHaveBeenCalledTimes(1);
+
+      // lockCache must stay cleared rather than repopulated by the stale refresh.
+      expect(await acquireLock('race-lock')).toBe(true);
+      expect(mockUpsertOne).toHaveBeenCalledTimes(2);
+    } finally {
+      await releaseLock('race-lock');
+      vi.useRealTimers();
+    }
+  });
+
+  test('stale stopped heartbeat settling after re-acquire does not delete new heartbeat timer', async () => {
+    vi.useFakeTimers();
+
+    try {
+      let resolveOldRefresh!: (val: { matchedCount: number; modifiedCount: number }) => void;
+      mockUpsertOne.mockResolvedValue({ upsertedCount: 1, modifiedCount: 0 } as never);
+      mockUpdateOne
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveOldRefresh = resolve;
+            })
+        )
+        .mockResolvedValue({ matchedCount: 1, modifiedCount: 1 } as never);
+      mockDeleteOne.mockResolvedValue({ deletedCount: 1 } as never);
+
+      expect(
+        await acquireLock('reacquire-lock', {
+          lockDuration: 3_000,
+          heartbeat: true,
+        })
+      ).toBe(true);
+
+      // Trigger first heartbeat refresh, then release and immediately re-acquire without awaiting.
+      await vi.advanceTimersByTimeAsync(1000);
+      const releasePromise = releaseLock('reacquire-lock');
+      expect(
+        await acquireLock('reacquire-lock', {
+          lockDuration: 3_000,
+          heartbeat: true,
+          bypassCache: true,
+        })
+      ).toBe(true);
+
+      // Old refresh resolves after the new heartbeat is registered in lockHeartbeats.
+      resolveOldRefresh({ matchedCount: 1, modifiedCount: 1 });
+      await releasePromise;
+
+      // Second releaseLock must still find and stop the new heartbeat timer.
+      await releaseLock('reacquire-lock');
+      const updatesAfterRelease = mockUpdateOne.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(updatesAfterRelease);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('stops heartbeat when lock is no longer held in DB', async () => {
+    vi.useFakeTimers();
+
+    try {
+      mockUpsertOne.mockResolvedValueOnce({ upsertedCount: 1, modifiedCount: 0 } as never);
+      mockUpdateOne.mockResolvedValueOnce({ matchedCount: 0, modifiedCount: 0 } as never);
+
+      expect(
+        await acquireLock('lost-lock', {
+          lockDuration: 3_000,
+          heartbeat: true,
+        })
+      ).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+      expect(mockLogDebug).toHaveBeenCalledWith('Lost lock while refreshing heartbeat: lost-lock', {
+        source: 'lock',
+        resource: 'lost-lock',
+        instanceId: 'instance-1',
+      });
+
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
