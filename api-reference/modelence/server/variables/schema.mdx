@@ -7,22 +7,22 @@ title: schema
 
 > `const` **schema**: `object`
 
-Defined in: [packages/modelence/src/data/types.ts:31](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L31)
+Defined in: [packages/modelence/src/data/types.ts:75](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L75)
 
 ## Type declaration
 
 | Name | Type | Default value | Defined in |
 | ------ | ------ | ------ | ------ |
-| <a id="array"></a> `array()` | \<`El`\>(`schema`, `params?`) => `ZodArray`\<`El`\> | `schemaArray` | [packages/modelence/src/data/types.ts:36](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L36) |
-| <a id="boolean"></a> `boolean()` | (`params?`) => `ZodBoolean` | `schemaBoolean` | [packages/modelence/src/data/types.ts:35](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L35) |
-| <a id="date"></a> `date()` | (`params?`) => `ZodDate` | `schemaDate` | [packages/modelence/src/data/types.ts:34](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L34) |
-| <a id="enum"></a> `enum()` | \{\<`U`, `T`\>(`values`, `params?`): `ZodEnum`\<`Writeable`\<`T`\>\>; \<`U`, `T`\>(`values`, `params?`): `ZodEnum`\<`T`\>; \} | `schemaEnum` | [packages/modelence/src/data/types.ts:38](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L38) |
-| <a id="number"></a> `number()` | (`params?`) => `ZodNumber` | `schemaNumber` | [packages/modelence/src/data/types.ts:33](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L33) |
-| <a id="object"></a> `object()` | \<`Shape`\>(`shape`, `params?`) => `ZodObject`\<`Shape`, `"strip"`, `ZodTypeAny`, \{ \[k in string \| number \| symbol\]: addQuestionMarks\<baseObjectOutputType\<Shape\>, any\>\[k\] \}, \{ \[k in string \| number \| symbol\]: baseObjectInputType\<Shape\>\[k\] \}\> | `schemaObject` | [packages/modelence/src/data/types.ts:37](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L37) |
-| <a id="string"></a> `string()` | (`params?`) => `ZodString` | `schemaString` | [packages/modelence/src/data/types.ts:32](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L32) |
-| <a id="union"></a> `union()` | \<`Options`\>(`types`, `params?`) => `ZodUnion`\<`Options`\> | - | [packages/modelence/src/data/types.ts:53](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L53) |
-| `embedding()` | () => `ZodArray`\<`ZodNumber`\> | - | [packages/modelence/src/data/types.ts:39](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L39) |
-| `infer()` | (`_schema`) => `InferDocumentType`\<`T`\> | - | [packages/modelence/src/data/types.ts:54](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L54) |
-| `objectId()` | () => `ZodType`\<`ObjectId`\> | - | [packages/modelence/src/data/types.ts:42](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L42) |
-| `ref()` | (`_collection`) => `ZodType`\<`ObjectId`\> | - | [packages/modelence/src/data/types.ts:48](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L48) |
-| `userId()` | () => `ZodType`\<`ObjectId`\> | - | [packages/modelence/src/data/types.ts:45](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L45) |
+| <a id="array"></a> `array()` | \<`T`\>(`element`, `params?`) => `ZodArray`\<`T`\> | `schemaArray` | [packages/modelence/src/data/types.ts:80](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L80) |
+| <a id="boolean"></a> `boolean()` | (`params?`) => `ZodBoolean` | `schemaBoolean` | [packages/modelence/src/data/types.ts:79](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L79) |
+| <a id="date"></a> `date()` | (`params?`) => `ZodDate` | `schemaDate` | [packages/modelence/src/data/types.ts:78](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L78) |
+| <a id="enum"></a> `enum()` | \{\<`T`\>(`values`, `params?`): `ZodEnum`\<`{ [k in string]: { [k in string]: k }[k] }`\>; \<`T`\>(`entries`, `params?`): `ZodEnum`\<`T`\>; \} | `schemaEnum` | [packages/modelence/src/data/types.ts:82](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L82) |
+| <a id="number"></a> `number()` | (`params?`) => `ZodNumber` | `schemaNumber` | [packages/modelence/src/data/types.ts:77](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L77) |
+| <a id="object"></a> `object()` | \<`T`\>(`shape?`, `params?`) => `ZodObject`\<\{ -readonly \[P in string \| number \| symbol\]: T\[P\] \}, `$strip`\> | `schemaObject` | [packages/modelence/src/data/types.ts:81](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L81) |
+| <a id="string"></a> `string()` | \{(`params?`): `ZodString`; \<`T`\>(`params?`): `$ZodType`\<`T`, `T`\>; \} | `schemaString` | [packages/modelence/src/data/types.ts:76](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L76) |
+| <a id="union"></a> `union()` | \<`T`\>(`options`, `params?`) => `ZodUnion`\<`T`\> | - | [packages/modelence/src/data/types.ts:97](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L97) |
+| `embedding()` | () => `ZodArray`\<`ZodNumber`\> | - | [packages/modelence/src/data/types.ts:83](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L83) |
+| `infer()` | (`_schema`) => `InferDocumentType`\<`T`\> | - | [packages/modelence/src/data/types.ts:98](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L98) |
+| `objectId()` | () => `ZodType`\<`ObjectId`\> | - | [packages/modelence/src/data/types.ts:86](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L86) |
+| `ref()` | (`_collection`) => `ZodType`\<`ObjectId`\> | - | [packages/modelence/src/data/types.ts:92](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L92) |
+| `userId()` | () => `ZodType`\<`ObjectId`\> | - | [packages/modelence/src/data/types.ts:89](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/types.ts#L89) |
