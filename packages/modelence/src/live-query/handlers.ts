@@ -187,9 +187,6 @@ export async function handleSubscribeLiveQuery(socket: Socket, payload: unknown,
 
     const cleanup = liveData.watch({
       publish: () => {
-        if (subscription.aborted) {
-          return;
-        }
         /*
           Use a pending flag to ensure concurrent publishes are processed sequentially
           (and run only once if there have been multiple publishes while the previous one was processing)

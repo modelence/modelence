@@ -404,7 +404,7 @@ describe('live-query/handlers', () => {
     expect(socket.emit).toHaveBeenCalledTimes(1);
   });
 
-  test('does not emit Access revoked if unsubscribed while fetchAndEmit awaits authenticate', async () => {
+  test('does not re-run cleanup or fetch if unsubscribed while re-authenticating', async () => {
     const socket = createMockSocket('socket-auth-race');
     const cleanup = vi.fn();
     const fetch = vi.fn().mockResolvedValue([]);
