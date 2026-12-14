@@ -79,9 +79,9 @@ Use `modelenceLiveQuery` with TanStack Query's `useQuery` hook. It works just li
 import { useQuery } from '@tanstack/react-query';
 import { modelenceLiveQuery } from 'modelence/client';
 
-function TodoList({ userId }: { userId: string }) {
+function TodoList() {
   const { data: todos, isLoading } = useQuery(
-    modelenceLiveQuery('todo.getAll', { userId })
+    modelenceLiveQuery('todo.getAll')
   );
 
   if (isLoading) return <div>Loading...</div>;
@@ -103,22 +103,34 @@ function TodoList({ userId }: { userId: string }) {
 Live query handlers **must** return a `LiveData` object, not plain data. `LiveData` tells Modelence how to fetch the data and how to watch for changes.
 
 ```typescript
-import { Module, LiveData } from 'modelence/server';
+import { Module, LiveData, ObjectId, schema } from 'modelence/server';
+import { AuthError } from 'modelence';
 import { dbTodos } from './db';
+
+const idArgs = schema.object({ id: schema.string() });
 
 export default new Module('todo', {
   stores: [dbTodos],
 
   queries: {
     // Standard query - returns data directly
-    getById: async ({ id }) => {
-      return await dbTodos.findById(id);
+    getById: async (args, { user }) => {
+      if (!user) {
+        throw new AuthError('Not authenticated');
+      }
+
+      const { id } = idArgs.parse(args);
+      return await dbTodos.findOne({ _id: new ObjectId(id), userId: new ObjectId(user.id) });
     },
 
     // Live query - returns LiveData
-    getAll: async ({ userId }) => {
+    getAll: async ({}, { user }) => {
+      if (!user) {
+        throw new AuthError('Not authenticated');
+      }
+
       return new LiveData({
-        fetch: async () => await dbTodos.fetch({ userId }),
+        fetch: async () => await dbTodos.fetch({ userId: new ObjectId(user.id) }),
         watch: ({ publish }) => {
           const changeStream = dbTodos.watch();
           changeStream.on('change', () => publish());
@@ -148,14 +160,18 @@ If a live query handler returns plain data instead of a `LiveData` object, the s
 The most common pattern for the `watch` function is MongoDB change streams, which notify you when documents in a collection are inserted, updated, or deleted:
 
 ```typescript
-import { LiveData } from 'modelence/server';
+import { LiveData, ObjectId } from 'modelence/server';
 import { dbTodos } from './db';
 
 // Watch all changes to a collection
 queries: {
-  getAll: async ({ userId }) => {
+  getAll: async ({}, { user }) => {
+    if (!user) {
+      throw new AuthError('Not authenticated');
+    }
+
     return new LiveData({
-      fetch: async () => await dbTodos.fetch({ userId }),
+      fetch: async () => await dbTodos.fetch({ userId: new ObjectId(user.id) }),
       watch: ({ publish }) => {
         const changeStream = dbTodos.watch();
         changeStream.on('change', () => publish());
@@ -171,12 +187,16 @@ You can also use a [pipeline](https://www.mongodb.com/docs/manual/changeStreams/
 ```typescript
 // Only watch for changes to a specific user's todos
 queries: {
-  getAll: async ({ userId }) => {
+  getAll: async ({}, { user }) => {
+    if (!user) {
+      throw new AuthError('Not authenticated');
+    }
+
     return new LiveData({
-      fetch: async () => await dbTodos.fetch({ userId }),
+      fetch: async () => await dbTodos.fetch({ userId: new ObjectId(user.id) }),
       watch: ({ publish }) => {
         const pipeline = [
-          { $match: { 'fullDocument.userId': userId } },
+          { $match: { 'fullDocument.userId': new ObjectId(user.id) } },
         ];
         const changeStream = dbTodos.watch(pipeline);
         changeStream.on('change', () => publish());
@@ -216,7 +236,8 @@ export const dbTodos = new Store('todos', {
 
 ```typescript
 // src/server/module.ts
-import { Module, LiveData } from 'modelence/server';
+import { Module, LiveData, ObjectId } from 'modelence/server';
+import { AuthError } from 'modelence';
 import { z } from 'zod';
 import { dbTodos } from './db';
 
@@ -224,10 +245,14 @@ export default new Module('todo', {
   stores: [dbTodos],
 
   queries: {
-    getAll: async ({ userId }) => {
+    getAll: async ({}, { user }) => {
+      if (!user) {
+        throw new AuthError('Not authenticated');
+      }
+
       return new LiveData({
         fetch: async () => await dbTodos.fetch(
-          { userId },
+          { userId: new ObjectId(user.id) },
           { sort: { createdAt: -1 } }
         ),
         watch: ({ publish }) => {
@@ -241,21 +266,32 @@ export default new Module('todo', {
 
   mutations: {
     create: async (args, { user }) => {
+      if (!user) {
+        throw new AuthError('Not authenticated');
+      }
+
       const { title } = z.object({ title: z.string() }).parse(args);
       await dbTodos.insertOne({
         title,
         isCompleted: false,
-        userId: user.id,
+        userId: new ObjectId(user.id),
         createdAt: new Date(),
       });
     },
 
-    toggleComplete: async (args) => {
+    toggleComplete: async (args, { user }) => {
+      if (!user) {
+        throw new AuthError('Not authenticated');
+      }
+
       const { id, isCompleted } = z.object({
         id: z.string(),
         isCompleted: z.boolean(),
       }).parse(args);
-      await dbTodos.updateOne(id, { $set: { isCompleted } });
+      await dbTodos.updateOne(
+        { _id: new ObjectId(id), userId: new ObjectId(user.id) },
+        { $set: { isCompleted } }
+      );
     },
   },
 });
@@ -285,9 +321,10 @@ export default function TodoList() {
   const { user } = useSession();
 
   // Live query - automatically updates when todos change
-  const { data: todos, isLoading } = useQuery(
-    modelenceLiveQuery('todo.getAll', { userId: user?.id })
-  );
+  const { data: todos, isLoading } = useQuery({
+    ...modelenceLiveQuery('todo.getAll'),
+    enabled: !!user,
+  });
 
   const { mutate: createTodo } = useMutation(
     modelenceMutation('todo.create')

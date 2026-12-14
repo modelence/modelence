@@ -18,13 +18,25 @@ Typed client modules for mutations require:
 Define mutations inside a module's `mutations` object:
 
 ```typescript
-import { Module, ObjectId } from 'modelence/server';
+import { Module, ObjectId, schema } from 'modelence/server';
+import { AuthError } from 'modelence';
 import { dbTodos } from './db';
+
+const idArgs = schema.object({ id: schema.string() });
+const updateArgs = schema.object({
+  id: schema.string(),
+  title: schema.string(),
+  isCompleted: schema.boolean(),
+});
 
 export default new Module('todo', {
   mutations: {
     // Create a new todo
     async create({ title, dueDate }, { user }) {
+      if (!user) {
+        throw new AuthError('Not authenticated');
+      }
+
       const { insertedId } = await dbTodos.insertOne({
         title,
         dueDate,
@@ -35,17 +47,27 @@ export default new Module('todo', {
       return insertedId;
     },
 
-    // Update a todo
-    async update({ id, title, isCompleted }) {
+    // Update one of the current user's todos
+    async update(args, { user }) {
+      if (!user) {
+        throw new AuthError('Not authenticated');
+      }
+
+      const { id, title, isCompleted } = updateArgs.parse(args);
       return await dbTodos.updateOne(
-        id,
+        { _id: new ObjectId(id), userId: user.id },
         { $set: { title, isCompleted } }
       );
     },
 
-    // Delete a todo
-    async delete({ id }) {
-      return await dbTodos.deleteOne({ _id: new ObjectId(id) });
+    // Delete one of the current user's todos
+    async delete(args, { user }) {
+      if (!user) {
+        throw new AuthError('Not authenticated');
+      }
+
+      const { id } = idArgs.parse(args);
+      return await dbTodos.deleteOne({ _id: new ObjectId(id), userId: user.id });
     },
   },
 });

@@ -1,5 +1,6 @@
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
+import { z as z3 } from 'zod/v3';
 import { schema } from './types';
 
 describe('data/types', () => {
@@ -171,6 +172,86 @@ describe('data/types', () => {
         username: 'bob',
         bio: 'Hello',
       });
+    });
+  });
+
+  describe("schema.infer with an app's zod 3 fields", () => {
+    test('infers zod 3 fields like zod 4 ones', () => {
+      const definition = {
+        title: schema.string(),
+        status: z3.enum(['open', 'done']).default('open'),
+        tags: z3.array(z3.string()).optional(),
+        meta: { priority: z3.number(), note: schema.string().optional() },
+      };
+      type Doc = schema.infer<typeof definition>;
+
+      expectTypeOf<Doc['status']>().toEqualTypeOf<'open' | 'done'>();
+      expectTypeOf<Doc['tags']>().toEqualTypeOf<string[] | undefined>();
+      expectTypeOf<Doc['meta']['priority']>().toEqualTypeOf<number>();
+      // .optional() makes an optional key, .default() a required one.
+      expectTypeOf<{
+        title: string;
+        status: 'open';
+        meta: { priority: number };
+      }>().toMatchTypeOf<Doc>();
+      expectTypeOf<{ title: string; meta: { priority: number } }>().not.toMatchTypeOf<Doc>();
+    });
+
+    test('makes only .optional() zod 3 fields optional keys, as zod 4 does', () => {
+      type OptionalKeys<T> = {
+        [K in keyof T]-?: object extends Pick<T, K> ? K : never;
+      }[keyof T];
+
+      const _zod3Definition = {
+        anything: z3.any(),
+        unknownValue: z3.unknown(),
+        maybeNull: z3.string().nullable(),
+        orUndefined: z3.string().or(z3.undefined()),
+        withDefault: z3.string().default('x'),
+        optional: z3.string().optional(),
+      };
+      const _zod4Definition = {
+        anything: z.any(),
+        unknownValue: z.unknown(),
+        maybeNull: schema.string().nullable(),
+        orUndefined: z.string().or(z.undefined()),
+        withDefault: schema.string().default('x'),
+        optional: schema.string().optional(),
+      };
+
+      expectTypeOf<
+        OptionalKeys<schema.infer<typeof _zod3Definition>>
+      >().toEqualTypeOf<'optional'>();
+      expectTypeOf<
+        OptionalKeys<schema.infer<typeof _zod4Definition>>
+      >().toEqualTypeOf<'optional'>();
+    });
+
+    /*
+      An app on another zod 4 version gets its own copy, whose schemas aren't
+      z.ZodType here. Described by shape, as such a copy's types look to this one;
+      checked against a real zod 4.1.12 too.
+    */
+    test("reads .optional() from another copy of zod 4 by zod 4's own marker", () => {
+      type OptionalKeys<T> = {
+        [K in keyof T]-?: object extends Pick<T, K> ? K : never;
+      }[keyof T];
+      type OtherZod4<Output, Optout extends 'optional' | undefined> = {
+        readonly _zod: { readonly optout: Optout; readonly output: Output };
+        readonly _output: Output;
+        readonly _input: Output;
+        readonly _def: object;
+        parse(data: unknown): Output;
+      };
+
+      type Definition = {
+        required: OtherZod4<string, undefined>;
+        optional: OtherZod4<string | undefined, 'optional'>;
+      };
+      type Doc = schema.infer<Definition>;
+
+      expectTypeOf<OptionalKeys<Doc>>().toEqualTypeOf<'optional'>();
+      expectTypeOf<Doc['optional']>().toEqualTypeOf<string | undefined>();
     });
   });
 });

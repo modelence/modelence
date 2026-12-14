@@ -42,6 +42,17 @@ The `visibility` field controls access:
 - `"public"` — the file is accessible via a permanent URL
 - `"private"` — the file requires a signed URL to access
 
+An upload URL expires after 60 seconds and accepts files up to 50 MB. To cap one upload lower, for example when the URL goes to someone outside your app, pass `maxSizeBytes`. Storage refuses a larger file, so the uploader can't lift the cap:
+
+```ts
+const { url, fields } = await getUploadUrl({
+  filePath: 'quotes/quote-1042.pdf',
+  contentType: 'application/pdf',
+  visibility: 'private',
+  maxSizeBytes: 5 * 1024 * 1024, // 5 MB
+});
+```
+
 ## Getting a File URL
 
 Returns a URL for displaying or linking to a file. For public files this is a permanent URL; for private files it is a time-limited presigned URL.

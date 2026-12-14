@@ -15,7 +15,7 @@ Dockerfile: that build needs no Dockerfile upkeep and serves `static` directorie
 
 ```json modelence.config.json
 {
-  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
     "api": {
       "type": "service",
@@ -47,8 +47,8 @@ The other service keys work as for any service. See the
   `ENTRYPOINT`, `CMD`, `USER` and `WORKDIR` apply. Set `start` in the file only to replace them; its
   commands run under `/bin/sh -c`.
 - **Stop on `SIGTERM`.** A stopping container gets `SIGTERM`, then `SIGKILL` after `stopTimeout`
-  seconds (default 30). Use the exec form (`CMD ["uvicorn", ...]`), or `exec` in a shell form, so the
-  signal reaches the process and not a shell in front of it. Requests can still arrive for about 10
+  seconds (default {{stopTimeoutDefault}}). Use the exec form (`CMD ["uvicorn", ...]`), or `exec` in a shell form, so the
+  signal reaches the process and not a shell in front of it. Requests can still arrive for about {{requestsAfterSigtermSeconds}}
   seconds after `SIGTERM`, so a server that must not drop any keeps serving that long before it exits,
   with a `stopTimeout` longer than that wait. See [`stopTimeout`](/deploy/config#keys-of-every-service).
 - **Pull base images from the mirror.** Docker Hub limits how often images can be pulled, so a
@@ -130,7 +130,7 @@ CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 ```json modelence.config.json
 {
-  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
     "api": {
       "type": "service",
@@ -162,7 +162,7 @@ CMD ["/server"]
 
 ```json modelence.config.json
 {
-  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
     "api": {
       "type": "service",
@@ -184,7 +184,7 @@ http.ListenAndServe(":"+port, mux)
 
 ```json modelence.config.json
 {
-  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=2",
   "resources": {
     "worker": {
       "type": "service",

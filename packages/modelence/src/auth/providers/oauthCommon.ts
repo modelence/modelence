@@ -3,7 +3,7 @@ import { type Request, type Response } from 'express';
 import { MongoServerError, ObjectId } from 'mongodb';
 import { usersCollection } from '@/auth/db';
 import {
-  createSession,
+  startUserSession,
   setAuthTokenCookie,
   consumeLinkNonce,
   issueOAuthExchangeCode,
@@ -20,7 +20,7 @@ import { ModelenceError } from '@/error';
 import { getConfig } from '@/config/server';
 import { getLocalSiteUrl } from '@/config/local';
 import { time } from '@/time';
-import { captureError, logError } from '@/telemetry';
+import { logError } from '@/telemetry';
 import { fireAuthHook, resolveUniqueHandle } from '../utils';
 import { User, Session, UserEmail, OAuthProvider } from '@/auth/types';
 import { ConnectionInfo } from '@/methods/types';
@@ -221,7 +221,6 @@ export function sendOAuthError(
         siteUrl,
         error: err,
       });
-      captureError(err);
     }
 
     if (redirectUrl) {
@@ -240,7 +239,6 @@ export function sendOAuthError(
       if (html) return response.send(html);
     } catch (err) {
       logError('Unhandled error in authConfig.errorComponent:', { error: err });
-      captureError(err);
     }
   }
 
@@ -256,8 +254,9 @@ export async function authenticateUser(
   userId: ObjectId,
   provider: OAuthProvider,
   outcome: OAuthOutcome = { platform: 'web' },
-  grant: OAuthExchangeGrant = {}
-) {
+  grant: OAuthExchangeGrant = {},
+  previousAuthToken: string | null = null
+): Promise<Session | null> {
   if (outcome.platform === 'mobile') {
     // Fail closed rather than falling through to a cookie session: a mobile
     // sign-in always carries a challenge (initiation rejects it otherwise), so
@@ -271,7 +270,7 @@ export async function authenticateUser(
         outcome,
         'invalid_state'
       );
-      return;
+      return null;
     }
 
     // Deliberately no session and no cookie: the deep link is the weakest hop (a
@@ -288,13 +287,14 @@ export async function authenticateUser(
     // The deep link carries a credential; keep it out of any Referer header.
     res.set('Referrer-Policy', 'no-referrer');
     res.redirect(buildMobileRedirect(outcome.redirectUri, { code }));
-    return;
+    return null;
   }
 
-  const { authToken } = await createSession(userId);
+  const session = await startUserSession(previousAuthToken, userId);
 
-  setAuthTokenCookie(res, authToken);
+  setAuthTokenCookie(res, session.authToken);
   res.redirect('/');
+  return session;
 }
 
 /** The provider's profile fields, which a login backfills into an account that lacks them. */
@@ -410,16 +410,22 @@ async function handleExistingProviderLogin(
         ? existingUser
         : await backfillOAuthProfile(existingUser, profile);
 
-    await authenticateUser(res, existingUser._id, userData.providerName, outcome, {
-      pendingLogin: profile,
-    });
+    const activeSession =
+      (await authenticateUser(
+        res,
+        existingUser._id,
+        userData.providerName,
+        outcome,
+        { pendingLogin: profile },
+        session?.authToken ?? null
+      )) ?? session;
 
     if (shouldFireLoginHooks(outcome)) {
       fireAuthHook('onAfterLogin', () =>
         authConfig.onAfterLogin?.({
           provider: userData.providerName,
           user,
-          session,
+          session: activeSession,
           connectionInfo,
         })
       );
@@ -525,14 +531,22 @@ async function handleExistingEmailLogin(
         return;
       }
 
-      await authenticateUser(res, existingUserByEmail._id, userData.providerName, outcome);
+      const activeSession =
+        (await authenticateUser(
+          res,
+          existingUserByEmail._id,
+          userData.providerName,
+          outcome,
+          {},
+          session?.authToken ?? null
+        )) ?? session;
 
       if (shouldFireLoginHooks(outcome)) {
         fireAuthHook('onAfterLogin', () =>
           authConfig.onAfterLogin?.({
             provider: userData.providerName,
             user: updatedUser,
-            session,
+            session: activeSession,
             connectionInfo,
           })
         );
@@ -671,9 +685,15 @@ async function handleNewUserSignup(
 
     const newUser = await usersCollection.insertOne(userDoc);
 
-    await authenticateUser(res, newUser.insertedId, userData.providerName, outcome, {
-      isSignup: true,
-    });
+    const activeSession =
+      (await authenticateUser(
+        res,
+        newUser.insertedId,
+        userData.providerName,
+        outcome,
+        { isSignup: true },
+        session?.authToken ?? null
+      )) ?? session;
 
     const userDocument = await usersCollection.findOne(
       { _id: newUser.insertedId },
@@ -685,7 +705,7 @@ async function handleNewUserSignup(
         authConfig.onAfterSignup?.({
           provider: userData.providerName,
           user: userDocument,
-          session,
+          session: activeSession,
           connectionInfo,
         })
       );

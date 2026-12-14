@@ -5,8 +5,6 @@ import {
   getEnvironmentId,
   getAppAlias,
   getEnvironmentAlias,
-  getTelemetryServiceName,
-  isTelemetryEnabled,
 } from './state';
 
 describe('app/state', () => {
@@ -29,10 +27,6 @@ describe('app/state', () => {
         environmentId: 'env-123',
         appAlias: 'my-app',
         environmentAlias: 'production',
-        telemetry: {
-          isEnabled: true,
-          serviceName: 'my-service',
-        },
       });
 
       expect(getEnvironmentId()).toBe('env-123');
@@ -45,7 +39,6 @@ describe('app/state', () => {
         environmentId: 'test-env',
         appAlias: 'test',
         environmentAlias: 'test',
-        telemetry: { isEnabled: false, serviceName: 'test' },
       });
 
       expect(getEnvironmentId()).toBe('test-env');
@@ -56,7 +49,6 @@ describe('app/state', () => {
         environmentId: 'env',
         appAlias: 'my-awesome-app',
         environmentAlias: 'staging',
-        telemetry: { isEnabled: false, serviceName: 'test' },
       });
 
       expect(getAppAlias()).toBe('my-awesome-app');
@@ -67,54 +59,9 @@ describe('app/state', () => {
         environmentId: 'env',
         appAlias: 'app',
         environmentAlias: 'development',
-        telemetry: { isEnabled: false, serviceName: 'test' },
       });
 
       expect(getEnvironmentAlias()).toBe('development');
-    });
-  });
-
-  describe('Telemetry settings', () => {
-    test('getTelemetryServiceName should return service name', () => {
-      setMetadata({
-        environmentId: 'env',
-        appAlias: 'app',
-        environmentAlias: 'prod',
-        telemetry: {
-          isEnabled: true,
-          serviceName: 'analytics-service',
-        },
-      });
-
-      expect(getTelemetryServiceName()).toBe('analytics-service');
-    });
-
-    test('isTelemetryEnabled should return true when enabled', () => {
-      setMetadata({
-        environmentId: 'env',
-        appAlias: 'app',
-        environmentAlias: 'prod',
-        telemetry: {
-          isEnabled: true,
-          serviceName: 'service',
-        },
-      });
-
-      expect(isTelemetryEnabled()).toBe(true);
-    });
-
-    test('isTelemetryEnabled should return false when disabled', () => {
-      setMetadata({
-        environmentId: 'env',
-        appAlias: 'app',
-        environmentAlias: 'prod',
-        telemetry: {
-          isEnabled: false,
-          serviceName: 'service',
-        },
-      });
-
-      expect(isTelemetryEnabled()).toBe(false);
     });
   });
 
@@ -124,25 +71,16 @@ describe('app/state', () => {
         environmentId: 'initial-env',
         appAlias: 'initial-app',
         environmentAlias: 'initial-alias',
-        telemetry: {
-          isEnabled: false,
-          serviceName: 'initial-service',
-        },
       });
 
       setMetadata({
         environmentId: 'updated-env',
         appAlias: 'initial-app', // unchanged
         environmentAlias: 'initial-alias', // unchanged
-        telemetry: {
-          isEnabled: true,
-          serviceName: 'updated-service',
-        },
       });
 
       expect(getEnvironmentId()).toBe('updated-env');
-      expect(getTelemetryServiceName()).toBe('updated-service');
-      expect(isTelemetryEnabled()).toBe(true);
+      expect(getAppAlias()).toBe('initial-app');
     });
   });
 });

@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "modelence",
-  "version": "0.36.0",
+  "version": "0.37.2",
   "description": "The Node.js Framework for Real-Time MongoDB Apps",
   "main": "dist/index.js",
   "types": "dist/global.d.ts",
@@ -58,6 +58,7 @@
     "@tanstack/react-query": "^5.100.7",
     "@types/archiver": "^6.0.3",
     "@types/bcrypt": "^6.0.0",
+    "@types/bytes": "^3.1.7",
     "@types/cookie-parser": "^1.4.9",
     "@types/express": "^5.0.0",
     "@types/node": "^22.5.1",
@@ -83,10 +84,10 @@
     "@vitejs/plugin-react": "^4.3.4",
     "archiver": "^7.0.1",
     "bcrypt": "^6.0.0",
+    "bytes": "~3.1.2",
     "commander": "^12.0.0",
     "cookie-parser": "^1.4.7",
     "dotenv": "^16.4.5",
-    "elastic-apm-node": "^4.15.0",
     "express": "^4.21.0",
     "jiti": "^2.4.2",
     "jsonc-parser": "^3.3.1",
@@ -101,7 +102,7 @@
     "typescript": "^5.7.2",
     "vite": "^6.0.3",
     "vite-plugin-eslint": "^1.8.1",
-    "zod": "^3.23.8",
+    "zod": "^4.6.7",
     "zustand": "^5.0.2"
   },
   "peerDependencies": {

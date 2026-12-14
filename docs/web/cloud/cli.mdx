@@ -1,0 +1,145 @@
+---
+title: 'Manage environments from the CLI'
+description: 'Check status, read logs and builds, set environment variables and restart a Modelence Cloud environment with the modelence CLI'
+icon: 'terminal'
+---
+
+The `modelence` CLI works on a deployed environment without opening the dashboard: it shows what the
+environment runs, reads its logs and builds, changes its variables and restarts it. Run the commands
+in the project directory:
+
+```bash
+npx modelence@latest status --env production
+```
+
+## Choosing the environment
+
+Every command needs `--env` (`-e`), the alias of the environment. The CLI never picks one for you.
+
+The app comes from `--app` (`-a`) when you pass it, and otherwise from `.modelence/project.json`,
+which `modelence deploy` writes. Run the commands from the project directory, or pass `--app`. Unlike
+a deploy, these commands never record the app in `.modelence/project.json`.
+
+`--host` points the CLI at another Modelence host. It has no `-h` short form, since `-h` prints a
+command's help.
+
+## Signing in
+
+The commands share one login per app with `modelence deploy`. The first command for an app signs in
+in the browser, where you choose the access the CLI gets in each of the app's environments: read, or
+changes as well. `status`, `logs`, `builds` and `env list` need read access; `env set`, `env push`,
+`env remove` and `restart` need changes allowed. After that the commands, and deploys, run without a
+browser. The CLI saves the login in `~/.modelence/auth.json`, and it stays valid until it goes unused
+for 30 days. `modelence logout` revokes and forgets the saved logins.
+
+When a command needs access the saved login doesn't have, or Modelence Cloud refuses the login, the
+CLI prints the reason and signs in again.
+
+The sign-in link and code are printed to stderr. Where nobody watches the terminal while the command
+runs, the CLI doesn't wait for the sign-in: it prints the link and exits with code 2. That is the case
+in an AI agent's shell (when `CLAUDECODE`, `CURSOR_AGENT`, `CODEX_SANDBOX` or `GEMINI_CLI` is set) and
+whenever stderr isn't a terminal. Open the link and approve it, then run the same command again: it
+collects the login and goes on. Exit code 2 means the command stopped for a person to act, not that it
+failed.
+
+When the `CI` variable is set, the browser never opens and the CLI never signs in: set
+`MODELENCE_TOKEN` instead.
+
+## Output
+
+Results go to stdout, and notes, hints and sign-in links go to stderr, so piping a command's output
+passes on only its result. `status`, `logs`, `builds` and `env list` take `--json` to print JSON.
+Escape sequences in logs and values are removed before they are printed.
+
+## Status
+
+```bash
+npx modelence@latest status --env production
+```
+
+`status` shows the environment's type and state, its URL and dashboard link, how many containers of
+each service are running and the last crash, the running build and any newer one with its errors,
+the variables that have no value, and whether a restart is needed to apply changed
+variables.
+
+## Logs
+
+```bash
+npx modelence@latest logs --env production --service web --since 30m
+```
+
+`logs` prints the recent output of the environment's containers, including ones that crashed.
+
+| Option | Description |
+| --- | --- |
+| `-s, --service <service>` | Only this service's containers. |
+| `-n, --lines <count>` | How many lines, up to 1000. Default 200. |
+| `--since <time>` | Only lines since a duration ago (`30s`, `10m`, `2h`, `1d`) or an ISO time. |
+| `-f, --follow` | Keep printing new lines until you stop the command. |
+| `--json` | Print one JSON object per line. Works with `--follow`. |
+
+## Builds
+
+```bash
+npx modelence@latest builds --env production
+npx modelence@latest builds logs 42 --env production
+```
+
+`builds` lists the environment's builds, newest first, and marks the one that is running. `-n,
+--limit <count>` sets how many, up to 50 (default 10).
+
+`builds logs [build]` prints the log of one build, by its number or id, or of the latest build
+without one. It prints the end of the log, 500 lines by default; `-n, --lines <count>` shows more.
+The build's errors and its containers' output follow the log.
+
+## Environment variables
+
+A variable gets a value from the CLI only once the `env` section of
+[`modelence.config.json`](/cloud/environment-variables#declaring-variables) declares it. The CLI
+sends names and values only: whether a variable is a secret, and whether it is available at build
+time or runtime, come from the file. A name the file doesn't declare is refused with
+`Declare NAME in modelence.config.json first.`, and a `resource` variable can't be set, since its
+value comes from the resource.
+
+The value of a secret is never printed, and never passed as an argument, where a terminal history or
+a coding agent's transcript would keep it. It comes from the browser (`env request`), a local file
+(`env push`), stdin or a hidden prompt (`env set`).
+
+| Command | Description |
+| --- | --- |
+| `env list` | Lists the variables with their status, scopes and value. A secret's value shows as `(secret)`. Also `env`. |
+| `env set NAME` | Asks for the value in a hidden prompt. With `--stdin`, reads it from stdin instead. |
+| `env set NAME=value ...` | Sets one or more variables that are not secrets. A secret is refused in this form. |
+| `env push --file <file>` | Sends the values of a local file, such as `.env.production`. |
+| `env request [names...]` | Prints a link where a person enters the values in the browser, and waits until they are saved. Without names, asks for every required variable that has no value. `--no-wait` prints the link and exits. |
+| `env remove <names...>` | Removes variables. |
+
+```bash
+# A secret, from a hidden prompt
+npx modelence@latest env set STRIPE_SECRET_KEY --env production
+
+# A secret, from stdin
+npx modelence@latest env set STRIPE_SECRET_KEY --stdin --env production < stripe-key.txt
+
+# Every declared variable in a local file
+npx modelence@latest env push --file .env.production --env production
+```
+
+`env push` sends only the variables `modelence.config.json` declares. It skips, and names on stderr,
+every variable the file doesn't declare, `resource` variables, `PORT` and names starting with
+`MODELENCE_`, which the platform sets, and empty values, which would clear the environment's value.
+
+`env request` waits up to 10 minutes. The link keeps working after that, and `env list` shows which
+values are set. In an AI agent's shell it doesn't wait: it prints the link and the `env list` command
+that shows when the values are set, and exits. `--wait` waits there too.
+
+## Restart
+
+```bash
+npx modelence@latest restart --env production
+```
+
+`restart` starts new containers on the version that is already deployed. They replace the running
+ones once they are healthy. Containers read their variables when they start, so a changed runtime
+variable reaches the app on a restart; after `env set`, `env push` or `env remove`, the CLI prints
+the `restart` command when one is needed. A changed build variable takes effect on the next deploy.

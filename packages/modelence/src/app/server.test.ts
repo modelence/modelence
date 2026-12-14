@@ -977,6 +977,65 @@ describe('app/server startServer', () => {
     expect(mockApp.set).toHaveBeenCalledWith('trust proxy', ['loopback']);
   });
 
+  test('does not warn at startup in production when clientIpHeader and trustedProxies are unset', async () => {
+    process.env.NODE_ENV = 'production';
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const mockServer = createMockServer();
+
+    try {
+      await startServer(mockServer, {
+        combinedModules: [],
+        channels: [],
+      });
+
+      expect(mockApp.set).toHaveBeenCalledWith('trust proxy', true);
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  test('warns at startup when clientIpHeader is configured without trusted proxies', async () => {
+    mockGetSecurityConfig.mockReturnValue({
+      clientIpHeader: 'cf-connecting-ip',
+    });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const mockServer = createMockServer();
+
+    try {
+      await startServer(mockServer, {
+        combinedModules: [],
+        channels: [],
+      });
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('cf-connecting-ip'));
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('MODELENCE_TRUSTED_PROXIES'));
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  test('does not warn at startup when trustedProxies is configured in production', async () => {
+    process.env.NODE_ENV = 'production';
+    mockGetSecurityConfig.mockReturnValue({
+      trustedProxies: ['loopback'],
+      clientIpHeader: 'cf-connecting-ip',
+    });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const mockServer = createMockServer();
+
+    try {
+      await startServer(mockServer, {
+        combinedModules: [],
+        channels: [],
+      });
+
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   test('sets custom frame-ancestors and omits X-Frame-Options', async () => {
     mockGetSecurityConfig.mockReturnValue({
       frameAncestors: ['https://modelence.com', 'https://example.com'],
@@ -1061,7 +1120,10 @@ describe('app/server startServer', () => {
       ...mockApp.use.mock.calls,
       ...mockApp.post.mock.calls,
       ...mockApp.get.mock.calls,
-    ].flatMap((call) => call.filter((arg: unknown) => typeof arg === 'function'));
+    ]
+      .flatMap((call) => call.filter((arg: unknown) => typeof arg === 'function'))
+      // Error handlers (four parameters) only run when a request failed.
+      .filter((fn: { length: number }) => fn.length !== 4);
 
     for (const fn of everyRegisteredFn) {
       const mockRes = createMockRes();
@@ -1464,10 +1526,14 @@ describe('app/server startServer', () => {
 
     // CORS and the forged-request guards sit between the path and the handler:
     // the API surface opts in per-route, rather than being applied globally.
+    // The JSON parser comes last, so a refused request is never read, followed
+    // by the handler of its own refusals (too large, not JSON).
     expect(mockApp.post).toHaveBeenCalledWith(
       '/api/_internal/method/:methodName(*)',
       expect.any(Function),
       expect.any(Function),
+      expect.any(Function),
+      'json-middleware',
       expect.any(Function),
       expect.any(Function)
     );
@@ -1490,7 +1556,10 @@ describe('app/server startServer', () => {
     ) {
       const call = mockApp.post.mock.calls.find(([p]) => p === path);
       if (!call) throw new Error(`${path} not registered`);
-      const middlewares = call.slice(1, -1) as MiddlewareFn[];
+      // Express skips error handlers (four parameters) while nothing has failed.
+      const middlewares = (call.slice(1, -1) as MiddlewareFn[]).filter(
+        (middleware) => middleware.length !== 4
+      );
       for (const middleware of middlewares) {
         let proceeded = false;
         await middleware(req, res, () => {
@@ -1509,7 +1578,24 @@ describe('app/server startServer', () => {
       };
     }
 
+    // A pass-through JSON parser that remembers its limit, so a test can tell
+    // whether a route read the body and with which limit.
+    type TaggedParser = MiddlewareFn & { limit?: string | number };
+    function taggedParser(options?: { limit?: string | number }): TaggedParser {
+      const parser = vi.fn((_req: unknown, _res: unknown, next: () => void) => next()) as unknown;
+      return Object.assign(parser as MiddlewareFn, { limit: options?.limit });
+    }
+
+    function routeParser(path: string): TaggedParser | undefined {
+      const call = mockApp.post.mock.calls.find(([p]) => p === path);
+      return call?.find(
+        (entry: unknown): entry is TaggedParser =>
+          typeof entry === 'function' && 'limit' in entry && entry.limit !== undefined
+      );
+    }
+
     beforeEach(async () => {
+      mockExpressJson.mockImplementation(taggedParser);
       await startServer(createMockServer(), { combinedModules: [], channels: [] });
     });
 
@@ -1550,6 +1636,52 @@ describe('app/server startServer', () => {
 
       expect(reached).toBe(true);
       expect(res.status).not.toHaveBeenCalled();
+    });
+
+    test.each(guardedRoutes)('%s answers 415 before reading the body', async (path) => {
+      const res = createMockRes();
+      await runRoute(
+        path,
+        postReq({ 'sec-fetch-site': 'same-origin' }, 'application/x-www-form-urlencoded'),
+        res
+      );
+
+      expect(res.status).toHaveBeenCalledWith(415);
+      expect(routeParser(path)).toBeDefined();
+      expect(routeParser(path)).not.toHaveBeenCalled();
+    });
+
+    test.each(guardedRoutes)('%s is registered before the global body parsers', (path) => {
+      // Express runs middleware in registration order: a global parser added
+      // first would read the whole body before the route could refuse it.
+      const routeIndex = mockApp.post.mock.calls.findIndex(([p]) => p === path);
+      const routeOrder = mockApp.post.mock.invocationCallOrder[routeIndex];
+      const globalParserOrders = mockApp.use.mock.calls
+        .map((args, i) => ({ args, order: mockApp.use.mock.invocationCallOrder[i] }))
+        .filter(
+          ({ args }) =>
+            args.length === 1 && args[0] === mockExpressUrlencoded.mock.results[0]?.value
+        )
+        .map(({ order }) => order);
+
+      expect(globalParserOrders.length).toBeGreaterThan(0);
+      for (const order of globalParserOrders) {
+        expect(routeOrder).toBeLessThan(order);
+      }
+    });
+
+    test('reads a method call with a 16mb limit by default', () => {
+      expect(routeParser('/api/_internal/method/:methodName(*)')?.limit).toBe('16mb');
+    });
+
+    test('reads a method call with security.methodBodyLimit when set', async () => {
+      vi.clearAllMocks();
+      mockExpressJson.mockImplementation(taggedParser);
+      mockGetSecurityConfig.mockReturnValue({ methodBodyLimit: '256kb' });
+
+      await startServer(createMockServer(), { combinedModules: [], channels: [] });
+
+      expect(routeParser('/api/_internal/method/:methodName(*)')?.limit).toBe('256kb');
     });
   });
 
@@ -1990,7 +2122,7 @@ describe('app/server method endpoint', () => {
   };
 
   test('handles zod 3 errors with validation messages', async () => {
-    const { z } = await import('zod');
+    const { z } = await import('zod/v3');
     const schema = z
       .object({ email: z.string().email(), age: z.number().positive() })
       .refine(() => false, { message: 'Form invalid' });

@@ -122,7 +122,9 @@ so it must be configured alongside them with Cloudflare's
 - With the default trust-all behavior (neither `trustedProxies` nor
   `MODELENCE_TRUSTED_PROXIES` set), every peer counts as trusted, so anyone able
   to reach the application port directly could set the header themselves. Always
-  pair `clientIpHeader` with an explicit trusted proxy list.
+  pair `clientIpHeader` with an explicit trusted proxy list. Modelence logs a
+  warning at startup when `clientIpHeader` is set without `trustedProxies` or
+  `MODELENCE_TRUSTED_PROXIES`.
 - If the trusted list does not cover the full Cloudflare edge, requests through
   uncovered addresses fall back to the peer address, collapsing many clients
   onto a single rate-limit key.

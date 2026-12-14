@@ -30,7 +30,7 @@ export async function handleSubscribeLiveQuery(socket: Socket, payload: unknown,
     .object({
       subscriptionId: z.string().min(1),
       method: z.string().min(1),
-      args: z.record(z.unknown()).default({}),
+      args: z.record(z.string(), z.unknown()).default({}),
       authToken: z.string().nullish(),
       clientInfo: z
         .object({

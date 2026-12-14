@@ -1354,11 +1354,11 @@ describe('auth/resetPassword', () => {
       expect(result?.redirect).toContain('status=error');
       expect(result?.redirect).toContain(friendlyParam);
       expect(result?.redirect).not.toContain('bad-token');
-      // Printed for the Logs page and sent to APM.
+      // Printed once, for the Logs page.
       expect(mockLogError).toHaveBeenCalledWith('Error handling password reset landing:', {
         error: expect.any(Error),
       });
-      expect(mockCaptureError).toHaveBeenCalledWith(expect.any(Error));
+      expect(mockCaptureError).not.toHaveBeenCalled();
     });
 
     test('redirects with the friendly error when the token is expired', async () => {
@@ -1389,6 +1389,58 @@ describe('auth/resetPassword', () => {
       expect(result?.redirect).toContain(friendlyParam);
       expect(result?.redirect).not.toContain('Required');
       expect(result?.redirect).not.toContain('invalid_type');
+    });
+
+    test('never derives the redirect from the Host header when _system.site.url is unset', async () => {
+      const token = 'valid-landing-token';
+      mockGetConfig.mockReturnValue(undefined); // no _system.site.url
+      mockGetEmailConfig.mockReturnValue({ passwordReset: { redirectUrl: '/new-password' } });
+      mockResetTokensFindOne.mockResolvedValue(
+        createMockResetToken({ token, expiresAt: new Date(Date.now() + 1e6) })
+      );
+
+      const attackerReq = { protocol: 'https', get: () => 'attacker.example' };
+      const result = await handleResetPasswordLanding({
+        ...makeParams(token),
+        req: attackerReq,
+      } as never);
+
+      expect(result?.redirect).toBe('/new-password');
+      expect(result?.redirect).not.toContain('attacker.example');
+    });
+
+    test('falls back to relative root when both _system.site.url and redirectUrl are unset', async () => {
+      const token = 'valid-landing-token';
+      mockGetConfig.mockReturnValue(undefined);
+      mockGetEmailConfig.mockReturnValue({});
+      mockResetTokensFindOne.mockResolvedValue(
+        createMockResetToken({ token, expiresAt: new Date(Date.now() + 1e6) })
+      );
+
+      const attackerReq = { protocol: 'https', get: () => 'attacker.example' };
+      const result = await handleResetPasswordLanding({
+        ...makeParams(token),
+        req: attackerReq,
+      } as never);
+
+      expect(result?.redirect).toBe('/');
+      expect(result?.redirect).not.toContain('attacker.example');
+    });
+
+    test('never derives the error redirect from the Host header when _system.site.url is unset', async () => {
+      mockGetConfig.mockReturnValue(undefined);
+      mockGetEmailConfig.mockReturnValue({ passwordReset: { redirectUrl: '/new-password' } });
+      mockResetTokensFindOne.mockResolvedValue(null);
+
+      const attackerReq = { protocol: 'https', get: () => 'attacker.example' };
+      const result = await handleResetPasswordLanding({
+        ...makeParams('bad-token'),
+        req: attackerReq,
+      } as never);
+
+      expect(result?.status).toBe(302);
+      expect(result?.redirect).toBe(`/new-password?status=error&${friendlyParam}`);
+      expect(result?.redirect).not.toContain('attacker.example');
     });
   });
 });

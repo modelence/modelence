@@ -8,7 +8,7 @@ import { usersCollection, resetPasswordTokensCollection, magicLinkTokensCollecti
 import { getEmailConfig } from '@/app/emailConfig';
 import { getAuthConfig } from '@/app/authConfig';
 import { time } from '@/time';
-import { captureError, logError } from '@/telemetry';
+import { logError } from '@/telemetry';
 import { htmlToText } from '@/utils';
 import { validateEmail, validatePassword } from './validators';
 import { consumeRateLimit } from '@/server';
@@ -162,10 +162,11 @@ export async function handleSendResetPasswordToken(args: Args, { connectionInfo 
  * 302-redirect to the tokenless SPA page — so the token never reaches client JS.
  */
 export async function handleResetPasswordLanding(params: RouteParams): Promise<RouteResponse> {
-  const baseUrl =
-    (getConfig('_system.site.url') as string | undefined) ||
-    `${params.req.protocol}://${params.req.get('host')}`;
-  const resetPasswordUrl = resolveUrl(baseUrl, getEmailConfig().passwordReset?.redirectUrl);
+  // Config ONLY — no fallback to the request's Host header, which is
+  // attacker-controlled and must never decide where an auth flow redirects.
+  // Fall back to a same-origin relative redirect rather than trusting the request.
+  const baseUrl = (getConfig('_system.site.url') as string | undefined) || '';
+  const resetPasswordUrl = resolveUrl(baseUrl, getEmailConfig().passwordReset?.redirectUrl) || '/';
 
   try {
     const token = z.string().parse(params.query.token);
@@ -190,7 +191,6 @@ export async function handleResetPasswordLanding(params: RouteParams): Promise<R
     // Surface a fixed, friendly message; never forward the raw error (ZodError or
     // DB error) into the redirect URL. Log the real cause server-side instead.
     logError('Error handling password reset landing:', { error });
-    captureError(error);
     const message = 'This password reset link is invalid or has expired.';
     return {
       status: 302,

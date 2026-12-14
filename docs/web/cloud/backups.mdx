@@ -9,9 +9,9 @@ to turn on or configure.
 
 ## What's backed up
 
-- **Schedule:** a snapshot of the database is taken at least every six hours.
+- **Schedule:** a snapshot of the database is taken at least every {{backupInterval}}.
 - **Retention:** snapshots are kept on a rolling schedule. Recent snapshots are kept close together
-  and older ones are thinned out over time, and the oldest are gone within 12 months.
+  and older ones are thinned out over time, and the oldest are gone within {{backupRetention}}.
 - **Encryption:** snapshots are encrypted at rest, like the database itself.
 
 Restores come from these snapshots, so a database can be brought back to the time of any kept

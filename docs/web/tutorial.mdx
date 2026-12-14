@@ -92,8 +92,26 @@ Modules are the core building blocks of a Modelence application. They help you o
 Create a new file at `src/server/todo/index.ts`:
 
 ```typescript title="src/server/todo/index.ts"
-import { Module } from 'modelence/server';
+import { Module, ObjectId, schema } from 'modelence/server';
+import { AuthError } from 'modelence';
 import { dbTodos } from './db';
+
+/*
+  Arguments come from the client and can be anything, so validate them
+  before using them. Dates arrive as strings, because arguments are sent
+  as JSON.
+*/
+const idArgs = schema.object({ id: schema.string() });
+const createArgs = schema.object({
+  title: schema.string().min(1),
+  dueDate: schema.string().datetime().optional(),
+});
+const updateArgs = schema.object({
+  id: schema.string(),
+  title: schema.string().min(1),
+  dueDate: schema.string().datetime().optional(),
+  isCompleted: schema.boolean(),
+});
 
 export default new Module('todo', {
   /*
@@ -107,36 +125,71 @@ export default new Module('todo', {
     concepts from GraphQL.
   */
   queries: {
-    async getOne({ id }) {
-      return await dbTodos.findById(id);
+    async getOne(args, { user }) {
+      if (!user) {
+        throw new AuthError('Not authenticated');
+      }
+
+      const { id } = idArgs.parse(args);
+
+      /*
+        Including userId means users can only access their own todos.
+        `user.id` is a string, and `userId` is stored as an ObjectId.
+      */
+      return await dbTodos.findOne({ _id: new ObjectId(id), userId: new ObjectId(user.id) });
     },
-    async getAll() {
-      return await dbTodos.fetch({});
+    async getAll({}, { user }) {
+      if (!user) {
+        throw new AuthError('Not authenticated');
+      }
+
+      return await dbTodos.fetch({ userId: new ObjectId(user.id) });
     }
   },
 
   mutations: {
-    async create({ title, dueDate }, { user }) {
+    async create(args, { user }) {
+      if (!user) {
+        throw new AuthError('Not authenticated');
+      }
+
+      const { title, dueDate } = createArgs.parse(args);
+
       const { insertedId } = await dbTodos.insertOne({
         title,
-        dueDate,
-        userId: user.id,
+        ...(dueDate && { dueDate: new Date(dueDate) }),
+        userId: new ObjectId(user.id),
         isCompleted: false,
         createdAt: new Date()
       });
       return insertedId;
     },
-    async update({ id, title, dueDate, isCompleted }) {
-      return await dbTodos.updateOne(id, {
-        $set: {
-          title,
-          dueDate,
-          isCompleted
+    async update(args, { user }) {
+      if (!user) {
+        throw new AuthError('Not authenticated');
+      }
+
+      const { id, title, dueDate, isCompleted } = updateArgs.parse(args);
+
+      return await dbTodos.updateOne(
+        { _id: new ObjectId(id), userId: new ObjectId(user.id) },
+        {
+          $set: {
+            title,
+            isCompleted,
+            ...(dueDate && { dueDate: new Date(dueDate) })
+          }
         }
-      });
+      );
     },
-    async delete({ id }) {
-      return await dbTodos.deleteOne(id);
+    async delete(args, { user }) {
+      if (!user) {
+        throw new AuthError('Not authenticated');
+      }
+
+      const { id } = idArgs.parse(args);
+
+      return await dbTodos.deleteOne({ _id: new ObjectId(id), userId: new ObjectId(user.id) });
     }
   },
 });
@@ -158,6 +211,12 @@ startApp({
 As soon as your app starts, Modelence will:
 - Provision the `dbTodos` store in MongoDB
 - Make the queries and mutations available for calling
+
+<Warning>
+Every query and mutation can be called by anyone over the network. Check `user`, validate the
+arguments and make sure the record belongs to the caller in each handler, as shown above. See
+[Authentication & Authorization](/core-concepts/modules).
+</Warning>
 
 ## Step 3: Create the Frontend
 

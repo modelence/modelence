@@ -38,6 +38,8 @@ import { ModelSchema, InferDocumentType } from './types';
 import { serializeModelSchema } from './schemaSerializer';
 import { applyDefaultsToModelSchema } from './schemaDefaults';
 import { isUniqueIndexViolation, formatUniqueIndexViolationReport } from './indexErrors';
+import { isObjectId, toObjectId } from './objectId';
+import { ValidationError } from '../error';
 
 /**
  * Result of {@link Store.findOneAndUpsert}: the post-op document plus whether
@@ -887,12 +889,26 @@ export class Store<
    * For convenience, to also allow directy passing a string or ObjectId as the selector
    */
   private getSelector(selector: TypedFilter<this['_type']> | string | ObjectId) {
-    if (typeof selector === 'string') {
-      return { _id: new ObjectId(selector) } as Filter<this['_type']>;
+    if (typeof selector === 'string' || isObjectId(selector)) {
+      return { _id: toObjectId(selector) } as Filter<this['_type']>;
     }
 
-    if (selector instanceof ObjectId) {
-      return { _id: selector } as Filter<this['_type']>;
+    // A missing selector would match every document: `deleteOne(undefined)` deletes the first one.
+    if (!isDocumentRecord(selector)) {
+      throw new ValidationError('Expected a selector to be an id or a filter');
+    }
+
+    return selector as Filter<this['_type']>;
+  }
+
+  /**
+   * For the methods that take only a filter: the queries and the methods that change many documents
+   */
+  private getFilter(selector: TypedFilter<this['_type']>) {
+    // The driver reads a missing filter as `{}`: `deleteMany(undefined)` would delete every
+    // document, and `findOne(undefined)` would return the first one. An id is not a filter here.
+    if (!isDocumentRecord(selector) || isObjectId(selector)) {
+      throw new ValidationError('Expected a selector to be a filter');
     }
 
     return selector as Filter<this['_type']>;
@@ -922,6 +938,7 @@ export class Store<
    * @param query - Type-safe query filter. Only schema fields, MongoDB operators, and dot notation are allowed.
    * @param options - Find options
    * @returns The document, or null if not found
+   * @throws `ValidationError` if `query` is not a filter object
    *
    * @example
    * ```ts
@@ -939,7 +956,7 @@ export class Store<
    */
   async findOne(query: TypedFilter<this['_type']>, options?: FindOptions) {
     const document = await this.requireCollection().findOne<this['_rawDoc']>(
-      query as Filter<this['_type']>,
+      this.getFilter(query),
       options
     );
     return document ? this.wrapDocument(document) : null;
@@ -959,7 +976,7 @@ export class Store<
 
   private find(query: TypedFilter<this['_type']>, options?: FetchOptions<this['_type']>) {
     const cursor = this.requireCollection().find(
-      query as Filter<this['_type']>,
+      this.getFilter(query),
       options?.projection ? { projection: options.projection } : undefined
     );
     if (options?.sort) {
@@ -979,10 +996,10 @@ export class Store<
    *
    * @param id - The ID of the document to find
    * @returns The document, or null if not found
+   * @throws `ValidationError` if `id` is not a 24-character hex string or an ObjectId
    */
   async findById(id: string | ObjectId): Promise<this['_doc'] | null> {
-    const idSelector = typeof id === 'string' ? { _id: new ObjectId(id) } : { _id: id };
-    return await this.findOne(idSelector as TypedFilter<this['_type']>);
+    return await this.findOne({ _id: toObjectId(id) } as TypedFilter<this['_type']>);
   }
 
   /**
@@ -1007,9 +1024,10 @@ export class Store<
    *
    * @param query - The query to filter documents
    * @returns The number of documents that match the query
+   * @throws `ValidationError` if `query` is not a filter object
    */
-  countDocuments(query: TypedFilter<this['_type']>): Promise<number> {
-    return this.requireCollection().countDocuments(query as Filter<this['_type']>);
+  async countDocuments(query: TypedFilter<this['_type']>): Promise<number> {
+    return await this.requireCollection().countDocuments(this.getFilter(query));
   }
 
   /**
@@ -1022,6 +1040,7 @@ export class Store<
    * @param options.limit - Maximum number of documents to return
    * @param options.skip - Number of matching documents to skip
    * @returns The documents
+   * @throws `ValidationError` if `query` is not a filter object
    *
    * @example
    * ```ts
@@ -1107,6 +1126,9 @@ export class Store<
   /**
    * Updates a single document
    *
+   * An object passed as the selector is used as a filter, so don't pass a value from the client
+   * that isn't validated. Use {@link updateById} to update by ID.
+   *
    * @param selector - The selector to find the document to update
    * @param update - The update to apply to the document
    * @returns The result of the update operation
@@ -1117,6 +1139,24 @@ export class Store<
     options?: { session?: ClientSession; collation?: CollationOptions }
   ): Promise<UpdateResult> {
     return await this.requireCollection().updateOne(this.getSelector(selector), update, options);
+  }
+
+  /**
+   * Updates a single document by its ID
+   *
+   * Unlike {@link updateOne}, this doesn't accept a filter.
+   *
+   * @param id - The ID of the document to update
+   * @param update - The update to apply to the document
+   * @returns The result of the update operation
+   * @throws `ValidationError` if `id` is not a 24-character hex string or an ObjectId
+   */
+  async updateById(
+    id: string | ObjectId,
+    update: UpdateFilter<this['_type']>,
+    options?: { session?: ClientSession; collation?: CollationOptions }
+  ): Promise<UpdateResult> {
+    return await this.updateOne(toObjectId(id), update, options);
   }
 
   /**
@@ -1149,11 +1189,7 @@ export class Store<
     update: UpdateFilter<this['_type']>,
     options?: { session?: ClientSession }
   ): Promise<UpdateResult> {
-    return await this.requireCollection().updateMany(
-      selector as Filter<this['_type']>,
-      update,
-      options
-    );
+    return await this.requireCollection().updateMany(this.getFilter(selector), update, options);
   }
 
   /**
@@ -1168,7 +1204,7 @@ export class Store<
     update: UpdateFilter<this['_type']>,
     options?: { session?: ClientSession }
   ): Promise<UpdateResult> {
-    return await this.requireCollection().updateMany(selector as Filter<this['_type']>, update, {
+    return await this.requireCollection().updateMany(this.getFilter(selector), update, {
       upsert: true,
       ...options,
     });
@@ -1176,6 +1212,9 @@ export class Store<
 
   /**
    * Deletes a single document
+   *
+   * An object passed as the selector is used as a filter, so don't pass a value from the client
+   * that isn't validated. Use {@link deleteById} to delete by ID.
    *
    * @param selector - The selector to find the document to delete
    * @returns The result of the delete operation
@@ -1188,6 +1227,22 @@ export class Store<
   }
 
   /**
+   * Deletes a single document by its ID
+   *
+   * Unlike {@link deleteOne}, this doesn't accept a filter.
+   *
+   * @param id - The ID of the document to delete
+   * @returns The result of the delete operation
+   * @throws `ValidationError` if `id` is not a 24-character hex string or an ObjectId
+   */
+  async deleteById(
+    id: string | ObjectId,
+    options?: { session?: ClientSession }
+  ): Promise<DeleteResult> {
+    return await this.deleteOne(toObjectId(id), options);
+  }
+
+  /**
    * Deletes multiple documents
    *
    * @param selector - The selector to find the documents to delete
@@ -1197,7 +1252,7 @@ export class Store<
     selector: TypedFilter<this['_type']>,
     options?: { session?: ClientSession }
   ): Promise<DeleteResult> {
-    return await this.requireCollection().deleteMany(selector as Filter<this['_type']>, options);
+    return await this.requireCollection().deleteMany(this.getFilter(selector), options);
   }
 
   /**

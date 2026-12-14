@@ -21,6 +21,65 @@ describe('files', () => {
   });
 
   describe('getUploadUrl', () => {
+    const presigned = (extra: Record<string, unknown>) =>
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          url: 'https://s3.amazonaws.com/',
+          fields: {},
+          filePath: 'private/upload.pdf',
+          ...extra,
+        }),
+      } as unknown as Response);
+
+    const requestBody = () => JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body));
+
+    test('asks Cloud for the cap given in maxSizeBytes and returns it', async () => {
+      presigned({ maxSizeBytes: 1024 * 1024 });
+
+      const result = await getUploadUrl({
+        filePath: 'upload.pdf',
+        contentType: 'application/pdf',
+        visibility: 'private',
+        maxSizeBytes: 1024 * 1024,
+      });
+
+      expect(requestBody()).toEqual({
+        filePath: 'upload.pdf',
+        contentType: 'application/pdf',
+        visibility: 'private',
+        maxSizeBytes: 1024 * 1024,
+      });
+      expect(result.maxSizeBytes).toBe(1024 * 1024);
+    });
+
+    test('refuses an upload URL that Cloud did not cap as asked', async () => {
+      // A Cloud that predates maxSizeBytes drops it unread and signs the
+      // default 50 MB cap; handing that URL out would silently allow more.
+      presigned({});
+
+      await expect(
+        getUploadUrl({
+          filePath: 'upload.pdf',
+          contentType: 'application/pdf',
+          visibility: 'private',
+          maxSizeBytes: 1024 * 1024,
+        })
+      ).rejects.toThrow('maxSizeBytes');
+    });
+
+    test('takes the default cap when maxSizeBytes is not given', async () => {
+      presigned({});
+
+      await getUploadUrl({
+        filePath: 'upload.pdf',
+        contentType: 'application/pdf',
+        visibility: 'private',
+      });
+
+      expect(requestBody()).not.toHaveProperty('maxSizeBytes');
+    });
+
     test('throws when MODELENCE_SERVICE_ENDPOINT is not set', async () => {
       delete process.env.MODELENCE_SERVICE_ENDPOINT;
 

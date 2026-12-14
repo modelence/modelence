@@ -5,8 +5,8 @@ icon: 'file-code'
 ---
 
 `modelence.config.json` sits at the project root and is the whole contract between the project and
-Modelence Cloud. Comments (`//`, `/* */`) and trailing commas are allowed. Apart from a resource's
-`type`, every key is optional; a missing key takes the default.
+Modelence Cloud. Comments (`//`, `/* */`) and trailing commas are allowed. Apart from the `type` of
+a resource or a variable, every key is optional; a missing key takes the default.
 
 To set a project up step by step, follow [Deploy Setup](/deploy/setup). This page lists every key.
 
@@ -14,7 +14,7 @@ To set a project up step by step, follow [Deploy Setup](/deploy/setup). This pag
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `$schema` | string | — | Set to `https://cloud.modelence.com/schema/modelence.config.json?version=1` for editor validation and completion. `version` is the format version the file is written for. |
+| `$schema` | string | — | Set to `https://cloud.modelence.com/schema/modelence.config.json?version=2` for editor validation and completion. `version` is the format version the file is written for. |
 | `resources` | object | `{}` | Everything the app is made of, keyed by a name you choose (`"api"`, `"main-db"`): its services, and any managed databases, caches and telemetry. |
 | `env` | object | `{}` | The variables the app expects, keyed by name. See [Variables](#variables). |
 
@@ -29,7 +29,7 @@ its own. A service is built one of two ways:
   Use it for any language, or for a Node.js app that needs system packages. See
   [Dockerfile services](/deploy/dockerfile).
 
-An environment runs up to 5 services. More than one needs a paid plan. See
+An environment runs up to {{maxServices}} services. More than one needs a paid plan. See
 [Multiple services](/deploy/services).
 
 ### Keys of every service
@@ -40,17 +40,17 @@ An environment runs up to 5 services. More than one needs a paid plan. See
 | `root` | string | `"."` | Subdirectory that holds the service, relative to the project root (monorepos). For a Node.js service, commands run there and the whole repository is still copied. For a Dockerfile service, it is the build context: the build sees only the files under it. |
 | `start.commands` | string[] | see below | Commands that start the process, run in order; the last one must keep running. A Node.js service without `start` has no process: it serves only its `static` directories. A Dockerfile service without `start` runs its Dockerfile's `ENTRYPOINT` and `CMD`; with `start`, the commands replace them and run under `/bin/sh -c`. |
 | `dev.commands` | string[] | the package.json `dev` script in `root` | Commands `modelence dev` runs locally in `root`, in order, with the connected environment's variables; the last one must keep running. Never used by a deploy. |
-| `ports` | number[] | `[3000]` | The ports the process listens on, main port first, such as `[8000]` or `[15672, 5672]`. The container gets the main port as `PORT`, and the health check probes it. A Node.js service's main port is always `3000`, so it lists `3000` first, then any extra ports: `[3000, 9090]`. Up to 10. Which hostname goes to which port is set in the dashboard. See [Ports](/deploy/services#ports) and [Domains](/deploy/services#domains). |
+| `ports` | number[] | `[3000]` | The ports the process listens on, main port first, such as `[8000]` or `[15672, 5672]`. The container gets the main port as `PORT`, and the health check probes it. A Node.js service's main port is always `3000`, so it lists `3000` first, then any extra ports: `[3000, 9090]`. Up to {{maxPorts}}. Which hostname goes to which port is set in the dashboard. See [Ports](/deploy/services#ports) and [Domains](/deploy/services#domains). |
 | `watchPaths` | string[] | none: every deploy rebuilds the service | Files and folders, relative to the project root, whose changes rebuild the service, such as `["api", "shared", "package-lock.json"]`. 1 to 20 paths. See [What a deploy rebuilds](/deploy/services#what-a-deploy-rebuilds). |
 | `healthCheck` | object | `{ "type": "tcp" }` | How the platform decides a container is healthy. See [Health checks](#health-checks). |
 | `rollout` | `"overlap"` \| `"recreate"` | `"overlap"` | How a deploy replaces running containers. `"overlap"` starts the new ones and stops the old ones once the new ones are healthy, so both versions run for a while. `"recreate"` stops the old ones first, with a short gap, for a process that must never run twice, such as a bot that holds one connection. |
-| `stopTimeout` | number | `30` | Seconds a stopping container gets between `SIGTERM` and `SIGKILL`, 2 to 120. Requests can still reach it for about 10 seconds after `SIGTERM`, public and private alike: from callers that looked up its address just before, and over connections already open. To stop without dropping any, keep serving for 10 to 15 seconds after `SIGTERM`, then close open connections and exit. That needs a `stopTimeout` longer than the wait plus the time to close connections; the default of 30 is. With a lower one, the container is killed while it still serves. |
+| `stopTimeout` | number | `{{stopTimeoutDefault}}` | Seconds a stopping container gets between `SIGTERM` and `SIGKILL`, {{stopTimeoutMin}} to {{stopTimeoutMax}}. Requests can still reach it for about {{requestsAfterSigtermSeconds}} seconds after `SIGTERM`, public and private alike: from callers that looked up its address just before, and over connections already open. To stop without dropping any, keep serving for 10 to 15 seconds after `SIGTERM`, then close open connections and exit. That needs a `stopTimeout` longer than the wait plus the time to close connections; the default of 30 is. With a lower one, the container is killed while it still serves. |
 
 ### Keys of a Node.js service
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `image` | string | `"node-22-slim"` | Base image, `node-<version>-<variant>`: a Node.js major (`"node-22-slim"`) or exact version (`"node-22.23.1-alpine"`), `18` or newer. `slim` is glibc and works with prebuilt native binaries; `alpine` is smaller. |
+| `image` | string | `"node-22-slim"` | Base image, `node-<version>-<variant>`: a Node.js major (`"node-22-slim"`) or exact version (`"node-22.23.5-alpine"`), `18` or newer. `slim` is glibc and works with prebuilt native binaries; `alpine` is smaller. |
 | `build.commands` | string[] | `["npm install"]` | Commands that install dependencies and build the app, run in order in `root`. `[]` means there is no build step. Only npm is preinstalled. |
 | `static` | `[{ path, dir }]` | `[]` | Directories the platform serves in front of the process. `path` is an absolute URL prefix (`"/"`, `"/docs"`); `dir` is relative to `root` and must exist after the build. Requests that match no file fall back to the directory's `index.html`, so single-page apps route on the client. Requests that no directory answers go to the process. |
 
@@ -65,17 +65,17 @@ receives traffic.
 
 ### Health checks
 
-A container is checked every 5 seconds. 10 failures in a row replace it, and a deploy whose new
+A container is checked every {{healthCheckIntervalSeconds}} seconds. {{healthCheckFailures}} failures in a row replace it, and a deploy whose new
 containers never become healthy rolls the service back.
 
 | Value | Healthy when |
 | --- | --- |
 | `{ "type": "tcp" }` | Something accepts connections on the service's main port. The default. |
-| `{ "type": "http", "path": "/health" }` | `GET` on the path answers with a 2xx status within 4 seconds. Redirects are followed, so point `path` at an endpoint that answers 2xx itself. The request goes to the main port and carries the `Host` that real traffic carries and `X-Forwarded-Proto: https`. |
+| `{ "type": "http", "path": "/health" }` | `GET` on the path answers with a 2xx status within {{healthCheckHttpTimeoutSeconds}} seconds. Redirects are followed, so point `path` at an endpoint that answers 2xx itself. The request goes to the main port and carries the `Host` that real traffic carries and `X-Forwarded-Proto: https`. |
 | `{ "type": "none" }` | The container is running. For a process that listens on no port, such as a queue worker. |
 
 `tcp` and `http` take `gracePeriod`: the seconds after a container starts during which failed checks
-don't count, 0 to 300, default 60. Raise it for an app that loads a model or warms a cache before it
+don't count, 0 to {{healthCheckGracePeriodMax}}, default {{healthCheckGracePeriodDefault}}. Raise it for an app that loads a model or warms a cache before it
 listens.
 
 The check connects from outside the container, so the process must listen on `0.0.0.0`, not only on
@@ -119,18 +119,17 @@ works in every environment:
   when it is no longer needed; a database or cache is billed until then.
 - Renaming a resource creates a new, empty one. The old one stays until it is deleted.
 
-An environment can have up to 10 managed resources, telemetry included, and at most one of them can
+An environment can have up to {{maxResources}} managed resources, telemetry included, and at most one of them can
 be telemetry.
 
 ## Platform resources
 
-The platform's own MongoDB database and Elastic metrics storage. They take only a `type`, and a file
-can declare at most one of each.
+The platform's own MongoDB database. It takes only a `type`, and a file can declare at most one.
 
 | `type` | Meaning |
 | --- | --- |
 | `"mongodb"` | A MongoDB Atlas database for the environment. Every service gets its connection string as `MONGODB_URI` and `MONGO_URL`, and the dashboard shows it under **Database**. |
-| `"elastic"` | The metrics storage that Modelence framework apps send their metrics to. Other apps should use `telemetry` instead. |
+| `"elastic"` | No longer used: Modelence framework apps don't send metrics to Elastic anymore. A file that still declares it deploys, and nothing is created for it. Use `telemetry` for an app's traces and metrics. |
 
 ```json
 "resources": {
@@ -160,7 +159,7 @@ Each entry of `env` declares one variable:
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `type` | `"text"` \| `"secret"` \| `"resource"` | `"text"` | `"secret"` is hidden in the dashboard variable list and revealed one value at a time, with each view logged. `"resource"` takes the value from a resource; see below. |
+| `type` | `"text"` \| `"secret"` \| `"resource"` | required | `"secret"` is for anything sensitive (API keys, tokens, passwords, connection strings): it is hidden in the dashboard variable list and revealed one value at a time, with each view logged. `"text"` is shown in the list, so use it only for values anyone with dashboard access may see. `"resource"` takes the value from a resource; see below. Files of format version 1 may leave it out, which means `"text"`. |
 | `scopes` | (`"build"` \| `"runtime"`)[] | `["runtime"]` | Which phases the variable reaches. `"runtime"` is the running app; `"build"` is the build, which needs anything a bundler inlines, such as Vite's `VITE_*`. A value scoped to `["build"]` alone never reaches the running app. A Dockerfile service reads build variables differently; see [Variables in the build](/deploy/dockerfile#variables-in-the-build). |
 | `value` | string | — | A non-secret literal committed with the repository (a base path, a public API URL). Omit it to declare only the name: the dashboard then lists the variable and the user sets it per environment. A `"secret"` may never carry a value. |
 | `required` | boolean | `true` | Whether the app needs a value to run. A deploy asks for every required variable that has no value, and a CI deploy fails without one. Set `false` for a variable the app runs without (an optional integration's key). |
@@ -201,7 +200,6 @@ Apps built on the Modelence framework need no file: `npx modelence@latest deploy
 `modelence` dependency and keeps building them locally, as it always has. To build one on Modelence
 Cloud instead, describe it like any other Node.js app:
 `"build": { "commands": ["npm ci", "npm run build"] }` and `"start": { "commands": ["npm start"] }`,
-and declare its database and metrics storage: `"db": { "type": "mongodb" }` and
-`"metrics": { "type": "elastic" }`. When the file leaves them out, `modelence deploy` adds both for
-a Modelence app, so its deploy never starts without a database.
+and declare its database: `"db": { "type": "mongodb" }`. When the file leaves it out,
+`modelence deploy` adds it for a Modelence app, so its deploy never starts without a database.
 </Note>
