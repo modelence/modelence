@@ -2,6 +2,7 @@ import { requireServer } from '../utils';
 import { requireAccess } from '../auth/role';
 import { Method, MethodDefinition, MethodType, Args, Context } from './types';
 import { LiveData } from '../live-query';
+import { runInMethod } from './currentMethod';
 
 // No prototype, so names like 'constructor' or 'toString' are not seen as already defined.
 const methods: Record<string, Method<unknown>> = Object.create(null);
@@ -75,7 +76,7 @@ export async function runMethod(name: string, args: Args, context: Context) {
 
   // A failure isn't logged here: the HTTP handler and live queries log it, so it prints once.
   requireAccess(context.roles, method.permissions);
-  return await handler(args, context);
+  return await runInMethod(name, () => handler(args, context));
 }
 
 /**
@@ -97,7 +98,7 @@ export async function runLiveMethod(name: string, args: Args, context: Context):
 
   requireAccess(context.roles, method.permissions);
 
-  const result = await handler(args, context);
+  const result = await runInMethod(name, () => handler(args, context));
 
   if (!(result instanceof LiveData)) {
     throw new Error(
