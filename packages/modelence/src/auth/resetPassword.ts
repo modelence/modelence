@@ -162,10 +162,11 @@ export async function handleSendResetPasswordToken(args: Args, { connectionInfo 
  * 302-redirect to the tokenless SPA page — so the token never reaches client JS.
  */
 export async function handleResetPasswordLanding(params: RouteParams): Promise<RouteResponse> {
-  const baseUrl =
-    (getConfig('_system.site.url') as string | undefined) ||
-    `${params.req.protocol}://${params.req.get('host')}`;
-  const resetPasswordUrl = resolveUrl(baseUrl, getEmailConfig().passwordReset?.redirectUrl);
+  // Config ONLY — no fallback to the request's Host header, which is
+  // attacker-controlled and must never decide where an auth flow redirects.
+  // Fall back to a same-origin relative redirect rather than trusting the request.
+  const baseUrl = (getConfig('_system.site.url') as string | undefined) || '';
+  const resetPasswordUrl = resolveUrl(baseUrl, getEmailConfig().passwordReset?.redirectUrl) || '/';
 
   try {
     const token = z.string().parse(params.query.token);
