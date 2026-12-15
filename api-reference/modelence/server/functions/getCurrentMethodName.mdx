@@ -1,0 +1,30 @@
+---
+sidebar_position: 1
+title: getCurrentMethodName
+---
+
+[API Reference](/api-reference/modelence/server/functions/../../../index) / [modelence](/api-reference/modelence/server/functions/../../index) / [server](/api-reference/modelence/server/functions/../index) / getCurrentMethodName
+
+> **getCurrentMethodName**(): `null` \| `string`
+
+Defined in: [packages/modelence/src/methods/currentMethod.ts:30](https://github.com/modelence/modelence/blob/main/packages/modelence/src/methods/currentMethod.ts#L30)
+
+Returns the name of the query or mutation whose handler is running, such
+as `todos.create`, or `null` outside one (a route, a cron job, startup).
+
+For a live query, this covers its handler, not the `fetch` and `watch`
+functions of the `LiveData` it returns, which run later.
+
+## Example
+
+```ts
+import { getCurrentMethodName } from 'modelence/server';
+
+export async function requireProjectAccess(projectId: string, user: UserInfo) {
+  await dbAccessLog.insertOne({ projectId, userId: user.id, method: getCurrentMethodName() });
+}
+```
+
+## Returns
+
+`null` \| `string`
