@@ -70,6 +70,7 @@ export async function runDeploy({
   spec,
   checkEnv,
   rebuildAll,
+  sizes,
   revision,
 }: UploadRequest & {
   // From prepareUpload.
@@ -86,6 +87,8 @@ export async function runDeploy({
     changed. A Studio from before that ignores it.
   */
   rebuildAll: boolean;
+  // The size of each database or cache the deploy adds, by name (--size).
+  sizes?: Record<string, string>;
   revision: SourceRevision;
 }): Promise<StartedDeploy> {
   const { host, token } = session;
@@ -116,6 +119,8 @@ export async function runDeploy({
     // Absent on Studio versions before it was reported.
     missingEnvVars?: string[];
     configUrl?: string;
+    // Set when the deploy adds paid databases: it starts once approved there.
+    approvalUrl?: string;
   }>(host, '/api/deploy', {
     method: 'POST',
     token,
@@ -126,11 +131,20 @@ export async function runDeploy({
       spec,
       ...(checkEnv ? { checkEnv } : {}),
       ...(rebuildAll ? { rebuildAll } : {}),
+      ...(sizes ? { sizes } : {}),
       ...revision,
     },
   });
 
   console.log(`Deployment started: ${result.deploymentUrl}`);
+  // On stderr, so it shows at once even when stdout is held, and whether or
+  // not this command waits for the deploy.
+  if (result.approvalUrl) {
+    console.error(
+      `This deploy adds paid databases. It starts once someone approves them at ${result.approvalUrl} ` +
+        '(within 30 minutes).'
+    );
+  }
   const missing = describeMissingEnvVars(result.missingEnvVars, result.configUrl);
   if (missing) {
     console.warn(`Warning: ${missing}`);

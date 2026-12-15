@@ -42,7 +42,7 @@ function initializeResendClient() {
  * 
  * @example
  * ```ts
- * import { sendEmail } from '@modelence/aws-ses';
+ * import { sendEmail } from '@modelence/resend';
  * 
  * sendEmail({
  *  from: 'test@example.com',

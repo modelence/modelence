@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { deploy } from './deploy';
+import { deploy, parseSizes } from './deploy';
 import { authenticateCli, pollForToken, startSignIn } from './auth';
 import { writeLogin } from './authCache';
 import { StudioApiError, studioRequest } from './studioApi';
@@ -635,6 +635,36 @@ describe('variables check', () => {
   });
 });
 
+describe('--size', () => {
+  it('sends the sizes of the databases the deploy adds, and only when given', async () => {
+    await deploy(options);
+    const [, , plain] = request.mock.calls.find(([, path]) => path === '/api/deploy')!;
+    expect(plain?.body).not.toHaveProperty('sizes');
+
+    request.mockClear();
+    await deploy({ ...options, size: ['main-db=postgres-free', 'cache=redis-250mb'] });
+    const [, , sized] = request.mock.calls.find(([, path]) => path === '/api/deploy')!;
+    expect(sized?.body).toMatchObject({
+      sizes: { 'main-db': 'postgres-free', cache: 'redis-250mb' },
+    });
+  });
+
+  it.each([
+    ['main-db', 'use --size <name>=<size>'],
+    ['=postgres-free', 'use --size <name>=<size>'],
+    ['main-db=', 'use --size <name>=<size>'],
+  ])('refuses %j before anything is uploaded', async (value, message) => {
+    await expect(deploy({ ...options, size: [value] })).rejects.toThrow(message);
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('refuses two sizes for one name', () => {
+    expect(() => parseSizes(['db=postgres-free', 'db=postgres-1gb'])).toThrow(
+      '"db" already has a size'
+    );
+  });
+});
+
 describe('deploy target and login', () => {
   beforeEach(() => {
     vi.stubEnv('MODELENCE_TOKEN', '');
@@ -946,6 +976,22 @@ describe('after the deploy starts', () => {
     expect(polled()).toBe(true);
   });
 
+  // An agent that doesn't wait still gets the link, or the deploy just expires.
+  it('prints the approval link of a deploy that adds paid databases, also without waiting', async () => {
+    vi.mocked(isAgentShell).mockReturnValue(true);
+    const deployRoute = request.getMockImplementation();
+    request.mockImplementation(async (host, path, args) => {
+      const result = (await deployRoute?.(host, path, args)) as Record<string, unknown>;
+      return path === '/api/deploy' ? { ...result, approvalUrl: 'https://approve' } : result;
+    });
+    await deploy({ ...options, confirm: true });
+    expect(polled()).toBe(false);
+    expect(vi.mocked(console.error).mock.calls.map(([line]) => line)).toContain(
+      'This deploy adds paid databases. It starts once someone approves them at https://approve ' +
+        '(within 30 minutes).'
+    );
+  });
+
   it('returns at once with --no-wait, also with a person at the terminal', async () => {
     await deploy({ ...options, wait: false });
     expect(polled()).toBe(false);
@@ -1058,5 +1104,43 @@ describe('status polling', () => {
       'f/2',
       'f/2',
     ]);
+  });
+
+  it('waits for approval, and keeps a full build deadline after it', async () => {
+    vi.useFakeTimers();
+    const pending = { ...completed, status: 'approval-pending', approvalUrl: 'https://approve' };
+    request.mockImplementation(async () => pending);
+    const following = followDeploy(
+      { host: options.host, token: 'token' },
+      vi.fn(),
+      'env-id',
+      'build-id'
+    );
+    // Longer than the 30-minute build watch: waiting for approval doesn't count.
+    await vi.advanceTimersByTimeAsync(40 * 60 * 1000);
+    request.mockImplementation(async () => completed);
+    await vi.advanceTimersByTimeAsync(3000);
+    await following;
+    expect(vi.mocked(console.error).mock.calls.map(([line]) => line)).toEqual([
+      'Waiting for approval...',
+    ]);
+    expect(vi.mocked(console.log).mock.calls.map(([line]) => line)).toContain(
+      'Live at https://site.example'
+    );
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('fails with the reason when the deploy never started', async () => {
+    request.mockResolvedValueOnce({
+      ...completed,
+      status: 'upload-failed',
+      errors: ['Nobody approved the databases in time.'],
+    });
+    await followDeploy({ host: options.host, token: 'token' }, vi.fn(), 'env-id', 'build-id');
+    expect(vi.mocked(console.error).mock.calls.map(([line]) => line)).toEqual([
+      'The deploy did not start.',
+      '  Nobody approved the databases in time.',
+    ]);
+    expect(process.exitCode).toBe(1);
   });
 });

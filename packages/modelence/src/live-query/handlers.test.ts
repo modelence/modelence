@@ -316,4 +316,169 @@ describe('live-query/handlers', () => {
       }
     );
   });
+
+  test('aborts in-flight fetch and pending publishes on unsubscribe even when cleanup exists', async () => {
+    const socket = createMockSocket('socket-abort-on-unsub');
+    const cleanup = vi.fn();
+    let resolveFetch!: (val: unknown) => void;
+    const fetch = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveFetch = resolve;
+        })
+    );
+    let publish!: () => void;
+    mockRunLiveMethod.mockResolvedValue({
+      fetch,
+      watch: ({ publish: cb }: { publish: () => void }) => {
+        publish = cb;
+        return cleanup;
+      },
+    });
+
+    await handleSubscribeLiveQuery(socket, {
+      subscriptionId: 'sub-in-flight',
+      method: 'todos.list',
+    });
+
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+
+    // Trigger a pending publish while the first fetch is still in flight, then unsubscribe.
+    publish();
+    handleUnsubscribeLiveQuery(socket, { subscriptionId: 'sub-in-flight' });
+    expect(cleanup).toHaveBeenCalledTimes(1);
+
+    resolveFetch([{ id: 1 }]);
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(socket.emit).not.toHaveBeenCalledWith('liveQueryData', expect.anything());
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  test('aborts replaced subscription in-flight fetch when re-subscribing with same subscriptionId', async () => {
+    const socket = createMockSocket('socket-replace-abort');
+    const oldCleanup = vi.fn();
+    const newCleanup = vi.fn();
+    let resolveOldFetch!: (val: unknown) => void;
+    const oldFetch = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveOldFetch = resolve;
+        })
+    );
+    const newFetch = vi.fn().mockResolvedValue([{ source: 'new' }]);
+
+    mockRunLiveMethod
+      .mockResolvedValueOnce({
+        fetch: oldFetch,
+        watch: () => oldCleanup,
+      })
+      .mockResolvedValueOnce({
+        fetch: newFetch,
+        watch: () => newCleanup,
+      });
+
+    await handleSubscribeLiveQuery(socket, {
+      subscriptionId: 'sub-same',
+      method: 'oldMethod',
+    });
+    await vi.waitFor(() => expect(oldFetch).toHaveBeenCalledTimes(1));
+
+    await handleSubscribeLiveQuery(socket, {
+      subscriptionId: 'sub-same',
+      method: 'newMethod',
+    });
+    expect(oldCleanup).toHaveBeenCalledTimes(1);
+
+    await vi.waitFor(() =>
+      expect(socket.emit).toHaveBeenCalledWith('liveQueryData', {
+        subscriptionId: 'sub-same',
+        data: [{ source: 'new' }],
+        typeMap: {},
+      })
+    );
+
+    resolveOldFetch([{ source: 'stale' }]);
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(socket.emit).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not re-run cleanup or fetch if unsubscribed while re-authenticating', async () => {
+    const socket = createMockSocket('socket-auth-race');
+    const cleanup = vi.fn();
+    const fetch = vi.fn().mockResolvedValue([]);
+    let resolveSecondAuth!: (val: unknown) => void;
+    const initialAuth = {
+      session: { authToken: 'token', expiresAt: new Date(Date.now() + 60_000) },
+      user: { id: 'user-1', roles: [] },
+      roles: [],
+    };
+    mockAuthenticate.mockResolvedValueOnce(initialAuth).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSecondAuth = resolve;
+        })
+    );
+    mockRunLiveMethod.mockResolvedValue({
+      fetch,
+      watch: () => cleanup,
+    });
+
+    await handleSubscribeLiveQuery(socket, {
+      subscriptionId: 'sub-auth-race',
+      method: 'secrets.list',
+      authToken: 'token',
+    });
+
+    await vi.waitFor(() => expect(mockAuthenticate).toHaveBeenCalledTimes(2));
+
+    handleUnsubscribeLiveQuery(socket, { subscriptionId: 'sub-auth-race' });
+    resolveSecondAuth({ ...initialAuth, user: null });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(socket.emit).not.toHaveBeenCalled();
+  });
+
+  test('stale setup failure does not delete or emit error for newer subscription sharing subscriptionId', async () => {
+    const socket = createMockSocket('socket-stale-catch');
+    const newCleanup = vi.fn();
+    let rejectOldSetup!: (err: Error) => void;
+
+    mockRunLiveMethod
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectOldSetup = reject;
+          })
+      )
+      .mockResolvedValueOnce({
+        fetch: vi.fn().mockResolvedValue({ ok: true }),
+        watch: () => newCleanup,
+      });
+
+    const firstSubscribe = handleSubscribeLiveQuery(socket, {
+      subscriptionId: 'sub-shared',
+      method: 'slowFailingMethod',
+    });
+    await vi.waitFor(() => expect(rejectOldSetup).toBeDefined());
+
+    await handleSubscribeLiveQuery(socket, {
+      subscriptionId: 'sub-shared',
+      method: 'healthyMethod',
+    });
+
+    rejectOldSetup(new Error('old setup failed'));
+    await firstSubscribe;
+
+    expect(socket.emit).not.toHaveBeenCalledWith(
+      'liveQueryError',
+      expect.objectContaining({ subscriptionId: 'sub-shared' })
+    );
+
+    handleUnsubscribeLiveQuery(socket, { subscriptionId: 'sub-shared' });
+    expect(newCleanup).toHaveBeenCalledTimes(1);
+  });
 });

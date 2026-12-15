@@ -96,6 +96,8 @@ export interface DeployOptions {
   skipEnvCheck?: boolean;
   // Rebuild and roll out every service, not only the ones that changed.
   rebuildAll?: boolean;
+  // --size name=size, once per database or cache the deploy adds.
+  size?: string[];
   // Follow the build until it is live; the default except in an agent's shell.
   wait?: boolean;
   // The user confirmed where the deploy goes (needed in an agent's shell).
@@ -105,6 +107,7 @@ export interface DeployOptions {
 }
 
 export async function deploy(options: DeployOptions) {
+  const sizes = parseSizes(options.size);
   const cwd = process.cwd();
   const host = await resolveHost(options.host, cwd);
   assertEnvTokenHost(options.host, host);
@@ -184,6 +187,7 @@ export async function deploy(options: DeployOptions) {
         spec,
         checkEnv: !options.skipEnvCheck,
         rebuildAll: options.rebuildAll ?? false,
+        sizes,
         revision,
       })
     );
@@ -503,4 +507,27 @@ async function pathExists(path: string): Promise<boolean> {
 */
 function getDeclaredServices(kind: UploadKind, spec: AppSpec | undefined): string[] | undefined {
   return kind === 'source' && spec ? getServices(spec).map(([name]) => name) : undefined;
+}
+
+// `--size main-db=postgres-free` values, checked before anything is uploaded.
+export function parseSizes(values: string[] | undefined): Record<string, string> | undefined {
+  if (!values || values.length === 0) {
+    return undefined;
+  }
+  const sizes: Record<string, string> = {};
+  for (const value of values) {
+    const separator = value.indexOf('=');
+    const name = separator === -1 ? '' : value.slice(0, separator).trim();
+    const size = separator === -1 ? '' : value.slice(separator + 1).trim();
+    if (!name || !size) {
+      throw new Error(
+        `--size ${value}: use --size <name>=<size>, e.g. --size main-db=postgres-free`
+      );
+    }
+    if (name in sizes) {
+      throw new Error(`--size ${value}: "${name}" already has a size`);
+    }
+    sizes[name] = size;
+  }
+  return sizes;
 }
