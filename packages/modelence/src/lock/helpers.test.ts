@@ -277,27 +277,20 @@ describe('lock/helpers', () => {
         })
       ).toBe(true);
 
-      // Fire first heartbeat refresh; keep updateOne pending while releaseLock starts.
+      // Fire first heartbeat refresh; keep updateOne pending while releaseLock runs.
       await vi.advanceTimersByTimeAsync(1000);
       expect(mockUpdateOne).toHaveBeenCalledTimes(1);
 
-      let releaseResolved = false;
-      const releasePromise = releaseLock('race-lock').then((res) => {
-        releaseResolved = true;
-        return res;
-      });
-      await Promise.resolve();
-
-      // releaseLock waits for the in-flight refresh before deleting the DB lock row.
-      expect(releaseResolved).toBe(false);
-      expect(mockDeleteOne).not.toHaveBeenCalled();
-
-      resolveRefresh({ matchedCount: 1, modifiedCount: 1 });
-      expect(await releasePromise).toBe(true);
+      expect(await releaseLock('race-lock')).toBe(true);
       expect(mockDeleteOne).toHaveBeenCalledTimes(1);
       expect(mockUpsertOne).toHaveBeenCalledTimes(1);
 
-      // lockCache must stay cleared rather than repopulated by the stale refresh.
+      // Late refresh settles after releaseLock without resurrecting DB doc or poisoning lockCache.
+      resolveRefresh({ matchedCount: 1, modifiedCount: 1 });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(mockUpsertOne).toHaveBeenCalledTimes(1);
       expect(await acquireLock('race-lock')).toBe(true);
       expect(mockUpsertOne).toHaveBeenCalledTimes(2);
     } finally {
@@ -329,26 +322,29 @@ describe('lock/helpers', () => {
         })
       ).toBe(true);
 
-      // Trigger first heartbeat refresh, then release and immediately re-acquire without awaiting.
+      // Trigger first heartbeat refresh, then release and re-acquire while the old updateOne is still pending.
       await vi.advanceTimersByTimeAsync(1000);
-      const releasePromise = releaseLock('reacquire-lock');
+      expect(await releaseLock('reacquire-lock')).toBe(true);
       expect(
         await acquireLock('reacquire-lock', {
           lockDuration: 3_000,
           heartbeat: true,
-          bypassCache: true,
         })
       ).toBe(true);
 
       // Old refresh resolves after the new heartbeat is registered in lockHeartbeats.
       resolveOldRefresh({ matchedCount: 1, modifiedCount: 1 });
-      await releasePromise;
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // New heartbeat timer must remain active in lockHeartbeats until explicitly released.
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(2);
 
       // Second releaseLock must still find and stop the new heartbeat timer.
       await releaseLock('reacquire-lock');
-      const updatesAfterRelease = mockUpdateOne.mock.calls.length;
       await vi.advanceTimersByTimeAsync(5000);
-      expect(mockUpdateOne).toHaveBeenCalledTimes(updatesAfterRelease);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }

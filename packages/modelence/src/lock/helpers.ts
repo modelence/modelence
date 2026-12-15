@@ -47,7 +47,6 @@ type LockHeartbeat = {
   lockDuration: number;
   heartbeatInterval: number;
   generation: number;
-  inFlightRefresh: Promise<void> | null;
 };
 
 const lockHeartbeats = new Map<string, LockHeartbeat>();
@@ -155,11 +154,11 @@ const deleteLegacyLock = async ({
   return legacyDeleteResult.deletedCount > 0;
 };
 
-const stopLockHeartbeat = (resource: string): LockHeartbeat | null => {
+const stopLockHeartbeat = (resource: string): void => {
   const heartbeatKey = resource;
   const heartbeat = lockHeartbeats.get(heartbeatKey);
   if (!heartbeat) {
-    return null;
+    return;
   }
 
   heartbeat.stopRequested = true;
@@ -168,11 +167,7 @@ const stopLockHeartbeat = (resource: string): LockHeartbeat | null => {
     heartbeat.timer = null;
   }
 
-  if (lockHeartbeats.get(heartbeatKey) === heartbeat) {
-    lockHeartbeats.delete(heartbeatKey);
-  }
-
-  return heartbeat;
+  lockHeartbeats.delete(heartbeatKey);
 };
 
 const refreshLockHeartbeat = async ({
@@ -257,14 +252,13 @@ const startLockHeartbeat = ({
     lockDuration,
     heartbeatInterval,
     generation,
-    inFlightRefresh: null,
   };
 
   const scheduleRefresh = () => {
     heartbeat.timer = setTimeout(() => {
       heartbeat.timer = null;
 
-      const refreshPromise = (async () => {
+      void (async () => {
         if (heartbeat.stopRequested || getLockGeneration(resource) !== generation) {
           return;
         }
@@ -290,10 +284,6 @@ const startLockHeartbeat = ({
           });
         }
       })().finally(() => {
-        if (heartbeat.inFlightRefresh === refreshPromise) {
-          heartbeat.inFlightRefresh = null;
-        }
-
         if (heartbeat.stopRequested || getLockGeneration(resource) !== generation) {
           if (lockHeartbeats.get(heartbeatKey) === heartbeat) {
             lockHeartbeats.delete(heartbeatKey);
@@ -303,8 +293,6 @@ const startLockHeartbeat = ({
 
         scheduleRefresh();
       });
-
-      heartbeat.inFlightRefresh = refreshPromise;
     }, heartbeatInterval);
   };
 
@@ -482,16 +470,8 @@ export async function releaseLock(
   } = {}
 ): Promise<boolean> {
   bumpLockGeneration(resource);
-  const stoppedHeartbeat = stopLockHeartbeat(resource);
+  stopLockHeartbeat(resource);
   delete lockCache[resource];
-
-  if (stoppedHeartbeat?.inFlightRefresh) {
-    try {
-      await stoppedHeartbeat.inFlightRefresh;
-    } catch {
-      // Refresh errors are already handled internally; proceed with DB release.
-    }
-  }
 
   try {
     const result = await locksCollection.deleteOne({
