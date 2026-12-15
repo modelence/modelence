@@ -231,11 +231,12 @@ describe('websocket/socketio/server', () => {
       expected: '198.51.100.2',
     },
     { peer: '192.0.2.5', headers: { 'cf-connecting-ip': '198.51.100.2' }, expected: '192.0.2.5' },
+    // MODELENCE_TRUSTED_PROXIES adds to security.trustedProxies.
     {
-      peer: '10.0.0.5',
-      headers: { 'x-forwarded-for': '198.51.100.1' },
+      peer: '192.0.2.9',
+      headers: { 'x-forwarded-for': '198.51.100.3' },
       env: '192.0.2.0/24',
-      expected: '10.0.0.5',
+      expected: '198.51.100.3',
     },
   ])(
     'uses $expected as the live-query IP from the Socket.IO upgrade request',

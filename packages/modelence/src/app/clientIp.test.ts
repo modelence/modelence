@@ -152,6 +152,62 @@ describe('app/clientIp', () => {
       expect(warnSpy).not.toHaveBeenCalled();
     });
 
+    test('trusts the proxies of security.trustedProxies as well as MODELENCE_TRUSTED_PROXIES', () => {
+      process.env.MODELENCE_TRUSTED_PROXIES = 'loopback, 10.0.0.0/8';
+      setSecurityConfig({ trustedProxies: ['203.0.113.50', 'loopback'] });
+      const { app } = createMockApp();
+
+      configureTrustedProxies(app);
+
+      expect(app.set).toHaveBeenCalledWith('trust proxy', [
+        'loopback',
+        '10.0.0.0/8',
+        '203.0.113.50',
+      ]);
+    });
+
+    test('reads a comma-separated security.trustedProxies alongside MODELENCE_TRUSTED_PROXIES', () => {
+      process.env.MODELENCE_TRUSTED_PROXIES = '10.0.0.0/8';
+      setSecurityConfig({ trustedProxies: 'loopback, 203.0.113.50' });
+      const { app } = createMockApp();
+
+      configureTrustedProxies(app);
+
+      expect(app.set).toHaveBeenCalledWith('trust proxy', [
+        '10.0.0.0/8',
+        'loopback',
+        '203.0.113.50',
+      ]);
+    });
+
+    test('passes a comma-separated security.trustedProxies to Express as a list', () => {
+      setSecurityConfig({ trustedProxies: 'loopback, 203.0.113.50' });
+      const { app } = createMockApp();
+
+      configureTrustedProxies(app);
+
+      expect(app.set).toHaveBeenCalledWith('trust proxy', ['loopback', '203.0.113.50']);
+    });
+
+    test('trusts no proxy when security.trustedProxies is a blank string', () => {
+      setSecurityConfig({ trustedProxies: '  ' });
+      const { app } = createMockApp();
+
+      configureTrustedProxies(app);
+
+      expect(app.set).toHaveBeenCalledWith('trust proxy', []);
+    });
+
+    test('trusts only MODELENCE_TRUSTED_PROXIES when security.trustedProxies is explicitly empty', () => {
+      process.env.MODELENCE_TRUSTED_PROXIES = '10.0.0.0/8';
+      setSecurityConfig({ trustedProxies: [] });
+      const { app } = createMockApp();
+
+      configureTrustedProxies(app);
+
+      expect(app.set).toHaveBeenCalledWith('trust proxy', ['10.0.0.0/8']);
+    });
+
     test('does not warn in production when trustedProxies is explicitly empty', () => {
       process.env.NODE_ENV = 'production';
       setSecurityConfig({ trustedProxies: [] });
@@ -191,6 +247,43 @@ describe('app/clientIp', () => {
       } as unknown as IncomingMessage;
 
       expect(resolveIp(trustedReq)).toBe('198.51.100.7');
+    });
+
+    test("walks past the app's own proxy behind the platform's", () => {
+      process.env.MODELENCE_TRUSTED_PROXIES = 'loopback,10.0.0.0/8';
+      setSecurityConfig({ trustedProxies: ['203.0.113.50'] });
+
+      const resolveIp = createClientIpResolver();
+      const req = {
+        headers: { 'x-forwarded-for': '1.2.3.4, 198.51.100.7, 203.0.113.50' },
+        socket: { remoteAddress: '10.2.0.8' },
+      } as unknown as IncomingMessage;
+
+      expect(resolveIp(req)).toBe('198.51.100.7');
+    });
+
+    test('trusts each entry of a comma-separated security.trustedProxies', () => {
+      setSecurityConfig({ trustedProxies: 'loopback, 203.0.113.50' });
+
+      const resolveIp = createClientIpResolver();
+      const req = {
+        headers: { 'x-forwarded-for': '198.51.100.7, 203.0.113.50' },
+        socket: { remoteAddress: '127.0.0.1' },
+      } as unknown as IncomingMessage;
+
+      expect(resolveIp(req)).toBe('198.51.100.7');
+    });
+
+    test('trusts no proxy in the resolver when security.trustedProxies is a blank string', () => {
+      setSecurityConfig({ trustedProxies: '  ' });
+
+      const resolveIp = createClientIpResolver();
+      const req = {
+        headers: { 'x-forwarded-for': '198.51.100.7' },
+        socket: { remoteAddress: '127.0.0.1' },
+      } as unknown as IncomingMessage;
+
+      expect(resolveIp(req)).toBe('127.0.0.1');
     });
 
     test('treats direct callers as untrusted in isTrustedProxyPeer and getClientIp when trust proxy is false', () => {

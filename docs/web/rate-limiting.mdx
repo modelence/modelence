@@ -83,12 +83,18 @@ startApp({
 });
 ```
 
-For hosted deployments, the equivalent environment variable takes precedence
-over the `startApp()` setting:
+Hosting platforms can set the same list as an environment variable:
 
 ```bash
 MODELENCE_TRUSTED_PROXIES="loopback,10.0.0.0/8"
 ```
+
+When both are set, Modelence trusts both: the variable names the platform's
+proxies, and `trustedProxies` adds your own, such as a CDN or proxy you run in
+front of the platform. Modelence Cloud sets the variable to
+`loopback,10.0.0.0/8` on every service (see
+[The client's address](/deploy/services#the-clients-address)), so an app there
+only lists proxies of its own.
 
 `trustedProxies` accepts IP addresses, CIDR ranges, and the Express named ranges
 `loopback`, `linklocal`, and `uniquelocal`. Modelence then walks the forwarded

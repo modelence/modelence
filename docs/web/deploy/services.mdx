@@ -81,6 +81,39 @@ the environment's other services.
 A deploy that removes a service or a port that a hostname is attached to is refused before it
 builds. Attach the hostname elsewhere first, or keep the service or port.
 
+## The client's address
+
+Requests reach a service through Modelence Cloud's load balancer and router, so the process sees
+the router as its peer, not the visitor. The visitor's address is in `X-Forwarded-For`, kept as the
+request arrived, the same as on Heroku, Fly or Render:
+
+- Its **last entry** is the address that connected to Modelence Cloud. On a custom domain that is
+  the visitor, or the last proxy of your own in front of Modelence Cloud.
+- **Entries before it** were written by the caller or by your own proxies, so read them only past
+  a proxy you trust.
+- **`X-Real-IP`** holds that last address, as Modelence Cloud verified it.
+
+Every service gets `MODELENCE_TRUSTED_PROXIES=loopback,10.0.0.0/8`: the addresses a request can
+come from inside Modelence Cloud. Trust exactly these, and walk `X-Forwarded-For` from the right,
+stopping at the first address outside them. Trusting every proxy instead lets a caller write any
+address in `X-Forwarded-For` and pick their own per-IP rate limit.
+
+A Modelence app does this on its own: it reads the variable, and adds what you list in
+[`security.trustedProxies`](/rate-limiting#reverse-proxy-deployments). Other frameworks take the
+same list:
+
+```js
+// Express: req.ip is then the client
+app.set('trust proxy', process.env.MODELENCE_TRUSTED_PROXIES ?? 'loopback');
+
+// Fastify: request.ip is then the client
+const app = Fastify({ trustProxy: process.env.MODELENCE_TRUSTED_PROXIES ?? 'loopback' });
+```
+
+Anywhere else, list `127.0.0.0/8`, `::1` and `10.0.0.0/8` as the trusted proxies in the framework's
+own setting. If you run a proxy or CDN of your own in front of Modelence Cloud, add its addresses to
+the list, or the address you read is your proxy's.
+
 ## Reaching another service
 
 A service gets another's address from a variable of `"type": "resource"` that names it:
