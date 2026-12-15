@@ -39,10 +39,12 @@ sendEmail({
   bcc: 'test@example.com',
   attachments: [
     {
-      name: "file.svg",
-      content: "data:image/svg+xml;base64,...",
-      contentType: "image/svg+xml"
+      filename: 'message.txt',
+      content: Buffer.from('Hello from Modelence!', 'utf8'),
+      contentType: 'text/plain',
     },
   ]
 });
 ```
+
+Use a Node.js `Buffer` for file bytes. If you already have a base64 string, pass it without a `data:...;base64,` prefix.
