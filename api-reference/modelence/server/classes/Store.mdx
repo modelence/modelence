@@ -72,7 +72,7 @@ Creates a new Store instance
 
 > **aggregate**(`pipeline`, `options?`): `AggregationCursor`\<`Document`\>
 
-Defined in: [packages/modelence/src/data/store.ts:1422](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1422)
+Defined in: [packages/modelence/src/data/store.ts:1421](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1421)
 
 Aggregates documents using MongoDB's aggregation framework
 
@@ -95,7 +95,7 @@ The aggregation cursor
 
 > **bulkWrite**(`operations`): `Promise`\<`BulkWriteResult`\>
 
-Defined in: [packages/modelence/src/data/store.ts:1432](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1432)
+Defined in: [packages/modelence/src/data/store.ts:1431](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1431)
 
 Performs a bulk write operation on the collection
 
@@ -117,7 +117,7 @@ The result of the bulk write operation
 
 > **countDocuments**(`query`): `Promise`\<`number`\>
 
-Defined in: [packages/modelence/src/data/store.ts:1029](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1029)
+Defined in: [packages/modelence/src/data/store.ts:1028](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1028)
 
 Counts the number of documents that match a query
 
@@ -143,7 +143,7 @@ The number of documents that match the query
 
 > **create**(`document`, `options?`): `Promise`\<`EnhancedOmit`\<`InferDocumentType`\<`TSchema`\>, `"_id"`\> & `object` & `TMethods`\>
 
-Defined in: [packages/modelence/src/data/store.ts:1099](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1099)
+Defined in: [packages/modelence/src/data/store.ts:1098](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1098)
 
 Inserts a single document and returns the inserted document with its generated `_id`
 and any helper methods applied.
@@ -180,7 +180,7 @@ The inserted document with `_id` populated and methods applied
 
 > **deleteById**(`id`, `options?`): `Promise`\<`DeleteResult`\>
 
-Defined in: [packages/modelence/src/data/store.ts:1238](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1238)
+Defined in: [packages/modelence/src/data/store.ts:1237](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1237)
 
 Deletes a single document by its ID
 
@@ -210,7 +210,7 @@ The result of the delete operation
 
 > **deleteMany**(`selector`, `options?`): `Promise`\<`DeleteResult`\>
 
-Defined in: [packages/modelence/src/data/store.ts:1251](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1251)
+Defined in: [packages/modelence/src/data/store.ts:1250](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1250)
 
 Deletes multiple documents
 
@@ -234,7 +234,7 @@ The result of the delete operation
 
 > **deleteOne**(`selector`, `options?`): `Promise`\<`DeleteResult`\>
 
-Defined in: [packages/modelence/src/data/store.ts:1222](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1222)
+Defined in: [packages/modelence/src/data/store.ts:1221](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1221)
 
 Deletes a single document
 
@@ -261,7 +261,7 @@ The result of the delete operation
 
 > **distinct**\<`K`\>(`key`, `filter?`, `options?`): `Promise`\<`Flatten`\<`WithId`\<`InferDocumentType`\<`TSchema`\>\>\[`K`\]\>[]\>
 
-Defined in: [packages/modelence/src/data/store.ts:1393](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1393)
+Defined in: [packages/modelence/src/data/store.ts:1392](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1392)
 
 Returns an array of distinct values for a field across the collection
 
@@ -353,7 +353,7 @@ A new Store instance with the extended schema
 
 > **fetch**(`query`, `options?`): `Promise`\<`EnhancedOmit`\<`InferDocumentType`\<`TSchema`\>, `"_id"`\> & `object` & `TMethods`[]\>
 
-Defined in: [packages/modelence/src/data/store.ts:1060](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1060)
+Defined in: [packages/modelence/src/data/store.ts:1059](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1059)
 
 Fetches multiple documents, equivalent to Node.js MongoDB driver's `find` and `toArray` methods combined.
 
@@ -396,7 +396,7 @@ The documents
 
 > **findById**(`id`): `Promise`\<`null` \| `EnhancedOmit`\<`InferDocumentType`\<`TSchema`\>, `"_id"`\> & `object` & `TMethods`\>
 
-Defined in: [packages/modelence/src/data/store.ts:1001](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1001)
+Defined in: [packages/modelence/src/data/store.ts:1000](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1000)
 
 Fetches a single document by its ID
 
@@ -422,7 +422,7 @@ The document, or null if not found
 
 > **findOne**(`query`, `options?`): `Promise`\<`null` \| `EnhancedOmit`\<`InferDocumentType`\<`TSchema`\>, `"_id"`\> & `object` & `TMethods`\>
 
-Defined in: [packages/modelence/src/data/store.ts:957](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L957)
+Defined in: [packages/modelence/src/data/store.ts:956](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L956)
 
 Finds a single document matching the query
 
@@ -464,7 +464,7 @@ The document, or null if not found
 
 > **findOneAndDelete**(`selector`, `options?`): `Promise`\<`null` \| `EnhancedOmit`\<`InferDocumentType`\<`TSchema`\>, `"_id"`\> & `object` & `TMethods`\>
 
-Defined in: [packages/modelence/src/data/store.ts:1332](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1332)
+Defined in: [packages/modelence/src/data/store.ts:1331](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1331)
 
 Atomically finds a document and deletes it, returning the deleted document
 
@@ -487,7 +487,7 @@ The deleted document, or null if not found
 
 > **findOneAndReplace**(`selector`, `replacement`, `options?`): `Promise`\<`null` \| `EnhancedOmit`\<`InferDocumentType`\<`TSchema`\>, `"_id"`\> & `object` & `TMethods`\>
 
-Defined in: [packages/modelence/src/data/store.ts:1351](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1351)
+Defined in: [packages/modelence/src/data/store.ts:1350](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1350)
 
 Atomically finds a document and replaces it, returning the document
 
@@ -511,7 +511,7 @@ The document (before or after replacement, depending on options), or null if not
 
 > **findOneAndUpdate**(`selector`, `update`, `options?`): `Promise`\<`null` \| `EnhancedOmit`\<`InferDocumentType`\<`TSchema`\>, `"_id"`\> & `object` & `TMethods`\>
 
-Defined in: [packages/modelence/src/data/store.ts:1266](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1266)
+Defined in: [packages/modelence/src/data/store.ts:1265](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1265)
 
 Atomically finds a document and updates it, returning the document
 
@@ -535,7 +535,7 @@ The document (before or after update, depending on options), or null if not foun
 
 > **findOneAndUpsert**(`selector`, `update`, `options?`): `Promise`\<`UpsertResult`\<`EnhancedOmit`\<`InferDocumentType`\<`TSchema`\>, `"_id"`\> & `object` & `TMethods`\>\>
 
-Defined in: [packages/modelence/src/data/store.ts:1305](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1305)
+Defined in: [packages/modelence/src/data/store.ts:1304](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1304)
 
 Atomic find-or-create: runs `findOneAndUpdate` with `upsert` and reports,
 as `isNew`, whether the returned document was newly inserted.
@@ -581,7 +581,7 @@ if (isNew) onSignup(doc); else onLogin(doc);
 
 > **getDatabase**(): `Db`
 
-Defined in: [packages/modelence/src/data/store.ts:1441](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1441)
+Defined in: [packages/modelence/src/data/store.ts:1440](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1440)
 
 Returns the raw MongoDB database instance for advanced operations
 
@@ -625,7 +625,7 @@ Defined in: [packages/modelence/src/data/store.ts:561](https://github.com/modele
 
 > **insertMany**(`documents`, `options?`): `Promise`\<`InsertManyResult`\<`Document`\>\>
 
-Defined in: [packages/modelence/src/data/store.ts:1119](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1119)
+Defined in: [packages/modelence/src/data/store.ts:1118](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1118)
 
 Inserts multiple documents
 
@@ -649,7 +649,7 @@ The result of the insert operation
 
 > **insertOne**(`document`, `options?`): `Promise`\<`InsertOneResult`\<`Document`\>\>
 
-Defined in: [packages/modelence/src/data/store.ts:1074](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1074)
+Defined in: [packages/modelence/src/data/store.ts:1073](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1073)
 
 Inserts a single document
 
@@ -673,7 +673,7 @@ The result of the insert operation
 
 > **rawCollection**(): `Collection`\<`InferDocumentType`\<`TSchema`\>\>
 
-Defined in: [packages/modelence/src/data/store.ts:1450](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1450)
+Defined in: [packages/modelence/src/data/store.ts:1449](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1449)
 
 Returns the raw MongoDB collection instance for advanced operations
 
@@ -693,7 +693,7 @@ Error if the store is not provisioned
 
 > **renameFrom**(`oldName`, `options?`): `Promise`\<`void`\>
 
-Defined in: [packages/modelence/src/data/store.ts:1459](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1459)
+Defined in: [packages/modelence/src/data/store.ts:1458](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1458)
 
 Renames an existing collection to this store's name, used for migrations
 
@@ -719,7 +719,7 @@ Error if the old collection doesn't exist or if this store's collection already 
 
 > **replaceOne**(`selector`, `replacement`, `options?`): `Promise`\<`UpdateResult`\<`Document`\>\>
 
-Defined in: [packages/modelence/src/data/store.ts:1372](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1372)
+Defined in: [packages/modelence/src/data/store.ts:1371](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1371)
 
 Replaces a single document
 
@@ -743,7 +743,7 @@ The result of the replace operation
 
 > **requireById**(`id`, `errorHandler?`): `Promise`\<`EnhancedOmit`\<`InferDocumentType`\<`TSchema`\>, `"_id"`\> & `object` & `TMethods`\>
 
-Defined in: [packages/modelence/src/data/store.ts:1012](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1012)
+Defined in: [packages/modelence/src/data/store.ts:1011](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1011)
 
 Fetches a single document by its ID, or throws an error if not found
 
@@ -766,7 +766,7 @@ The document
 
 > **requireOne**(`query`, `options?`, `errorHandler?`): `Promise`\<`EnhancedOmit`\<`InferDocumentType`\<`TSchema`\>, `"_id"`\> & `object` & `TMethods`\>
 
-Defined in: [packages/modelence/src/data/store.ts:965](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L965)
+Defined in: [packages/modelence/src/data/store.ts:964](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L964)
 
 #### Parameters
 
@@ -786,7 +786,7 @@ Defined in: [packages/modelence/src/data/store.ts:965](https://github.com/modele
 
 > **updateById**(`id`, `update`, `options?`): `Promise`\<`UpdateResult`\<`Document`\>\>
 
-Defined in: [packages/modelence/src/data/store.ts:1154](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1154)
+Defined in: [packages/modelence/src/data/store.ts:1153](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1153)
 
 Updates a single document by its ID
 
@@ -818,7 +818,7 @@ The result of the update operation
 
 > **updateMany**(`selector`, `update`, `options?`): `Promise`\<`UpdateResult`\<`Document`\>\>
 
-Defined in: [packages/modelence/src/data/store.ts:1187](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1187)
+Defined in: [packages/modelence/src/data/store.ts:1186](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1186)
 
 Updates multiple documents
 
@@ -843,7 +843,7 @@ The result of the update operation
 
 > **updateOne**(`selector`, `update`, `options?`): `Promise`\<`UpdateResult`\<`Document`\>\>
 
-Defined in: [packages/modelence/src/data/store.ts:1136](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1136)
+Defined in: [packages/modelence/src/data/store.ts:1135](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1135)
 
 Updates a single document
 
@@ -872,7 +872,7 @@ The result of the update operation
 
 > **upsertMany**(`selector`, `update`, `options?`): `Promise`\<`UpdateResult`\<`Document`\>\>
 
-Defined in: [packages/modelence/src/data/store.ts:1202](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1202)
+Defined in: [packages/modelence/src/data/store.ts:1201](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1201)
 
 Updates multiple documents, or inserts them if they don't exist
 
@@ -897,7 +897,7 @@ The result of the update operation
 
 > **upsertOne**(`selector`, `update`, `options?`): `Promise`\<`UpdateResult`\<`Document`\>\>
 
-Defined in: [packages/modelence/src/data/store.ts:1169](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1169)
+Defined in: [packages/modelence/src/data/store.ts:1168](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1168)
 
 Updates a single document, or inserts it if it doesn't exist
 
@@ -922,7 +922,7 @@ The result of the update operation
 
 > **vectorSearch**(`params`): `Promise`\<`AggregationCursor`\<`Document`\>\>
 
-Defined in: [packages/modelence/src/data/store.ts:1504](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1504)
+Defined in: [packages/modelence/src/data/store.ts:1503](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1503)
 
 Performs a vector similarity search using MongoDB Atlas Vector Search
 
@@ -962,7 +962,7 @@ An aggregation cursor with search results and scores
 
 > **watch**(`pipeline?`, `options?`): `ChangeStream`
 
-Defined in: [packages/modelence/src/data/store.ts:1411](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1411)
+Defined in: [packages/modelence/src/data/store.ts:1410](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1410)
 
 Opens a change stream on the collection to watch for real-time changes
 
@@ -985,7 +985,7 @@ A ChangeStream instance
 
 > `static` **vectorIndex**(`params`): `object`
 
-Defined in: [packages/modelence/src/data/store.ts:1567](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1567)
+Defined in: [packages/modelence/src/data/store.ts:1566](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1566)
 
 Creates a MongoDB Atlas Vector Search index definition
 
@@ -1026,7 +1026,7 @@ A search index description object
 
 | Name | Type | Default value | Defined in |
 | ------ | ------ | ------ | ------ |
-| `definition` | `object` | - | [packages/modelence/src/data/store.ts:1581](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1581) |
-| `definition.fields` | `object`[] | - | [packages/modelence/src/data/store.ts:1582](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1582) |
-| `name` | `string` | - | [packages/modelence/src/data/store.ts:1580](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1580) |
-| `type` | `string` | `'vectorSearch'` | [packages/modelence/src/data/store.ts:1579](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1579) |
+| `definition` | `object` | - | [packages/modelence/src/data/store.ts:1580](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1580) |
+| `definition.fields` | `object`[] | - | [packages/modelence/src/data/store.ts:1581](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1581) |
+| `name` | `string` | - | [packages/modelence/src/data/store.ts:1579](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1579) |
+| `type` | `string` | `'vectorSearch'` | [packages/modelence/src/data/store.ts:1578](https://github.com/modelence/modelence/blob/main/packages/modelence/src/data/store.ts#L1578) |
