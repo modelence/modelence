@@ -110,4 +110,65 @@ describe('methods/index', () => {
     );
     expect(mockCaptureError).not.toHaveBeenCalled();
   });
+
+  describe('getCurrentMethodName', () => {
+    test('is the running query or mutation, across awaits', async () => {
+      const { createQuery, createMutation, runMethod } = await import('./index');
+      const { getCurrentMethodName } = await import('./currentMethod');
+      const seen: (string | null)[] = [];
+      const record = async () => {
+        await Promise.resolve();
+        seen.push(getCurrentMethodName());
+      };
+      createQuery('demo.read', record as never);
+      createMutation('demo.write', record as never);
+
+      await runMethod('demo.read', {}, { roles: [] } as never);
+      await runMethod('demo.write', {}, { roles: [] } as never);
+
+      expect(seen).toEqual(['demo.read', 'demo.write']);
+    });
+
+    test('is the live query whose handler runs', async () => {
+      const { createQuery, runLiveMethod } = await import('./index');
+      const { getCurrentMethodName } = await import('./currentMethod');
+      const { LiveData } = await import('../live-query');
+      let seen: string | null = null;
+      createQuery('demo.live', (async () => {
+        seen = getCurrentMethodName();
+        return new LiveData({ fetch: () => [], watch: () => () => undefined });
+      }) as never);
+
+      await runLiveMethod('demo.live', {}, { roles: [] } as never);
+
+      expect(seen).toBe('demo.live');
+    });
+
+    test('is the inner method while it runs, then the outer one again', async () => {
+      const { createQuery, runMethod } = await import('./index');
+      const { getCurrentMethodName } = await import('./currentMethod');
+      const seen: (string | null)[] = [];
+      createQuery('demo.inner', (async () => {
+        seen.push(getCurrentMethodName());
+      }) as never);
+      createQuery('demo.outer', (async () => {
+        await runMethod('demo.inner', {}, { roles: [] } as never);
+        seen.push(getCurrentMethodName());
+      }) as never);
+
+      await runMethod('demo.outer', {}, { roles: [] } as never);
+
+      expect(seen).toEqual(['demo.inner', 'demo.outer']);
+    });
+
+    test('is null outside a method, and after one returns', async () => {
+      const { createQuery, runMethod } = await import('./index');
+      const { getCurrentMethodName } = await import('./currentMethod');
+      createQuery('demo.done', (async () => 'ok') as never);
+
+      expect(getCurrentMethodName()).toBeNull();
+      await runMethod('demo.done', {}, { roles: [] } as never);
+      expect(getCurrentMethodName()).toBeNull();
+    });
+  });
 });

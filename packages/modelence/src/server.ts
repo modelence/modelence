@@ -19,6 +19,7 @@ export {
 export { ObjectId } from 'mongodb';
 
 export { createQuery } from './methods';
+export { getCurrentMethodName } from './methods/currentMethod';
 
 // Auth
 export { usersCollection as dbUsers } from './auth/db';
