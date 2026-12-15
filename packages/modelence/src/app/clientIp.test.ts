@@ -180,6 +180,24 @@ describe('app/clientIp', () => {
       ]);
     });
 
+    test('passes a comma-separated security.trustedProxies to Express as a list', () => {
+      setSecurityConfig({ trustedProxies: 'loopback, 203.0.113.50' });
+      const { app } = createMockApp();
+
+      configureTrustedProxies(app);
+
+      expect(app.set).toHaveBeenCalledWith('trust proxy', ['loopback', '203.0.113.50']);
+    });
+
+    test('trusts no proxy when security.trustedProxies is a blank string', () => {
+      setSecurityConfig({ trustedProxies: '  ' });
+      const { app } = createMockApp();
+
+      configureTrustedProxies(app);
+
+      expect(app.set).toHaveBeenCalledWith('trust proxy', []);
+    });
+
     test('trusts only MODELENCE_TRUSTED_PROXIES when security.trustedProxies is explicitly empty', () => {
       process.env.MODELENCE_TRUSTED_PROXIES = '10.0.0.0/8';
       setSecurityConfig({ trustedProxies: [] });
@@ -242,6 +260,30 @@ describe('app/clientIp', () => {
       } as unknown as IncomingMessage;
 
       expect(resolveIp(req)).toBe('198.51.100.7');
+    });
+
+    test('trusts each entry of a comma-separated security.trustedProxies', () => {
+      setSecurityConfig({ trustedProxies: 'loopback, 203.0.113.50' });
+
+      const resolveIp = createClientIpResolver();
+      const req = {
+        headers: { 'x-forwarded-for': '198.51.100.7, 203.0.113.50' },
+        socket: { remoteAddress: '127.0.0.1' },
+      } as unknown as IncomingMessage;
+
+      expect(resolveIp(req)).toBe('198.51.100.7');
+    });
+
+    test('trusts no proxy in the resolver when security.trustedProxies is a blank string', () => {
+      setSecurityConfig({ trustedProxies: '  ' });
+
+      const resolveIp = createClientIpResolver();
+      const req = {
+        headers: { 'x-forwarded-for': '198.51.100.7' },
+        socket: { remoteAddress: '127.0.0.1' },
+      } as unknown as IncomingMessage;
+
+      expect(resolveIp(req)).toBe('127.0.0.1');
     });
 
     test('treats direct callers as untrusted in isTrustedProxyPeer and getClientIp when trust proxy is false', () => {

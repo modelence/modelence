@@ -16,17 +16,17 @@ export function configureTrustedProxies(app: Application) {
   security.trustedProxies the app's, such as a customer's proxy in front of
   the platform. Both are trusted, so a hosted app can still list its own.
 */
-function resolveTrustedProxies(): string | string[] | undefined {
+function resolveTrustedProxies(): string[] | undefined {
   const { trustedProxies } = getSecurityConfig();
-  const envTrustedProxies = parseTrustedProxies(process.env.MODELENCE_TRUSTED_PROXIES);
-  if (!envTrustedProxies) {
-    return trustedProxies;
-  }
+  const envTrustedProxies = splitTrustedProxies(process.env.MODELENCE_TRUSTED_PROXIES ?? '');
   const configTrustedProxies =
-    typeof trustedProxies === 'string'
-      ? (parseTrustedProxies(trustedProxies) ?? [])
-      : (trustedProxies ?? []);
-  return [...new Set([...envTrustedProxies, ...configTrustedProxies])];
+    typeof trustedProxies === 'string' ? splitTrustedProxies(trustedProxies) : trustedProxies;
+
+  if (envTrustedProxies.length === 0) {
+    // A blank variable counts as unset, but an explicit [] in the config still trusts no proxy.
+    return configTrustedProxies;
+  }
+  return [...new Set([...envTrustedProxies, ...(configTrustedProxies ?? [])])];
 }
 
 function getTrustedProxySetting(trustProxy = resolveTrustedProxies()) {
@@ -55,13 +55,11 @@ function warnUntrustedProxyConfig(hasTrustedProxies: boolean) {
   );
 }
 
-function parseTrustedProxies(value: string | undefined): string[] | undefined {
-  const entries = value
-    ?.split(',')
+function splitTrustedProxies(value: string): string[] {
+  return value
+    .split(',')
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
-
-  return entries?.length ? entries : undefined;
 }
 
 function getTrustedHeaderIp(
@@ -102,10 +100,8 @@ export function getClientIp(req: Request): string | undefined {
 }
 
 export function createClientIpResolver() {
-  const setting = getTrustedProxySetting();
-  const ranges =
-    typeof setting === 'string' ? setting.split(',').map((value) => value.trim()) : setting;
-  const trust = ranges === true ? () => true : proxyaddr.compile(ranges || []);
+  const ranges = getTrustedProxySetting();
+  const trust = ranges === true ? () => true : proxyaddr.compile(ranges);
 
   return (req: IncomingMessage): string | undefined => {
     if (!req.socket?.remoteAddress) {
