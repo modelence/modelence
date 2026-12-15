@@ -125,6 +125,79 @@ describe('migration/index', () => {
     });
   });
 
+  test('stops running subsequent migrations after a failure', async () => {
+    const handlerOne = vi.fn(async () => {
+      throw new Error('v1 failed');
+    });
+    const handlerTwo = vi.fn(async () => 'ran-two');
+
+    await runMigrations([
+      { version: 1, description: 'first', handler: handlerOne },
+      { version: 2, description: 'second', handler: handlerTwo },
+    ]);
+
+    expect(handlerOne).toHaveBeenCalledTimes(1);
+    expect(handlerTwo).not.toHaveBeenCalled();
+    expect(mockUpsertOne).toHaveBeenCalledTimes(1);
+    expect(mockUpsertOne).toHaveBeenCalledWith(
+      { version: 1 },
+      { $set: expect.objectContaining({ version: 1, status: 'failed', output: 'v1 failed' }) }
+    );
+    expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
+  });
+
+  test('stops at a later failure after earlier migrations complete', async () => {
+    const handlerOne = vi.fn(async () => 'ran-one');
+    const handlerTwo = vi.fn(async () => {
+      throw new Error('v2 failed');
+    });
+    const handlerThree = vi.fn(async () => 'ran-three');
+
+    await runMigrations([
+      { version: 1, description: 'first', handler: handlerOne },
+      { version: 2, description: 'second', handler: handlerTwo },
+      { version: 3, description: 'third', handler: handlerThree },
+    ]);
+
+    expect(handlerThree).not.toHaveBeenCalled();
+    expect(mockUpsertOne).toHaveBeenCalledTimes(2);
+    expect(mockUpsertOne).toHaveBeenCalledWith(
+      { version: 1 },
+      { $set: expect.objectContaining({ status: 'completed' }) }
+    );
+    expect(mockUpsertOne).toHaveBeenCalledWith(
+      { version: 2 },
+      { $set: expect.objectContaining({ status: 'failed', output: 'v2 failed' }) }
+    );
+    expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
+  });
+
+  test.each([
+    ['a string', 'string failure', 'string failure'],
+    ['a number', 42, '42'],
+    ['undefined', undefined, 'undefined'],
+  ])('records and stops on a migration that throws %s', async (_label, thrown, expected) => {
+    const handlerOne = vi.fn(async () => {
+      throw thrown;
+    });
+    const handlerTwo = vi.fn(async () => 'ran-two');
+
+    await runMigrations([
+      { version: 1, description: 'first', handler: handlerOne },
+      { version: 2, description: 'second', handler: handlerTwo },
+    ]);
+
+    expect(handlerTwo).not.toHaveBeenCalled();
+    expect(mockUpsertOne).toHaveBeenCalledWith(
+      { version: 1 },
+      { $set: expect.objectContaining({ version: 1, status: 'failed', output: expected }) }
+    );
+    expect(mockLogInfo).toHaveBeenCalledWith(`Migration v1 is failed: ${expected}`, {
+      source: 'migrations',
+    });
+    expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
+  });
+
   test('releases lock if unexpected error occurs before migration loop', async () => {
     mockFetch.mockRejectedValue(new Error('db failure') as never);
 

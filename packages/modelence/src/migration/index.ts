@@ -78,25 +78,25 @@ export async function runMigrations(
           source: 'migrations',
         });
       } catch (e) {
-        if (e instanceof Error) {
-          await dbMigrations.upsertOne(
-            {
+        const message = e instanceof Error ? e.message : String(e);
+        await dbMigrations.upsertOne(
+          {
+            version,
+          },
+          {
+            $set: {
               version,
+              status: 'failed',
+              description,
+              output: message,
+              appliedAt: new Date(),
             },
-            {
-              $set: {
-                version,
-                status: 'failed',
-                description,
-                output: e.message || '',
-                appliedAt: new Date(),
-              },
-            }
-          );
-          logInfo(`Migration v${version} is failed: ${e.message}`, {
-            source: 'migrations',
-          });
-        }
+          }
+        );
+        logInfo(`Migration v${version} is failed: ${message}`, {
+          source: 'migrations',
+        });
+        break;
       }
     }
   } finally {
