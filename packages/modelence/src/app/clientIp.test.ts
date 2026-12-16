@@ -53,7 +53,7 @@ describe('app/clientIp', () => {
 
       configureTrustedProxies(app);
 
-      expect(app.set).toHaveBeenCalledWith('trust proxy', true);
+      expect(app.set).toHaveBeenCalledWith('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
       expect(warnSpy).not.toHaveBeenCalled();
     });
 
@@ -65,7 +65,7 @@ describe('app/clientIp', () => {
 
       configureTrustedProxies(app);
 
-      expect(app.set).toHaveBeenCalledWith('trust proxy', true);
+      expect(app.set).toHaveBeenCalledWith('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
       expect(warnSpy).not.toHaveBeenCalled();
     });
 
@@ -76,7 +76,7 @@ describe('app/clientIp', () => {
 
       configureTrustedProxies(app);
 
-      expect(app.set).toHaveBeenCalledWith('trust proxy', true);
+      expect(app.set).toHaveBeenCalledWith('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
       expect(warnSpy).not.toHaveBeenCalled();
     });
 
@@ -99,7 +99,7 @@ describe('app/clientIp', () => {
 
       configureTrustedProxies(app);
 
-      expect(app.set).toHaveBeenCalledWith('trust proxy', true);
+      expect(app.set).toHaveBeenCalledWith('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
       expect(warnSpy).toHaveBeenCalledTimes(1);
       const warning = warnSpy.mock.calls[0][0] as string;
       expect(warning).toContain('clientIpHeader');
@@ -222,6 +222,29 @@ describe('app/clientIp', () => {
   });
 
   describe('client IP resolution with trustedProxies', () => {
+    test('ignores forged headers from a direct public caller when trustedProxies is unset', () => {
+      setSecurityConfig({ clientIpHeader: 'cf-connecting-ip' });
+
+      const resolveIp = createClientIpResolver();
+      const untrustedReq = {
+        headers: {
+          'x-forwarded-for': '203.0.113.50',
+          'cf-connecting-ip': '203.0.113.99',
+        },
+        socket: { remoteAddress: '198.51.100.42' },
+      } as unknown as IncomingMessage;
+
+      expect(resolveIp(untrustedReq)).toBe('198.51.100.42');
+
+      // A same-host / private-network proxy is still trusted by default.
+      const privateProxyReq = {
+        headers: { 'x-forwarded-for': '198.51.100.7' },
+        socket: { remoteAddress: '10.0.0.8' },
+      } as unknown as IncomingMessage;
+
+      expect(resolveIp(privateProxyReq)).toBe('198.51.100.7');
+    });
+
     test('ignores forged forwarding headers and clientIpHeader from untrusted peers when trustedProxies is configured', () => {
       setSecurityConfig({
         trustedProxies: ['loopback'],
