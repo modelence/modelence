@@ -68,10 +68,12 @@ await consumeRateLimit({
 
 ## Reverse Proxy Deployments
 
-For backward compatibility, Modelence trusts the complete `X-Forwarded-For`
-chain when no proxy configuration is present. This preserves existing client IP
-behavior during upgrades, but callers can supply their own value. Production
-deployments should list only the proxy addresses or networks they control:
+When no proxy configuration is present, Modelence only trusts proxies on
+`loopback`, `linklocal`, and `uniquelocal` addresses. Same-host and
+private-network reverse proxies therefore keep working, while a direct public
+caller cannot spoof `X-Forwarded-For` to choose its rate-limit identity. Apps
+behind a proxy with a public IP, such as Cloudflare, must list the proxy
+addresses or networks they control:
 
 ```typescript
 import { startApp } from 'modelence/server';
@@ -125,11 +127,12 @@ startApp({
 so it must be configured alongside them with Cloudflare's
 [published IP ranges](https://www.cloudflare.com/ips/). Two caveats:
 
-- With the default trust-all behavior (neither `trustedProxies` nor
-  `MODELENCE_TRUSTED_PROXIES` set), every peer counts as trusted, so anyone able
-  to reach the application port directly could set the header themselves. Always
-  pair `clientIpHeader` with an explicit trusted proxy list. Modelence logs a
-  warning at startup when `clientIpHeader` is set without `trustedProxies` or
+- With the default behavior (neither `trustedProxies` nor
+  `MODELENCE_TRUSTED_PROXIES` set), only loopback, link-local, and unique-local
+  peers count as trusted, so Cloudflare's public edge addresses would not be
+  trusted and the header would be ignored. Always pair `clientIpHeader` with an
+  explicit trusted proxy list. Modelence logs a warning at startup when
+  `clientIpHeader` is set without `trustedProxies` or
   `MODELENCE_TRUSTED_PROXIES`.
 - If the trusted list does not cover the full Cloudflare edge, requests through
   uncovered addresses fall back to the peer address, collapsing many clients
