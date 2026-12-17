@@ -179,10 +179,13 @@ export type SecurityConfig = {
    * address syntax, which also supports the named ranges `loopback`,
    * `linklocal`, and `uniquelocal`.
    *
-   * For backward compatibility, all proxy addresses are trusted when neither
-   * this option nor `MODELENCE_TRUSTED_PROXIES` is set. Configure one of them in
-   * production so only addresses that cannot be reached directly by untrusted
-   * clients are trusted. Once configured,
+   * When neither this option nor `MODELENCE_TRUSTED_PROXIES` is set, only
+   * private-network proxies (`['loopback', 'linklocal', 'uniquelocal']`) are
+   * trusted by default, so direct public callers cannot forge forwarding
+   * headers. Apps behind a proxy with a public IP (such as Cloudflare) must
+   * configure this option or `MODELENCE_TRUSTED_PROXIES` with the proxy's
+   * addresses, and apps exposed directly without any proxy can set `[]`. Once
+   * configured,
    * `connectionInfo.ip` is resolved by walking the proxy chain from the app
    * toward the client and stopping at the first untrusted address. This keeps a
    * caller from choosing its rate-limit identity by prepending a forged
