@@ -52,26 +52,21 @@ async function buildViteSsr() {
 
 async function buildServer() {
   console.log('Building server with tsup...');
-  return new Promise((resolve) => {
-    void tsupBuild({
-      entry: [getServerPath()],
-      format: 'esm',
-      sourcemap: true,
-      minify: process.env.NODE_ENV === 'production',
-      outDir: '.modelence/build',
-      clean: true,
-      watch: false,
-      bundle: true,
-      skipNodeModulesBundle: true,
-      treeshake: true,
-      platform: 'node',
-      outExtension: () => ({
-        js: '.mjs',
-      }),
-      onSuccess: async () => {
-        resolve(undefined);
-      },
-    });
+  await tsupBuild({
+    entry: [getServerPath()],
+    format: 'esm',
+    sourcemap: true,
+    minify: process.env.NODE_ENV === 'production',
+    outDir: '.modelence/build',
+    clean: true,
+    watch: false,
+    bundle: true,
+    skipNodeModulesBundle: true,
+    treeshake: true,
+    platform: 'node',
+    outExtension: () => ({
+      js: '.mjs',
+    }),
   });
 }
 
