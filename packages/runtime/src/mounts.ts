@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { log } from './log';
 import type { StaticMount } from './spec';
@@ -44,16 +44,20 @@ export function stripMountPrefix(mountPath: string, urlPath: string): string {
 // fatal, since the build was expected to produce it.
 export function prepareMounts(mounts: StaticMount[], cwd: string): PreparedMount[] {
   return mounts.map((mount) => {
-    const root = resolve(cwd, mount.dir);
+    const mountPath = resolve(cwd, mount.dir);
+    let root = mountPath;
     let isDirectory = false;
     try {
-      isDirectory = statSync(root).isDirectory();
+      isDirectory = statSync(mountPath).isDirectory();
+      if (isDirectory) {
+        root = realpathSync(mountPath);
+      }
     } catch {
       // Reported below.
     }
     if (!isDirectory) {
       log(
-        `Static directory ${root} does not exist. Check the build command and the static directories.`
+        `Static directory ${mountPath} does not exist. Check the build command and the static directories.`
       );
       process.exit(1);
     }

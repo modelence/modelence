@@ -1,4 +1,4 @@
-import { createReadStream, statSync } from 'node:fs';
+import { createReadStream, realpathSync, statSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { log } from './log';
@@ -38,9 +38,17 @@ const IMMUTABLE_ASSET = /[\\/](assets|static)[\\/][^\\/]*[.-][0-9a-zA-Z_-]{6,}\.
 
 /*
   Maps a request path to a file inside the site root, or null when it is not
-  a regular file. Traversal is blocked by resolving and re-checking the
-  prefix rather than by pattern matching.
+  a regular file. Traversal (including via symlinks) is blocked by checking
+  lexical containment first and canonicalized realpath containment second.
 */
+function isWithinRoot(root: string, candidate: string): boolean {
+  if (candidate === root) {
+    return true;
+  }
+  const prefix = root.endsWith(sep) ? root : root + sep;
+  return candidate.startsWith(prefix);
+}
+
 export function resolveStaticFile(root: string, urlPath: string): string | null {
   let decoded: string;
   try {
@@ -49,20 +57,29 @@ export function resolveStaticFile(root: string, urlPath: string): string | null 
     return null;
   }
   const target = resolve(root, '.' + normalize('/' + decoded));
-  if (target !== root && !target.startsWith(root + sep)) {
+  if (!isWithinRoot(root, target)) {
     return null;
   }
   try {
-    const stat = statSync(target);
+    const realRoot = realpathSync(root);
+    const realTarget = realpathSync(target);
+    if (!isWithinRoot(realRoot, realTarget)) {
+      return null;
+    }
+    const stat = statSync(realTarget);
     if (stat.isFile()) {
-      return target;
+      return realTarget;
     }
     if (stat.isDirectory()) {
-      const index = join(target, 'index.html');
-      return statSync(index).isFile() ? index : null;
+      const index = join(realTarget, 'index.html');
+      const realIndex = realpathSync(index);
+      if (!isWithinRoot(realRoot, realIndex)) {
+        return null;
+      }
+      return statSync(realIndex).isFile() ? realIndex : null;
     }
   } catch {
-    // Missing — the caller decides between SPA fallback, proxy and 404.
+    // Missing or broken symlink — the caller decides between SPA fallback, proxy and 404.
   }
   return null;
 }
