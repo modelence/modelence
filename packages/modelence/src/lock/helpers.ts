@@ -46,9 +46,19 @@ type LockHeartbeat = {
   stopRequested: boolean;
   lockDuration: number;
   heartbeatInterval: number;
+  generation: number;
 };
 
 const lockHeartbeats = new Map<string, LockHeartbeat>();
+const lockGenerations = new Map<string, number>();
+
+const getLockGeneration = (resource: string): number => lockGenerations.get(resource) ?? 0;
+
+const bumpLockGeneration = (resource: string): number => {
+  const next = getLockGeneration(resource) + 1;
+  lockGenerations.set(resource, next);
+  return next;
+};
 
 type DuplicateKeyMongoError = MongoError & {
   code?: number;
@@ -144,7 +154,7 @@ const deleteLegacyLock = async ({
   return legacyDeleteResult.deletedCount > 0;
 };
 
-const stopLockHeartbeat = (resource: string) => {
+const stopLockHeartbeat = (resource: string): void => {
   const heartbeatKey = resource;
   const heartbeat = lockHeartbeats.get(heartbeatKey);
   if (!heartbeat) {
@@ -160,14 +170,63 @@ const stopLockHeartbeat = (resource: string) => {
   lockHeartbeats.delete(heartbeatKey);
 };
 
+const refreshLockHeartbeat = async ({
+  resource,
+  instanceId,
+  generation,
+  successfulLockCacheDuration,
+  failedLockCacheDuration,
+}: {
+  resource: string;
+  instanceId: string;
+  generation: number;
+  successfulLockCacheDuration: number;
+  failedLockCacheDuration: number;
+}): Promise<boolean> => {
+  if (getLockGeneration(resource) !== generation) {
+    return false;
+  }
+
+  let refreshed = false;
+  try {
+    // Update only an existing held lock so a refresh racing with releaseLock
+    // can never re-insert a deleted lock document.
+    const result = await locksCollection.updateOne(
+      { _id: resource, instanceId },
+      { $set: { acquiredAt: new Date() } }
+    );
+    refreshed = result.matchedCount > 0;
+  } catch {
+    refreshed = false;
+  }
+
+  if (getLockGeneration(resource) !== generation) {
+    return false;
+  }
+
+  const now = Date.now();
+  lockCache[resource] = {
+    value: refreshed,
+    expiresAt: now + (refreshed ? successfulLockCacheDuration : failedLockCacheDuration),
+  };
+
+  return refreshed;
+};
+
 const startLockHeartbeat = ({
   resource,
   lockDuration,
   instanceId,
+  generation,
+  successfulLockCacheDuration = DEFAULT_CACHE_DURATION,
+  failedLockCacheDuration = DEFAULT_CACHE_DURATION,
 }: {
   resource: string;
   lockDuration: number;
   instanceId: string;
+  generation: number;
+  successfulLockCacheDuration?: number;
+  failedLockCacheDuration?: number;
 }) => {
   const heartbeatInterval = Math.floor(lockDuration / 3);
   const heartbeatKey = resource;
@@ -176,6 +235,7 @@ const startLockHeartbeat = ({
   if (
     existingHeartbeat &&
     !existingHeartbeat.stopRequested &&
+    existingHeartbeat.generation === generation &&
     existingHeartbeat.heartbeatInterval === heartbeatInterval &&
     existingHeartbeat.lockDuration === lockDuration
   ) {
@@ -183,12 +243,7 @@ const startLockHeartbeat = ({
   }
 
   if (existingHeartbeat) {
-    existingHeartbeat.stopRequested = true;
-    if (existingHeartbeat.timer) {
-      clearTimeout(existingHeartbeat.timer);
-      existingHeartbeat.timer = null;
-    }
-    lockHeartbeats.delete(heartbeatKey);
+    stopLockHeartbeat(resource);
   }
 
   const heartbeat: LockHeartbeat = {
@@ -196,32 +251,48 @@ const startLockHeartbeat = ({
     stopRequested: false,
     lockDuration,
     heartbeatInterval,
+    generation,
   };
 
   const scheduleRefresh = () => {
     heartbeat.timer = setTimeout(() => {
-      void acquireLock(resource, {
-        lockDuration,
-        bypassCache: true,
-        instanceId,
-      })
-        .then((isLockAcquired) => {
-          if (!isLockAcquired) {
-            heartbeat.stopRequested = true;
-            logDebug(`Lost lock while refreshing heartbeat: ${resource}`, {
-              source: 'lock',
-              resource,
-              instanceId,
-            });
-          }
-        })
-        .finally(() => {
-          if (heartbeat.stopRequested) {
-            lockHeartbeats.delete(heartbeatKey);
-            return;
-          }
-          scheduleRefresh();
+      heartbeat.timer = null;
+
+      void (async () => {
+        if (heartbeat.stopRequested || getLockGeneration(resource) !== generation) {
+          return;
+        }
+
+        const isLockRefreshed = await refreshLockHeartbeat({
+          resource,
+          instanceId,
+          generation,
+          successfulLockCacheDuration,
+          failedLockCacheDuration,
         });
+
+        if (
+          !isLockRefreshed &&
+          !heartbeat.stopRequested &&
+          getLockGeneration(resource) === generation
+        ) {
+          heartbeat.stopRequested = true;
+          logDebug(`Lost lock while refreshing heartbeat: ${resource}`, {
+            source: 'lock',
+            resource,
+            instanceId,
+          });
+        }
+      })().finally(() => {
+        if (heartbeat.stopRequested || getLockGeneration(resource) !== generation) {
+          if (lockHeartbeats.get(heartbeatKey) === heartbeat) {
+            lockHeartbeats.delete(heartbeatKey);
+          }
+          return;
+        }
+
+        scheduleRefresh();
+      });
     }, heartbeatInterval);
   };
 
@@ -255,12 +326,17 @@ export async function acquireLock(
   }: LockOptions = {}
 ): Promise<boolean> {
   const now = Date.now();
+  const generation = getLockGeneration(resource);
+
   if (!bypassCache && lockCache[resource] && now < lockCache[resource].expiresAt) {
     if (lockCache[resource].value && heartbeat) {
       startLockHeartbeat({
         resource,
         lockDuration,
         instanceId,
+        generation,
+        successfulLockCacheDuration,
+        failedLockCacheDuration,
       });
     }
     return lockCache[resource].value;
@@ -281,6 +357,10 @@ export async function acquireLock(
       instanceId,
     });
 
+    if (getLockGeneration(resource) !== generation) {
+      return false;
+    }
+
     lockCache[resource] = {
       value: isLockAcquired,
       expiresAt: now + (isLockAcquired ? successfulLockCacheDuration : failedLockCacheDuration),
@@ -292,6 +372,9 @@ export async function acquireLock(
           resource,
           lockDuration,
           instanceId,
+          generation,
+          successfulLockCacheDuration,
+          failedLockCacheDuration,
         });
       }
 
@@ -310,10 +393,12 @@ export async function acquireLock(
 
     return isLockAcquired;
   } catch {
-    lockCache[resource] = {
-      value: false,
-      expiresAt: now + failedLockCacheDuration,
-    };
+    if (getLockGeneration(resource) === generation) {
+      lockCache[resource] = {
+        value: false,
+        expiresAt: now + failedLockCacheDuration,
+      };
+    }
     logDebug(`Failed to acquire lock (already held): ${resource}`, {
       source: 'lock',
       resource,
@@ -384,7 +469,9 @@ export async function releaseLock(
     instanceId?: string;
   } = {}
 ): Promise<boolean> {
+  bumpLockGeneration(resource);
   stopLockHeartbeat(resource);
+  delete lockCache[resource];
 
   try {
     const result = await locksCollection.deleteOne({
