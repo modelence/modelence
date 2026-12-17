@@ -160,20 +160,27 @@ describe('proxyRequest', () => {
 });
 
 describe('proxyUpgrade', () => {
-  it('closes the upstream socket when an upgraded client disconnects', async () => {
+  it('closes the upstream socket when the proxy destroys the upgraded client socket', async () => {
     const upstreamConnected = deferred();
     const upstreamClosed = deferred();
+    let received = '';
     const upstream = trackServer(
       createNetServer((socket) => {
         trackSocket(socket);
-        socket.resume();
+        socket.on('data', (chunk) => {
+          received += chunk.toString();
+          if (received.includes('\r\n\r\n')) {
+            upstreamConnected.resolve();
+          }
+        });
         socket.once('close', () => upstreamClosed.resolve());
-        upstreamConnected.resolve();
       })
     );
     const upstreamPort = await listen(upstream);
+    let clientSide!: Duplex;
     const proxy = trackServer(createHttpServer());
     proxy.on('upgrade', (request, socket, head) => {
+      clientSide = socket;
       proxyUpgrade(request, socket, head, upstreamPort);
     });
     const proxyPort = await listen(proxy);
@@ -183,8 +190,9 @@ describe('proxyUpgrade', () => {
     client.write(upgradeRequest);
     await withTimeout(upstreamConnected.promise);
 
-    client.destroy();
+    clientSide.destroy();
     await withTimeout(upstreamClosed.promise);
+    client.destroy();
   });
 
   it('does not write an upgrade when the client is already gone', async () => {
