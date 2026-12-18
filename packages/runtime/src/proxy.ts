@@ -23,18 +23,22 @@ const HOP_BY_HOP_HEADERS = [
 
 type OutgoingHeaders = Record<string, string | string[] | undefined>;
 
-function withoutHopByHop(headers: IncomingHttpHeaders): OutgoingHeaders {
+function withoutHopByHop(
+  headers: IncomingHttpHeaders,
+  keep: readonly string[] = []
+): OutgoingHeaders {
   const result: OutgoingHeaders = {};
   for (const [name, value] of Object.entries(headers)) {
-    if (!HOP_BY_HOP_HEADERS.includes(name.toLowerCase())) {
+    const lowerCaseName = name.toLowerCase();
+    if (!HOP_BY_HOP_HEADERS.includes(lowerCaseName) || keep.includes(lowerCaseName)) {
       result[name] = value;
     }
   }
   return result;
 }
 
-function forwardedHeaders(request: IncomingMessage): OutgoingHeaders {
-  const headers = withoutHopByHop(request.headers);
+function forwardedHeaders(request: IncomingMessage, keep: readonly string[] = []): OutgoingHeaders {
+  const headers = withoutHopByHop(request.headers, keep);
   const clientAddress = request.socket.remoteAddress || '';
   headers['x-forwarded-for'] = headers['x-forwarded-for']
     ? headers['x-forwarded-for'] + ', ' + clientAddress
@@ -67,6 +71,14 @@ export function proxyRequest(
       agent,
     },
     (upstreamResponse) => {
+      upstreamResponse.on('error', (error: NodeJS.ErrnoException) => {
+        if (response.destroyed) {
+          // The browser left first; the error is only the aborted request.
+          return;
+        }
+        log('Proxy response error: ' + error.message);
+        response.destroy();
+      });
       if (fallbackFile && upstreamResponse.statusCode === 404) {
         upstreamResponse.resume();
         sendFile(response, fallbackFile);
@@ -114,9 +126,23 @@ export function proxyUpgrade(
   appPort: number
 ): void {
   const upstream = netConnect(appPort, '127.0.0.1', () => {
+    if (socket.destroyed) {
+      upstream.destroy();
+      return;
+    }
+    const headers = forwardedHeaders(request, ['connection', 'upgrade']);
     const lines = [`${request.method} ${request.url} HTTP/${request.httpVersion}`];
-    for (let index = 0; index < request.rawHeaders.length; index += 2) {
-      lines.push(request.rawHeaders[index] + ': ' + request.rawHeaders[index + 1]);
+    for (const [name, value] of Object.entries(headers)) {
+      if (value === undefined) {
+        continue;
+      }
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          lines.push(`${name}: ${item}`);
+        }
+      } else {
+        lines.push(`${name}: ${value}`);
+      }
     }
     upstream.write(lines.join('\r\n') + '\r\n\r\n');
     if (head && head.length > 0) {
@@ -126,4 +152,8 @@ export function proxyUpgrade(
   });
   upstream.on('error', () => socket.destroy());
   socket.on('error', () => upstream.destroy());
+  socket.once('end', () => upstream.destroy());
+  upstream.once('end', () => socket.destroy());
+  socket.once('close', () => upstream.destroy());
+  upstream.once('close', () => socket.destroy());
 }
