@@ -70,7 +70,10 @@ describe('migration/index', () => {
       { version: 2, description: 'second migration', handler: handlerTwo },
     ]);
 
-    expect(mockFetch).toHaveBeenCalledWith({ version: { $in: [1, 2] } });
+    expect(mockFetch).toHaveBeenCalledWith(
+      { $or: [{ version: { $in: [1, 2] } }, { status: 'failed' }] },
+      { projection: { version: 1, status: 1 } }
+    );
     expect(handlerOne).not.toHaveBeenCalled();
     expect(handlerTwo).toHaveBeenCalledTimes(1);
     expect(mockUpsertOne).toHaveBeenCalledWith(
@@ -88,6 +91,49 @@ describe('migration/index', () => {
       source: 'migrations',
     });
     expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
+  });
+
+  test('blocks a higher version on restart without retrying the failed migration', async () => {
+    mockFetch.mockResolvedValue([{ version: 1, status: 'failed' }]);
+    const first = vi.fn();
+    const second = vi.fn();
+
+    await runMigrations([
+      { version: 1, description: 'first', handler: first },
+      { version: 2, description: 'second', handler: second },
+    ]);
+
+    expect(first).not.toHaveBeenCalled();
+    expect(second).not.toHaveBeenCalled();
+    expect(mockUpsertOne).not.toHaveBeenCalled();
+    expect(mockLogError).toHaveBeenCalledWith('Migrations blocked by failed migration v1', {
+      source: 'migrations',
+    });
+    expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
+  });
+
+  test('runs lower pending versions before stopping at the earliest saved failure', async () => {
+    mockFetch.mockResolvedValue([
+      { version: 4, status: 'failed' },
+      { version: 2, status: 'failed' },
+    ]);
+    const first = vi.fn();
+    const third = vi.fn();
+
+    await runMigrations(
+      [
+        { version: 1, description: 'first', handler: first },
+        { version: 3, description: 'third', handler: third },
+      ],
+      { lockMode: 'skip' }
+    );
+
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(third).not.toHaveBeenCalled();
+    expect(mockLogError).toHaveBeenCalledWith('Migrations blocked by failed migration v2', {
+      source: 'migrations',
+    });
+    expect(mockReleaseLock).not.toHaveBeenCalled();
   });
 
   test('supports lockMode skip without lock acquire/release', async () => {
@@ -120,7 +166,7 @@ describe('migration/index', () => {
         }),
       }
     );
-    expect(mockLogInfo).toHaveBeenCalledWith('Migration v3 is failed: boom', {
+    expect(mockLogError).toHaveBeenCalledWith('Migration v3 is failed: boom', {
       source: 'migrations',
     });
   });
@@ -192,7 +238,7 @@ describe('migration/index', () => {
       { version: 1 },
       { $set: expect.objectContaining({ version: 1, status: 'failed', output: expected }) }
     );
-    expect(mockLogInfo).toHaveBeenCalledWith(`Migration v1 is failed: ${expected}`, {
+    expect(mockLogError).toHaveBeenCalledWith(`Migration v1 is failed: ${expected}`, {
       source: 'migrations',
     });
     expect(mockReleaseLock).toHaveBeenCalledWith('migrations');

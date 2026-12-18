@@ -108,13 +108,13 @@ await dbTodos.updateMany(
 
 ## Failure Behavior
 
-Failed migrations are recorded with `status: 'failed'`. Since version tracking
-is version-based, a failed version is still considered already seen on future
-starts — it will **not** be retried automatically on the next boot.
+When a migration fails, the runner records `status: 'failed'` and stops the
+current run. On restart, it skips the failed version without retrying it and
+stops before running any higher version. The log identifies the earliest
+failed version, even if its script is no longer in the array.
 
-If you need to rerun logic, prefer creating a new migration version. Edit a
-previous version's handler only if the migration has never run successfully in
-any environment.
+Resolve the failure before adding a higher version to correct it. See the
+manual cleanup instructions below.
 
 ### No Built-in Rollback
 
