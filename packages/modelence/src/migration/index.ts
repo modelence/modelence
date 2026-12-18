@@ -35,10 +35,19 @@ export async function runMigrations(
   try {
     const versions = migrations.map(({ version }) => version);
 
-    const existingVersions = await dbMigrations.fetch({
-      version: { $in: versions },
-    });
-    const existingVersionSet = new Set(existingVersions.map(({ version }) => version));
+    // A failed version still blocks later migrations if its script was removed.
+    const existingVersions = await dbMigrations.fetch(
+      { $or: [{ version: { $in: versions } }, { status: 'failed' }] },
+      { projection: { version: 1, status: 1 } }
+    );
+    const existingVersionSet = new Set<number>();
+    let firstFailedVersion = Infinity;
+    for (const { version, status } of existingVersions) {
+      existingVersionSet.add(version);
+      if (status === 'failed') {
+        firstFailedVersion = Math.min(firstFailedVersion, version);
+      }
+    }
     const pendingMigrations = migrations.filter(({ version }) => !existingVersionSet.has(version));
 
     if (pendingMigrations.length === 0) {
@@ -49,6 +58,12 @@ export async function runMigrations(
       source: 'migrations',
     });
     for (const { version, description, handler } of pendingMigrations) {
+      if (version > firstFailedVersion) {
+        logError(`Migrations blocked by failed migration v${firstFailedVersion}`, {
+          source: 'migrations',
+        });
+        break;
+      }
       logInfo(`Running migration v${version}: ${description}`, {
         source: 'migrations',
       });
@@ -78,25 +93,25 @@ export async function runMigrations(
           source: 'migrations',
         });
       } catch (e) {
-        if (e instanceof Error) {
-          await dbMigrations.upsertOne(
-            {
+        const message = e instanceof Error ? e.message : String(e);
+        await dbMigrations.upsertOne(
+          {
+            version,
+          },
+          {
+            $set: {
               version,
+              status: 'failed',
+              description,
+              output: message,
+              appliedAt: new Date(),
             },
-            {
-              $set: {
-                version,
-                status: 'failed',
-                description,
-                output: e.message || '',
-                appliedAt: new Date(),
-              },
-            }
-          );
-          logInfo(`Migration v${version} is failed: ${e.message}`, {
-            source: 'migrations',
-          });
-        }
+          }
+        );
+        logError(`Migration v${version} is failed: ${message}`, {
+          source: 'migrations',
+        });
+        break;
       }
     }
   } finally {
