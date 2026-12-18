@@ -53,7 +53,7 @@ describe('app/clientIp', () => {
 
       configureTrustedProxies(app);
 
-      expect(app.set).toHaveBeenCalledWith('trust proxy', true);
+      expect(app.set).toHaveBeenCalledWith('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
       expect(warnSpy).not.toHaveBeenCalled();
     });
 
@@ -65,7 +65,7 @@ describe('app/clientIp', () => {
 
       configureTrustedProxies(app);
 
-      expect(app.set).toHaveBeenCalledWith('trust proxy', true);
+      expect(app.set).toHaveBeenCalledWith('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
       expect(warnSpy).not.toHaveBeenCalled();
     });
 
@@ -76,7 +76,7 @@ describe('app/clientIp', () => {
 
       configureTrustedProxies(app);
 
-      expect(app.set).toHaveBeenCalledWith('trust proxy', true);
+      expect(app.set).toHaveBeenCalledWith('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
       expect(warnSpy).not.toHaveBeenCalled();
     });
 
@@ -99,7 +99,7 @@ describe('app/clientIp', () => {
 
       configureTrustedProxies(app);
 
-      expect(app.set).toHaveBeenCalledWith('trust proxy', true);
+      expect(app.set).toHaveBeenCalledWith('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
       expect(warnSpy).toHaveBeenCalledTimes(1);
       const warning = warnSpy.mock.calls[0][0] as string;
       expect(warning).toContain('clientIpHeader');
@@ -305,6 +305,32 @@ describe('app/clientIp', () => {
 
       expect(isTrustedProxyPeer(req)).toBe(false);
       expect(getClientIp(req)).toBe('198.51.100.42');
+    });
+
+    test('trusts private-network proxies by default and ignores forwarding headers from public callers', () => {
+      setSecurityConfig({
+        trustedProxies: undefined,
+        clientIpHeader: 'cf-connecting-ip',
+      });
+
+      const resolveIp = createClientIpResolver();
+
+      const publicCaller = {
+        headers: {
+          'x-forwarded-for': '203.0.113.50',
+          'cf-connecting-ip': '203.0.113.99',
+        },
+        socket: { remoteAddress: '198.51.100.42' },
+      } as unknown as IncomingMessage;
+      expect(resolveIp(publicCaller)).toBe('198.51.100.42');
+
+      const privateProxy = {
+        headers: {
+          'x-forwarded-for': '203.0.113.50, 198.51.100.7, 10.0.0.2',
+        },
+        socket: { remoteAddress: '127.0.0.1' },
+      } as unknown as IncomingMessage;
+      expect(resolveIp(privateProxy)).toBe('198.51.100.7');
     });
   });
 });
