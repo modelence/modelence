@@ -633,6 +633,39 @@ describe('auth/magicLink', () => {
       );
     });
 
+    test('throws ValidationError and clears cookie when user is already authenticated', async () => {
+      const { context, clearCookie } = createLoginContext({ cookieToken: 'attacker-token' });
+      context.user = {
+        id: '507f1f77bcf86cd799439099',
+        handle: 'existinguser',
+        roles: [],
+        hasRole: () => false,
+        requireRole: () => {},
+      };
+
+      let thrown: unknown;
+      try {
+        await handleLoginWithMagicLink({}, context);
+      } catch (err) {
+        thrown = err;
+      }
+
+      expect(thrown).toBeInstanceOf(Error);
+      expect((thrown as Error).name).toBe('ValidationError');
+      expect((thrown as Error).message).toBe('User is already authenticated');
+      expect((thrown as { code?: string }).code).toBe('ALREADY_AUTHENTICATED');
+      expect(clearCookie).toHaveBeenCalledWith('magicLinkToken', {
+        httpOnly: true,
+        secure: false,
+        sameSite: 'lax',
+        path: '/api/_internal/',
+      });
+      expect(mockTokensFindOne).not.toHaveBeenCalled();
+      expect(mockTokensFindOneAndDelete).not.toHaveBeenCalled();
+      expect(mockStartUserSession).not.toHaveBeenCalled();
+      expect(mockSetAuthTokenCookie).not.toHaveBeenCalled();
+    });
+
     test('throws when magic link auth is not enabled', async () => {
       mockGetAuthConfig.mockReturnValue({});
       const { context } = createLoginContext({ cookieToken: 'token' });
@@ -1693,6 +1726,34 @@ describe('auth/magicLink', () => {
 
     beforeEach(() => {
       mockValidateEmail.mockReturnValue(email);
+    });
+
+    test('throws ValidationError and skips rate limiting when user is already authenticated', async () => {
+      const { context } = codeContext();
+      context.user = {
+        id: '507f1f77bcf86cd799439099',
+        handle: 'existinguser',
+        roles: [],
+        hasRole: () => false,
+        requireRole: () => {},
+      };
+
+      let thrown: unknown;
+      try {
+        await handleLoginWithOneTimeCode({ email, code: CODE }, context);
+      } catch (err) {
+        thrown = err;
+      }
+
+      expect(thrown).toBeInstanceOf(Error);
+      expect((thrown as Error).name).toBe('ValidationError');
+      expect((thrown as Error).message).toBe('User is already authenticated');
+      expect((thrown as { code?: string }).code).toBe('ALREADY_AUTHENTICATED');
+      expect(mockConsumeRateLimit).not.toHaveBeenCalled();
+      expect(mockTokensFindOne).not.toHaveBeenCalled();
+      expect(mockTokensUpdateMany).not.toHaveBeenCalled();
+      expect(mockTokensFindOneAndDelete).not.toHaveBeenCalled();
+      expect(mockStartUserSession).not.toHaveBeenCalled();
     });
 
     test('throws when magic link auth is not enabled', async () => {

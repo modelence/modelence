@@ -27,6 +27,7 @@ import {
   fireAuthHook,
 } from './utils';
 import { Session, User } from './types';
+import { ValidationError } from '../error';
 
 // Short-lived httpOnly cookie carrying the magic link token from the landing
 // route to the `loginWithMagicLink` mutation, so it never appears on a
@@ -575,10 +576,22 @@ async function upsertMagicLinkUser(
  * sign-in/sign-up, like OAuth).
  */
 export async function handleLoginWithMagicLink(args: Args, context: Context) {
-  const { session, connectionInfo, res, req } = context;
+  const { user, session, connectionInfo, res, req } = context;
 
   if (!session) {
     throw new Error('Session is not initialized');
+  }
+
+  const clearCookie = () => {
+    // `res` is null for in-process invocations (no response to mutate).
+    // Clear with the same flags used to set it; browsers ignore a clear whose
+    // attributes don't match, which would leave the httpOnly cookie behind.
+    res?.clearCookie(MAGIC_LINK_COOKIE, MAGIC_LINK_COOKIE_OPTIONS);
+  };
+
+  if (user) {
+    clearCookie();
+    throw new ValidationError('User is already authenticated', 'ALREADY_AUTHENTICATED');
   }
 
   if (!isMagicLinkEnabled()) {
@@ -588,13 +601,6 @@ export async function handleLoginWithMagicLink(args: Args, context: Context) {
   // The token travels only in the httpOnly cookie set by the landing route —
   // there is deliberately no args fallback (new API, no legacy clients).
   const token = z.string().parse(req?.cookies?.[MAGIC_LINK_COOKIE]);
-
-  const clearCookie = () => {
-    // `res` is null for in-process invocations (no response to mutate).
-    // Clear with the same flags used to set it; browsers ignore a clear whose
-    // attributes don't match, which would leave the httpOnly cookie behind.
-    res?.clearCookie(MAGIC_LINK_COOKIE, MAGIC_LINK_COOKIE_OPTIONS);
-  };
 
   // Look up WITHOUT consuming: if a later step fails transiently, the link
   // stays valid so the user can retry it.
@@ -631,10 +637,14 @@ export async function handleLoginWithMagicLink(args: Args, context: Context) {
  * than the one signing in.
  */
 export async function handleLoginWithOneTimeCode(args: Args, context: Context) {
-  const { session, connectionInfo, res } = context;
+  const { user, session, connectionInfo, res } = context;
 
   if (!session) {
     throw new Error('Session is not initialized');
+  }
+
+  if (user) {
+    throw new ValidationError('User is already authenticated', 'ALREADY_AUTHENTICATED');
   }
 
   if (!isMagicLinkEnabled()) {
