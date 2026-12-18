@@ -402,6 +402,49 @@ describe('data/store', () => {
     expect(collectionMock.createIndexes).not.toHaveBeenCalled();
   });
 
+  test('createIndexes ignores background option differences when reconciling existing indexes', async () => {
+    const store = createStore({
+      indexes: [
+        // MongoDB 4.2+ omits `background` from listIndexes() metadata even when declared.
+        { key: { alias: 1 }, unique: true, background: true },
+        { key: { b: 1 }, background: false },
+        // Legacy metadata carrying `background: true` also matches when code omits it.
+        { key: { c: 1 } },
+      ],
+    });
+    const collectionMock = createListingMock([
+      { name: '_modelence_alias_1', key: { alias: 1 }, unique: true },
+      { name: '_modelence_b_1', key: { b: 1 } },
+      { name: '_modelence_c_1', key: { c: 1 }, background: true },
+    ]);
+    (store as unknown as { collection: typeof collectionMock }).collection = collectionMock;
+
+    await store.createIndexes();
+
+    expect(collectionMock.dropIndex).not.toHaveBeenCalled();
+    expect(collectionMock.createIndexes).not.toHaveBeenCalled();
+  });
+
+  test('createIndexes still passes background option when creating a new index', async () => {
+    const store = createStore({
+      indexes: [{ key: { alias: 1 }, unique: true, background: true }],
+    });
+    const collectionMock = createListingMock([]);
+    (store as unknown as { collection: typeof collectionMock }).collection = collectionMock;
+
+    await store.createIndexes();
+
+    expect(collectionMock.dropIndex).not.toHaveBeenCalled();
+    expect(collectionMock.createIndexes).toHaveBeenCalledWith([
+      expect.objectContaining({
+        key: { alias: 1 },
+        name: '_modelence_alias_1',
+        unique: true,
+        background: true,
+      }),
+    ]);
+  });
+
   test('createIndexes rebuilds an index when unique, sparse, or a non-simple collation is added', async () => {
     const scenarios: Array<{ existing: Record<string, unknown>; desired: IndexDescription }> = [
       {
