@@ -125,7 +125,7 @@ startApp({
 
 `clientIpHeader` is only read when the connecting peer matches `trustedProxies`,
 so it must be configured alongside them with Cloudflare's
-[published IP ranges](https://www.cloudflare.com/ips/). Two caveats:
+[published IP ranges](https://www.cloudflare.com/ips/). Three caveats:
 
 - Without `trustedProxies` or `MODELENCE_TRUSTED_PROXIES`, only private-network
   proxies (`loopback`, `linklocal`, `uniquelocal`) are trusted by default, so
@@ -133,6 +133,11 @@ so it must be configured alongside them with Cloudflare's
   private-network peers could still set the header. Always pair `clientIpHeader`
   with an explicit trusted proxy list. Modelence logs a warning at startup when
   `clientIpHeader` is set without `trustedProxies` or `MODELENCE_TRUSTED_PROXIES`.
+- `trustedProxies` also controls whether `X-Forwarded-Proto` and `X-Forwarded-Host`
+  are trusted (not only client IP rate limiting): behind Cloudflare or another
+  TLS-terminating public-IP load balancer without `trustedProxies`, both headers
+  are ignored and `getRequestBaseUrl` builds `http://` URLs with the origin's
+  host, breaking OAuth callback URLs and magic links.
 - If the trusted list does not cover the full Cloudflare edge, requests through
   uncovered addresses fall back to the peer address, collapsing many clients
   onto a single rate-limit key.
