@@ -124,43 +124,125 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
   });
 
   // Await so shell errors surface before the caller starts piping.
-  await shellReady;
+  try {
+    await shellReady;
+  } catch (error) {
+    queryClient.clear();
+    throw error;
+  }
 
   let queryStateJson: string | null = null;
 
   const pipe = (destination: Writable): Promise<void> => {
     return new Promise((resolve, reject) => {
       if (!streamRef) {
+        queryClient.clear();
         reject(new Error('SSR stream was not initialized'));
         return;
       }
+
+      const stream = streamRef;
+
+      if (destination.destroyed || destination.writableEnded) {
+        const error = new Error('SSR response stream closed before piping started');
+        try {
+          stream.abort(error);
+        } finally {
+          queryClient.clear();
+          reject(error);
+        }
+        return;
+      }
+
+      let settled = false;
+      // Track actual 'close' delivery rather than `destination.closed`, which Node
+      // can flip to true before queued nextTick 'error' events are emitted.
+      let destinationClosed = false;
+
+      const cleanupListeners = () => {
+        destination.off('close', onDestinationClose);
+        destination.off('error', onDestinationError);
+      };
+
+      const cleanupErrorAfterClose = () => {
+        if (destinationClosed) {
+          destination.off('error', onDestinationError);
+          return;
+        }
+        destination.once('close', () => {
+          destinationClosed = true;
+          destination.off('error', onDestinationError);
+        });
+      };
+
+      const abortAndFail = (error: unknown) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        destination.off('close', onDestinationClose);
+        cleanupErrorAfterClose();
+        passthrough.destroy();
+        try {
+          stream.abort(error);
+        } finally {
+          queryClient.clear();
+          reject(error);
+        }
+      };
 
       // react-dom calls `destination.end()` when done. The caller still needs
       // to write the epilogue + query state, so wrap with a passthrough whose
       // `final()` resolves the pipe promise without closing the response.
       const passthrough = new Writable({
         write(chunk, _encoding, callback) {
+          if (settled) {
+            callback();
+            return;
+          }
           destination.write(chunk, (err) => callback(err ?? undefined));
         },
         final(callback) {
+          if (settled) {
+            callback();
+            return;
+          }
           try {
             const dehydratedState: DehydratedState = dehydrate(queryClient);
             queryStateJson = JSON.stringify(dehydratedState);
+          } catch (err) {
+            callback(err instanceof Error ? err : new Error(String(err)));
+            return;
           } finally {
             queryClient.clear();
           }
+          settled = true;
+          cleanupListeners();
           callback();
           resolve();
         },
       });
 
-      passthrough.on('error', (err) => {
-        destination.destroy(err);
-        reject(err);
-      });
-      destination.on('error', reject);
+      const onDestinationClose = () => {
+        destinationClosed = true;
+        abortAndFail(new Error('SSR response stream closed before streaming completed'));
+      };
 
-      streamRef.pipe(passthrough);
+      const onDestinationError = (err: Error) => {
+        abortAndFail(err);
+      };
+
+      passthrough.on('error', (err) => {
+        if (settled) {
+          return;
+        }
+        abortAndFail(err);
+        destination.destroy();
+      });
+      destination.on('close', onDestinationClose);
+      destination.on('error', onDestinationError);
+
+      stream.pipe(passthrough);
     });
   };
 
