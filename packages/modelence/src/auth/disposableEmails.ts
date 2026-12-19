@@ -43,11 +43,13 @@ export const updateDisposableEmailListCron = {
       const batch = domains.slice(i, i + batchSize);
 
       try {
-        await dbDisposableEmailDomains.insertMany(
+        // Unordered, so a domain stored by an earlier run doesn't stop the rest of its batch.
+        await dbDisposableEmailDomains.rawCollection().insertMany(
           batch.map((domain) => ({
             domain,
             addedAt: now,
-          }))
+          })),
+          { ordered: false }
         );
       } catch (error: unknown) {
         // MongoDB throws BulkWriteError when some documents are duplicates
