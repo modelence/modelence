@@ -1,6 +1,7 @@
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Writable } from 'node:stream';
 import React from 'react';
+import { QueryClient } from '@tanstack/react-query';
 import type { Context } from '../methods/types';
 import type { SessionInitPayload } from '../client/session';
 
@@ -59,6 +60,28 @@ function collectInto(): { dest: Writable; buffer: () => string; ended: () => boo
   };
 }
 
+function renderSuspendedStream(onError: (error: unknown) => void) {
+  const never = new Promise<never>(() => {});
+
+  function Suspended(): React.ReactNode {
+    throw never;
+  }
+
+  return renderSsrTreeStream({
+    callContext: makeCallContext(),
+    loadingElement: null,
+    routesElement: (
+      <div>
+        shell
+        <React.Suspense fallback={<div>fallback</div>}>
+          <Suspended />
+        </React.Suspense>
+      </div>
+    ),
+    onError,
+  });
+}
+
 describe('renderSsrTreeStream', () => {
   beforeEach(() => {
     mockCallInProcessMethod.mockReset();
@@ -67,6 +90,10 @@ describe('renderSsrTreeStream', () => {
       user: { id: 'user-1', email: 'a@b.c' },
       configs: {},
     } as SessionInitPayload);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   test('streams full HTML when caller writes prelude + epilogue around pipe()', async () => {
@@ -152,5 +179,112 @@ describe('renderSsrTreeStream', () => {
     const { dest } = collectInto();
     await handle.pipe(dest);
     expect(onShellReady).toHaveBeenCalledTimes(1);
+  });
+
+  test('aborts React stream and clears QueryClient when destination closes early during Suspense', async () => {
+    const clearSpy = vi.spyOn(QueryClient.prototype, 'clear');
+    const onError = vi.fn<(error: unknown) => void>();
+    const handle = await renderSuspendedStream(onError);
+
+    const { dest } = collectInto();
+    const pipePromise = handle.pipe(dest);
+
+    dest.destroy();
+
+    await expect(pipePromise).rejects.toThrow(/closed before streaming completed/);
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalled();
+    expect(() => handle.getQueryState()).toThrow(/before stream finished/);
+    expect(dest.listenerCount('close')).toBe(0);
+    expect(dest.listenerCount('error')).toBe(0);
+  });
+
+  test('aborts React stream and clears QueryClient when destination emits error mid-stream', async () => {
+    const clearSpy = vi.spyOn(QueryClient.prototype, 'clear');
+    const onError = vi.fn<(error: unknown) => void>();
+    const handle = await renderSuspendedStream(onError);
+
+    const { dest } = collectInto();
+    const pipePromise = handle.pipe(dest);
+
+    dest.destroy(new Error('socket reset'));
+
+    await expect(pipePromise).rejects.toThrow('socket reset');
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalled();
+    expect(dest.listenerCount('close')).toBe(0);
+    expect(dest.listenerCount('error')).toBe(0);
+  });
+
+  test('aborts React stream and clears QueryClient when destination is already destroyed before pipe()', async () => {
+    const clearSpy = vi.spyOn(QueryClient.prototype, 'clear');
+    const onError = vi.fn<(error: unknown) => void>();
+    const handle = await renderSuspendedStream(onError);
+
+    const { dest } = collectInto();
+    dest.destroy();
+
+    await expect(handle.pipe(dest)).rejects.toThrow(/closed before piping started/);
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalled();
+  });
+
+  test('aborts React stream, destroys destination, and clears QueryClient when write fails', async () => {
+    const clearSpy = vi.spyOn(QueryClient.prototype, 'clear');
+    const onError = vi.fn<(error: unknown) => void>();
+    const handle = await renderSuspendedStream(onError);
+
+    const failingDest = new Writable({
+      write(_chunk, _encoding, callback) {
+        callback(new Error('write failed'));
+      },
+    });
+
+    const pipePromise = handle.pipe(failingDest);
+    const closed = new Promise<void>((resolve) => failingDest.once('close', () => resolve()));
+
+    await expect(pipePromise).rejects.toThrow('write failed');
+    await closed;
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalled();
+    expect(failingDest.destroyed).toBe(true);
+    expect(failingDest.listenerCount('close')).toBe(0);
+    expect(failingDest.listenerCount('error')).toBe(0);
+  });
+
+  test('clears QueryClient when shell rendering fails', async () => {
+    const clearSpy = vi.spyOn(QueryClient.prototype, 'clear');
+    const onError = vi.fn<(error: unknown) => void>();
+
+    function BadShell(): React.ReactNode {
+      throw new Error('shell boom');
+    }
+
+    await expect(
+      renderSsrTreeStream({
+        callContext: makeCallContext(),
+        loadingElement: null,
+        routesElement: <BadShell />,
+        onError,
+      })
+    ).rejects.toThrow('shell boom');
+
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('removes destination close and error listeners after normal pipe() completion', async () => {
+    const clearSpy = vi.spyOn(QueryClient.prototype, 'clear');
+    const handle = await renderSsrTreeStream({
+      callContext: makeCallContext(),
+      loadingElement: null,
+      routesElement: <div>done</div>,
+    });
+
+    const { dest } = collectInto();
+    await handle.pipe(dest);
+
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(dest.listenerCount('close')).toBe(0);
+    expect(dest.listenerCount('error')).toBe(0);
   });
 });
