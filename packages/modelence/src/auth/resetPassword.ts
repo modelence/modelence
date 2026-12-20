@@ -241,9 +241,12 @@ export async function handleResetPassword(args: Args, context: Context) {
     throw new Error('Reset token has expired');
   }
 
-  // Find the user
-  const userDoc = await usersCollection.findOne({ _id: resetTokenDoc.userId });
-  if (!userDoc) {
+  // Find the active user
+  const userDoc = await usersCollection.findOne({
+    _id: resetTokenDoc.userId,
+    status: { $nin: ['deleted', 'disabled'] },
+  });
+  if (!userDoc || userDoc.status === 'disabled' || userDoc.status === 'deleted') {
     throw new Error('User not found');
   }
 
@@ -289,11 +292,15 @@ export async function handleResetPassword(args: Args, context: Context) {
     await claimUnverifiedEmail(userDoc._id, resetTokenDoc.email);
   }
 
-  // Update user's password
-  await usersCollection.updateOne(
-    { _id: userDoc._id },
+  // Update user's password only while the account remains active.
+  const updateResult = await usersCollection.updateOne(
+    { _id: userDoc._id, status: { $nin: ['deleted', 'disabled'] } },
     { $set: { 'authMethods.password.hash': hash } }
   );
+  if (updateResult && updateResult.matchedCount === 0) {
+    clearCookie();
+    throw new Error('User not found');
+  }
 
   // Invalidate all existing sessions for this user so that other browsers/devices
   // are forced to re-authenticate with the new password

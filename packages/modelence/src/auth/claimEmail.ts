@@ -29,7 +29,11 @@ export async function claimUnverifiedEmail(userId: ObjectId, email: string) {
   // `$elemMatch` binds both conditions, and the positional `$`, to the one
   // element carrying `email` (see verifyEmailToken).
   const claimedDoc = await usersCollection.findOneAndUpdate(
-    { _id: userId, emails: { $elemMatch: { address: email, verified: { $ne: true } } } },
+    {
+      _id: userId,
+      status: { $nin: ['deleted', 'disabled'] },
+      emails: { $elemMatch: { address: email, verified: { $ne: true } } },
+    },
     { $set: { 'emails.$.verified': true, authMethods: {} } },
     { collation: USER_COLLATION, returnDocument: 'after' }
   );
