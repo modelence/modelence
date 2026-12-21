@@ -76,8 +76,8 @@ function parseUser(user: unknown): User | null {
 
 export type SessionInitPayload = {
   configs: Configs;
-  session: object & { authToken: string };
-  user: object;
+  session: (object & { authToken: string }) | null;
+  user: object | null;
   /*
     Present (true) only when a development server has no backend at all —
     neither a Modelence Cloud connection nor a local database. AppProvider
@@ -105,14 +105,14 @@ export function hydrateSession(payload: SessionInitPayload) {
   setupRequired = Boolean(payload.setupRequired);
   _setConfig(payload.configs);
 
-  // localStorage token + anonymous SSR payload = server couldn't read the
-  // token (no cookie yet). Preserve the localStorage token and defer to
-  // `reconcileSession()`; overwriting here would log the user out permanently.
+  // An anonymous SSR session can be reconciled with a localStorage token
+  // when the server hasn't seen the token (no cookie yet). A null session
+  // means the server has no database and can't reconcile a stored token.
   const existingLocalSession = getLocalStorageSession() as { authToken?: string } | null;
   const existingToken = existingLocalSession?.authToken;
-  const ssrSession = payload.session as { authToken?: string };
+  const ssrSession = payload.session;
 
-  if (existingToken && !payload.user && existingToken !== ssrSession.authToken) {
+  if (ssrSession && existingToken && !payload.user && existingToken !== ssrSession.authToken) {
     pendingReconciliation = true;
     // First render must match the server (anonymous); reconcile swaps later.
     useSessionStore.getState().setUser(parseUser(payload.user));
@@ -152,7 +152,7 @@ function applySessionPayload(payload: SessionInitPayload) {
 
   const config = getClientConfig();
   if (config) {
-    config.setAuthToken(session.authToken);
+    config.setAuthToken(session?.authToken ?? null);
   } else {
     setLocalStorageSession(session);
   }
