@@ -1,7 +1,8 @@
 import React from 'react';
 import { renderToPipeableStream, type PipeableStream } from 'react-dom/server';
 import { Writable } from 'node:stream';
-import { QueryClient, dehydrate, type DehydratedState } from '@tanstack/react-query';
+import { QueryClient, dehydrate } from '@tanstack/react-query';
+import { serializeQueryState } from './queryState';
 import { AppProvider } from '../client/AppProvider';
 import { ModelenceQueryProvider } from '../client/queryProvider';
 import { getSsrContext, runWithSsrContext } from './context';
@@ -144,8 +145,7 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
         },
         final(callback) {
           try {
-            const dehydratedState: DehydratedState = dehydrate(queryClient);
-            queryStateJson = JSON.stringify(dehydratedState);
+            queryStateJson = serializeQueryState(dehydrate(queryClient));
           } finally {
             queryClient.clear();
           }
