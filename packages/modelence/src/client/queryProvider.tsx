@@ -7,6 +7,7 @@ import {
   HydrationBoundary,
   type DehydratedState,
 } from '@tanstack/react-query';
+import { parseQueryState } from '../ssr/queryState';
 import { connectModelenceQueryClient } from './query';
 
 const SSR_QUERY_STATE_SCRIPT_ID = '__MODELENCE_QUERY_STATE__';
@@ -22,7 +23,7 @@ function readDehydratedState(): DehydratedState | undefined {
   }
 
   try {
-    return JSON.parse(node.textContent) as DehydratedState;
+    return parseQueryState(node.textContent);
   } catch (e) {
     console.error('Modelence: failed to parse SSR query state', e);
     return undefined;

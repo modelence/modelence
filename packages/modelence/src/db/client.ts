@@ -4,9 +4,11 @@ import packageJson from '../../package.json';
 import { logError } from '../telemetry';
 
 let client: MongoClient | null = null;
+let connectPromise: Promise<MongoClient> | null = null;
 
 export async function connect() {
   if (client) return client;
+  if (connectPromise) return connectPromise;
 
   const mongodbUri = getMongodbUri();
   if (!mongodbUri) {
@@ -15,7 +17,7 @@ export async function connect() {
 
   const maxPoolSize = systemModule.getConfig('mongodbPoolSize');
 
-  client = new MongoClient(mongodbUri, {
+  const newClient = new MongoClient(mongodbUri, {
     driverInfo: {
       name: 'Modelence',
       version: packageJson.version,
@@ -24,18 +26,25 @@ export async function connect() {
     maxPoolSize,
   });
 
-  try {
-    // Connect the client to the server
-    await client.connect();
-    // Send a ping to confirm a successful connection
-    await client.db('admin').command({ ping: 1 });
-    console.log('Pinged your deployment. You successfully connected to MongoDB!');
-    return client;
-  } catch (err) {
-    logError('Error connecting to MongoDB:', { error: err });
-    client = null;
-    throw err;
-  }
+  connectPromise = (async () => {
+    try {
+      // Connect the client to the server
+      await newClient.connect();
+      // Send a ping to confirm a successful connection
+      await newClient.db('admin').command({ ping: 1 });
+      console.log('Pinged your deployment. You successfully connected to MongoDB!');
+      client = newClient;
+      return newClient;
+    } catch (err) {
+      logError('Error connecting to MongoDB:', { error: err });
+      await newClient.close().catch(() => {});
+      throw err;
+    } finally {
+      connectPromise = null;
+    }
+  })();
+
+  return connectPromise;
 }
 
 export function getMongodbUri() {

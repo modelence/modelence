@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { MongoClient } from 'mongodb';
 
 const mockConnect = vi.fn<() => Promise<void>>();
+const mockClose = vi.fn<() => Promise<void>>();
 const mockCommand = vi.fn<(command: unknown) => Promise<unknown>>();
 const mockDb = vi.fn<(dbName: string) => { command: typeof mockCommand }>(() => ({
   command: mockCommand,
@@ -11,6 +12,7 @@ const mockGetConfig = vi.fn<(key: string) => unknown>();
 // Mock MongoClient constructor
 const MockMongoClient = vi.fn((uri: string, options?: unknown) => ({
   connect: mockConnect,
+  close: mockClose,
   db: mockDb,
   uri,
   options,
@@ -33,6 +35,7 @@ describe('db/client', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockClose.mockResolvedValue(undefined);
     // Reset the client state between tests by reimporting
     vi.resetModules();
     console.log = vi.fn();
@@ -182,16 +185,78 @@ describe('db/client', () => {
     });
 
     test('handles ping failure after connection', async () => {
-      const { connect } = await import('./client');
+      const { connect, getClient } = await import('./client');
       mockGetConfig.mockReturnValue('mongodb://localhost:27017');
       mockConnect.mockResolvedValue(undefined);
       const pingError = new Error('Ping failed');
       mockCommand.mockRejectedValue(pingError);
 
       await expect(connect()).rejects.toThrow('Ping failed');
+      expect(mockClose).toHaveBeenCalledTimes(1);
+      expect(getClient()).toBeNull();
       expect(console.error).toHaveBeenCalledWith('Error connecting to MongoDB:', {
         error: pingError,
       });
+    });
+
+    test('deduplicates concurrent connect() calls and keeps getClient() null until connected', async () => {
+      const { connect, getClient } = await import('./client');
+      mockGetConfig.mockReturnValue('mongodb://localhost:27017');
+      let resolveConnect!: () => void;
+      mockConnect.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveConnect = resolve;
+          })
+      );
+      mockCommand.mockResolvedValue({ ok: 1 });
+
+      let resolved1 = false;
+      let resolved2 = false;
+      const p1 = connect().then((c) => {
+        resolved1 = true;
+        return c;
+      });
+      const p2 = connect().then((c) => {
+        resolved2 = true;
+        return c;
+      });
+
+      await Promise.resolve();
+
+      expect(MockMongoClient).toHaveBeenCalledTimes(1);
+      expect(mockConnect).toHaveBeenCalledTimes(1);
+      expect(resolved1).toBe(false);
+      expect(resolved2).toBe(false);
+      expect(getClient()).toBeNull();
+
+      resolveConnect();
+      const [c1, c2] = await Promise.all([p1, p2]);
+
+      expect(c1).toBe(c2);
+      expect(getClient()).toBe(c1);
+      expect(mockClose).not.toHaveBeenCalled();
+    });
+
+    test('allows retrying after concurrent connect() fails and still closes leaked client', async () => {
+      const { connect, getClient } = await import('./client');
+      mockGetConfig.mockReturnValue('mongodb://localhost:27017');
+      mockConnect.mockResolvedValue(undefined);
+      mockCommand.mockRejectedValueOnce(new Error('Ping failed')).mockResolvedValueOnce({ ok: 1 });
+      mockClose.mockRejectedValueOnce(new Error('Close failed')).mockResolvedValue(undefined);
+
+      const p1 = connect();
+      const p2 = connect();
+
+      await expect(p1).rejects.toThrow('Ping failed');
+      await expect(p2).rejects.toThrow('Ping failed');
+      expect(mockClose).toHaveBeenCalledTimes(1);
+      expect(getClient()).toBeNull();
+
+      const retried = await connect();
+      expect(retried).toBeDefined();
+      expect(MockMongoClient).toHaveBeenCalledTimes(2);
+      expect(getClient()).toBe(retried);
     });
 
     test('connects to admin database for ping command', async () => {
