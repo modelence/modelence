@@ -60,7 +60,7 @@ On application startup, Modelence will:
 
 1. Acquire a distributed `migrations` lock. If another instance already owns it, this instance skips running migrations.
 2. Read existing migration versions from the `_modelenceMigrations` collection.
-3. Run only pending migration versions from your `migrations` array.
+3. Run only pending migration versions from your `migrations` array, skipping any version higher than an unresolved failed migration.
 4. Write a record to `_modelenceMigrations` with:
    - `version`
    - `status` (`completed` or `failed`)
@@ -110,10 +110,13 @@ await dbTodos.updateMany(
 
 When a migration fails, the runner records `status: 'failed'` and stops the
 current run. On restart, it skips the failed version without retrying it and
-stops before running any higher version. The log identifies the earliest
-failed version, even if its script is no longer in the array.
+blocks any pending version higher than an unresolved failed migration (a failed
+version with no higher `completed` record). The log identifies the earliest
+unresolved failed version, even if its script is no longer in the array.
 
-Resolve the failure before adding a higher version to correct it. See the
+A new higher version cannot replace a failed one. Fix the handler (or undo its
+partial writes), then delete the failed record from `_modelenceMigrations` so it
+reruns, or set its status to `completed` if you resolved it by hand. See the
 manual cleanup instructions below.
 
 ### No Built-in Rollback

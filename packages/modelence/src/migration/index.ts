@@ -35,16 +35,35 @@ export async function runMigrations(
   try {
     const versions = migrations.map(({ version }) => version);
 
-    // A failed version still blocks later migrations if its script was removed.
+    // A failed version still blocks later migrations if its script was removed,
+    // unless a higher version has already completed (superseding the old failure).
     const existingVersions = await dbMigrations.fetch(
       { $or: [{ version: { $in: versions } }, { status: 'failed' }] },
       { projection: { version: 1, status: 1 } }
     );
     const existingVersionSet = new Set<number>();
-    let firstFailedVersion = Infinity;
+    const failedVersions: number[] = [];
+    let highestCompletedVersion = -Infinity;
     for (const { version, status } of existingVersions) {
       existingVersionSet.add(version);
       if (status === 'failed') {
+        failedVersions.push(version);
+      } else if (status === 'completed') {
+        highestCompletedVersion = Math.max(highestCompletedVersion, version);
+      }
+    }
+    if (failedVersions.length > 0) {
+      const latestCompleted = await dbMigrations.fetch(
+        { status: 'completed' },
+        { sort: { version: -1 }, limit: 1, projection: { version: 1 } }
+      );
+      if (latestCompleted.length > 0) {
+        highestCompletedVersion = Math.max(highestCompletedVersion, latestCompleted[0].version);
+      }
+    }
+    let firstFailedVersion = Infinity;
+    for (const version of failedVersions) {
+      if (version > highestCompletedVersion) {
         firstFailedVersion = Math.min(firstFailedVersion, version);
       }
     }
@@ -57,12 +76,19 @@ export async function runMigrations(
     logInfo(`Running migrations (${pendingMigrations.length})...`, {
       source: 'migrations',
     });
+    let loggedBlockedByFailed = false;
     for (const { version, description, handler } of pendingMigrations) {
       if (version > firstFailedVersion) {
-        logError(`Migrations blocked by failed migration v${firstFailedVersion}`, {
-          source: 'migrations',
-        });
-        break;
+        if (!loggedBlockedByFailed) {
+          logError(
+            `Migrations blocked by failed migration v${firstFailedVersion}; delete or update its _modelenceMigrations record to continue`,
+            {
+              source: 'migrations',
+            }
+          );
+          loggedBlockedByFailed = true;
+        }
+        continue;
       }
       logInfo(`Running migration v${version}: ${description}`, {
         source: 'migrations',
