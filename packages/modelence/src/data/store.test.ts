@@ -405,10 +405,10 @@ describe('data/store', () => {
   test('createIndexes ignores background option differences when reconciling existing indexes', async () => {
     const store = createStore({
       indexes: [
-        // MongoDB 4.2+ omits `background` from listIndexes() metadata even when declared.
+        // Adding `background` in code matches existing indexes that omitted it.
         { key: { alias: 1 }, unique: true, background: true },
         { key: { b: 1 }, background: false },
-        // Legacy metadata carrying `background: true` also matches when code omits it.
+        // Removing `background` in code also matches existing metadata carrying `background: true`.
         { key: { c: 1 } },
       ],
     });

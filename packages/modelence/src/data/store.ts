@@ -141,8 +141,8 @@ type FetchOptions<T> = {
 export type IndexCreationMode = 'blocking' | 'background';
 export type IndexReconcileMode = 'full' | 'drop-only' | 'create-only';
 
-// Exclude `background`: MongoDB 4.2+ ignores it and omits it from `listIndexes()`,
-// so comparing it would drop and rebuild unchanged indexes on every startup.
+// Exclude `background`: `background` is ignored by MongoDB 4.2+, so adding or
+// removing it in code must not rebuild an existing index.
 const COMPARABLE_INDEX_OPTION_FIELDS = [
   'bits',
   'bucketSize',
