@@ -241,13 +241,17 @@ export async function handleResetPassword(args: Args, context: Context) {
     throw new Error('Reset token has expired');
   }
 
-  // Find the active user
-  const userDoc = await usersCollection.findOne({
-    _id: resetTokenDoc.userId,
-    status: { $nin: ['deleted', 'disabled'] },
-  });
-  if (!userDoc || userDoc.status === 'disabled' || userDoc.status === 'deleted') {
+  // Find the user
+  const userDoc = await usersCollection.findOne({ _id: resetTokenDoc.userId });
+  if (!userDoc) {
     throw new Error('User not found');
+  }
+  if (userDoc.status === 'disabled' || userDoc.status === 'deleted') {
+    // Consume the token and clear the cookie so the link cannot be retried if
+    // the account is later re-enabled (matching the magic link path).
+    await claimResetTokenById(resetTokenDoc._id as ObjectId);
+    clearCookie();
+    throw new Error('User account is not active');
   }
 
   // App-level password policy. Runs before the token is claimed below, so a
@@ -297,7 +301,7 @@ export async function handleResetPassword(args: Args, context: Context) {
     { _id: userDoc._id, status: { $nin: ['deleted', 'disabled'] } },
     { $set: { 'authMethods.password.hash': hash } }
   );
-  if (updateResult && updateResult.matchedCount === 0) {
+  if (updateResult.matchedCount === 0) {
     clearCookie();
     throw new Error('User not found');
   }

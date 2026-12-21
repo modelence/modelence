@@ -55,8 +55,8 @@ export async function disableUser(userId: ObjectId) {
     }
   );
 
-  // Clear tokens and sessions strictly after updating status so no new token or
-  // session can be issued in the window before the account becomes disabled.
+  // Clear tokens and sessions strictly after updating status so tokens and
+  // sessions active before the status change are revoked.
   await clearTokens(userId);
   await invalidateAllUserSessions(userId);
 }
@@ -82,8 +82,8 @@ export async function deleteUser(userId: ObjectId) {
     }
   );
 
-  // Clear tokens and sessions strictly after updating status so no new token or
-  // session can be issued in the window before the account becomes deleted.
+  // Clear tokens and sessions strictly after updating status so tokens and
+  // sessions active before the status change are revoked.
   await clearTokens(userId, userEmails);
   await invalidateAllUserSessions(userId);
 }
