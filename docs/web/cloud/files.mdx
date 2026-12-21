@@ -190,6 +190,16 @@ that view selected and the App Builder's files. Your app can't reach those throu
 
 ## Replacing the key
 
-If the key leaks, select **Regenerate key** under **Files API** on the **Files** page. The old key
-stops working right away. Deployed containers get the new key when the environment restarts, so
-restart it after regenerating.
+To replace the key, for example because it leaked, select **Regenerate key** under **Files API** on
+the **Files** page, then **Regenerate and restart**.
+
+Your app keeps working while the key changes:
+
+1. A new key is created, and the environment restarts so its containers get it as
+   `MODELENCE_FILES_KEY`.
+2. The old key keeps working until every container runs with the new one. If the environment is
+   stopped, or the restart can't run or fails, it keeps working until the next deploy or restart.
+3. Then the old key stops working.
+
+A copy of the key you use outside the environment, such as in a local `.env` or on another host,
+needs the new key. Select **Reveal** to copy it.
