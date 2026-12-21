@@ -85,13 +85,32 @@ export function resolveStaticFile(root: string, urlPath: string): string | null 
 }
 
 export function sendFile(response: ServerResponse, filePath: string, status = 200): void {
+  if (response.destroyed || response.writableEnded) {
+    return;
+  }
   const type = MIME_TYPES[extname(filePath).toLowerCase()] || 'application/octet-stream';
   const immutable = IMMUTABLE_ASSET.test(filePath);
   const stream = createReadStream(filePath);
+
+  const onResponseClose = () => {
+    if (!response.writableFinished) {
+      stream.destroy();
+    }
+  };
+  const detachCloseListener = () => {
+    response.off('close', onResponseClose);
+  };
+  response.on('close', onResponseClose);
+  stream.once('close', detachCloseListener);
+
   // Headers go out once the file is open, so an unreadable file (deleted
   // between stat and read, a permission problem) is a 500 for this request
   // rather than a crash of the whole router.
   stream.once('open', () => {
+    if (response.destroyed || response.writableEnded) {
+      stream.destroy();
+      return;
+    }
     response.writeHead(status, {
       'Content-Type': type,
       'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
@@ -99,7 +118,11 @@ export function sendFile(response: ServerResponse, filePath: string, status = 20
     stream.pipe(response);
   });
   stream.once('error', (error) => {
+    detachCloseListener();
     log('Could not read ' + filePath + ': ' + error.message);
+    if (response.destroyed || response.writableEnded) {
+      return;
+    }
     if (response.headersSent) {
       response.destroy();
       return;

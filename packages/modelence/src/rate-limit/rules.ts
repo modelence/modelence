@@ -1,6 +1,10 @@
+import { MongoError } from 'mongodb';
 import { RateLimitRule, RateLimitType } from './types';
 import { dbRateLimits } from './db';
 import { RateLimitError } from '../error';
+
+const isDuplicateKeyError = (error: unknown): boolean =>
+  error instanceof MongoError && error.code === 11000;
 
 let allRules: Array<RateLimitRule> = [];
 
@@ -224,26 +228,34 @@ async function checkRateLimitRule(
     }
 
     // 3. Fallback find-or-create for a brand-new rate-limit key.
-    const { doc: upsertedDoc, isNew } = await dbRateLimits.findOneAndUpsert(filter, {
-      $setOnInsert: {
-        bucket: rule.bucket,
-        type: rule.type,
-        value,
-        windowMs: rule.window,
-        windowStart: currentWindowDate,
-        windowCount: 1,
-        prevWindowCount: 0,
-        expiresAt,
-      },
-    });
+    try {
+      const { doc: upsertedDoc, isNew } = await dbRateLimits.findOneAndUpsert(filter, {
+        $setOnInsert: {
+          bucket: rule.bucket,
+          type: rule.type,
+          value,
+          windowMs: rule.window,
+          windowStart: currentWindowDate,
+          windowCount: 1,
+          prevWindowCount: 0,
+          expiresAt,
+        },
+      });
 
-    if (upsertedDoc) {
-      if (!isNew) {
-        // If not newly inserted, a concurrent request created it; retry loop to increment via step 1
+      if (upsertedDoc) {
+        if (!isNew) {
+          // If not newly inserted, a concurrent request created it; retry loop to increment via step 1
+          continue;
+        }
+        await acceptOrReject(upsertedDoc);
+        return currentWindowDate;
+      }
+    } catch (error) {
+      if (isDuplicateKeyError(error)) {
+        // Concurrent upsert won the insert; retry loop to increment via step 1.
         continue;
       }
-      await acceptOrReject(upsertedDoc);
-      return currentWindowDate;
+      throw error;
     }
   }
 
