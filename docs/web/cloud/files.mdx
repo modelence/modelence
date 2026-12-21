@@ -56,7 +56,7 @@ not `?`, `#`, `*`, `"` or `\`, and spaces become `-`.
 ## Upload a file
 
 Uploading takes two requests. First ask for an upload, then send the file straight to storage with
-the URL and form fields you get back. The file never passes through your server twice.
+the URL and form fields you get back. The file goes straight to storage, not through the API.
 
 ```bash
 curl -X POST "$MODELENCE_SERVICE_ENDPOINT/api/files/upload" \
@@ -179,13 +179,14 @@ Errors come back as `{ "error": "..." }`:
 | --- | --- |
 | `400` | The body is invalid, for example a path that doesn't start with `public/` or `private/` |
 | `401` | The key is missing or wrong |
-| `403` | The environment is stopped or its organization is suspended |
+| `403` | The environment or its organization is suspended |
+| `500` | Storage failed on our side. Retry the request |
 
 ## In the dashboard
 
 The environment's **Files** page shows your app's files under **App's files**. You can upload,
-download, rename and delete them there too. **Uploaded here** holds files uploaded in the
-dashboard, which your app can't reach through this API.
+download, rename and delete them there too. **Dashboard files** holds the files uploaded with
+that view selected and the App Builder's files. Your app can't reach those through this API.
 
 ## Replacing the key
 
