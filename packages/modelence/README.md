@@ -17,7 +17,7 @@
   [![Discord](https://img.shields.io/discord/1386659657535455253?label=Discord&logo=discord&logoColor=white&labelColor=5865F2&cacheSeconds=30)](https://discord.gg/ghxu5PDnkZ)
 </div>
 
-Modelence is a production cloud on autopilot. Your agent deploys your existing app as it is, and Modelence runs the backend, databases and scheduled jobs on AWS and keeps watching them. Deploy using modelence.com/skill.md.
+Modelence is a production cloud on autopilot. Your agent deploys your existing app as it is, and Modelence runs the backend, databases and scheduled jobs on AWS and keeps watching them. Deploy using [modelence.com/skill.md](https://modelence.com/skill.md).
 
 ## Example Projects
 
