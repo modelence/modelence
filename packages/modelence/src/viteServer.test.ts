@@ -42,7 +42,8 @@ vi.doMock('fs', () => ({
 }));
 
 // Import after mocking
-const { splitTemplateAtRoot } = await import('./viteServer');
+const { splitTemplateAtRoot, viteServer: ssrTestServer } = await import('./viteServer');
+const { SsrClientDisconnectedError } = await import('./ssr/render');
 
 const createResponse = (): Response => {
   const response = {
@@ -447,5 +448,106 @@ describe('splitTemplateAtRoot', () => {
     expect(() => splitTemplateAtRoot('<body><div id="app"></div></body>')).toThrow(
       /missing the expected/
     );
+  });
+});
+
+describe('ViteServer SSR disconnect handling', () => {
+  afterEach(() => {
+    (ssrTestServer as unknown as { ssrEnabled: boolean }).ssrEnabled = false;
+  });
+
+  function makeSsrRequest(): Request {
+    return {
+      method: 'GET',
+      path: '/dashboard',
+      originalUrl: '/dashboard',
+      get: (header: string) => (header.toLowerCase() === 'accept' ? 'text/html' : undefined),
+    } as unknown as Request;
+  }
+
+  function makeSsrResponse(overrides: Record<string, unknown> = {}) {
+    const res = {
+      destroyed: false,
+      writableFinished: false,
+      writableEnded: false,
+      headersSent: false,
+      sendFile: vi.fn(),
+      status: vi.fn().mockReturnThis(),
+      send: vi.fn().mockReturnThis(),
+      end: vi.fn(),
+      ...overrides,
+    };
+    return res as unknown as Response & {
+      sendFile: Mock;
+      end: Mock;
+    };
+  }
+
+  test('does not log SSR render errors when client disconnects during streaming', async () => {
+    ssrTestServer.enableSsr();
+
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const handleSsrSpy = vi
+      .spyOn(ssrTestServer as unknown as { handleSsr: () => Promise<void> }, 'handleSsr')
+      .mockRejectedValueOnce(new SsrClientDisconnectedError());
+
+    const res = makeSsrResponse({ destroyed: true, headersSent: true });
+    try {
+      await ssrTestServer.handler(makeSsrRequest(), res);
+      expect(handleSsrSpy).toHaveBeenCalledTimes(1);
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+      expect(res.end).toHaveBeenCalledTimes(1);
+      expect(res.sendFile).not.toHaveBeenCalled();
+    } finally {
+      handleSsrSpy.mockRestore();
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  test('suppresses error logs when response is already destroyed even on generic error', async () => {
+    ssrTestServer.enableSsr();
+
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const handleSsrSpy = vi
+      .spyOn(ssrTestServer as unknown as { handleSsr: () => Promise<void> }, 'handleSsr')
+      .mockRejectedValueOnce(new Error('write after destroy'));
+
+    const res = makeSsrResponse({
+      destroyed: true,
+      writableFinished: false,
+      writableEnded: true,
+      headersSent: true,
+    });
+    try {
+      await ssrTestServer.handler(makeSsrRequest(), res);
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+      expect(res.end).not.toHaveBeenCalled();
+    } finally {
+      handleSsrSpy.mockRestore();
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  test('logs SSR render error and ends response when an active SSR request fails mid-stream', async () => {
+    ssrTestServer.enableSsr();
+
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const renderError = new Error('boom');
+    const handleSsrSpy = vi
+      .spyOn(ssrTestServer as unknown as { handleSsr: () => Promise<void> }, 'handleSsr')
+      .mockRejectedValueOnce(renderError);
+
+    const res = makeSsrResponse({ destroyed: false, headersSent: true });
+    try {
+      await ssrTestServer.handler(makeSsrRequest(), res);
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        'SSR render error:',
+        expect.objectContaining({ url: '/dashboard', method: 'GET', error: renderError })
+      );
+      expect(res.end).toHaveBeenCalledTimes(1);
+    } finally {
+      handleSsrSpy.mockRestore();
+      consoleErrorSpy.mockRestore();
+    }
   });
 });

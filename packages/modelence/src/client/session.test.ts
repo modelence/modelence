@@ -125,6 +125,24 @@ describe('client/session', () => {
     expect(getHeartbeatTimer()).toBeNull();
   });
 
+  test('initSession clears a custom token when setup has no session', async () => {
+    const setAuthToken = vi.fn();
+    mockGetClientConfig.mockReturnValue({ setAuthToken });
+    mockCallMethod.mockResolvedValueOnce({
+      configs: {},
+      session: null,
+      user: null,
+      setupRequired: true,
+    });
+
+    const fresh = await import('./session');
+    await fresh.initSession();
+
+    expect(setAuthToken).toHaveBeenCalledWith(null);
+    expect(mockSetLocalStorageSession).not.toHaveBeenCalled();
+    expect(fresh._isSetupRequired()).toBe(true);
+  });
+
   test('setCurrentUser parses and enriches user object', () => {
     const user = {
       id: '2',
@@ -163,6 +181,19 @@ describe('client/session', () => {
     expect(mockSetLocalStorageSession).toHaveBeenCalledWith(payload.session);
     expect(fresh.useSessionStore.getState().user?.id).toBe('42');
     expect(fresh.isSessionInitialized()).toBe(true);
+  });
+
+  test('hydrateSession clears a stale local session when setup has no backend', async () => {
+    mockGetLocalStorageSession.mockReturnValue({ authToken: 'stale-token' });
+    const fresh = await import('./session');
+
+    fresh.hydrateSession({ configs: {}, session: null, user: null, setupRequired: true });
+    await fresh.reconcileSession();
+
+    expect(mockSetLocalStorageSession).toHaveBeenCalledWith(null);
+    expect(mockCallMethod).not.toHaveBeenCalled();
+    expect(fresh.useSessionStore.getState().user).toBeNull();
+    expect(fresh._isSetupRequired()).toBe(true);
   });
 
   test('useSession reads from injected SSR resolver when window is undefined', async () => {

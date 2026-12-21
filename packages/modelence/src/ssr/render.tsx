@@ -1,7 +1,8 @@
 import React from 'react';
 import { renderToPipeableStream, type PipeableStream } from 'react-dom/server';
 import { Writable } from 'node:stream';
-import { QueryClient, dehydrate, type DehydratedState } from '@tanstack/react-query';
+import { QueryClient, dehydrate } from '@tanstack/react-query';
+import { serializeQueryState } from './queryState';
 import { AppProvider } from '../client/AppProvider';
 import { ModelenceQueryProvider } from '../client/queryProvider';
 import { getSsrContext, runWithSsrContext } from './context';
@@ -35,6 +36,13 @@ const configResolver = (key: ConfigKey) => {
 function ensureSsrResolversInstalled() {
   _setSsrSessionResolver(sessionResolver);
   _setSsrConfigResolver(configResolver);
+}
+
+export class SsrClientDisconnectedError extends Error {
+  constructor(message = 'SSR response stream closed before streaming completed') {
+    super(message);
+    this.name = 'SsrClientDisconnectedError';
+  }
 }
 
 export type SsrRenderOptions = {
@@ -144,7 +152,9 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
       const stream = streamRef;
 
       if (destination.destroyed || destination.writableEnded) {
-        const error = new Error('SSR response stream closed before piping started');
+        const error = new SsrClientDisconnectedError(
+          'SSR response stream closed before piping started'
+        );
         try {
           stream.abort(error);
         } finally {
@@ -208,8 +218,7 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
             return;
           }
           try {
-            const dehydratedState: DehydratedState = dehydrate(queryClient);
-            queryStateJson = JSON.stringify(dehydratedState);
+            queryStateJson = serializeQueryState(dehydrate(queryClient));
           } catch (err) {
             callback(err instanceof Error ? err : new Error(String(err)));
             return;
@@ -225,7 +234,7 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
 
       const onDestinationClose = () => {
         destinationClosed = true;
-        abortAndFail(new Error('SSR response stream closed before streaming completed'));
+        abortAndFail(new SsrClientDisconnectedError());
       };
 
       const onDestinationError = (err: Error) => {

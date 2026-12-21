@@ -18,7 +18,11 @@ export function getLocalStorageSession() {
   }
 }
 
-export function setLocalStorageSession(session: object) {
+export function setLocalStorageSession(session: object | null) {
+  if (session === null) {
+    clearLocalStorageSession();
+    return;
+  }
   if (!hasLocalStorage()) {
     return;
   }

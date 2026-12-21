@@ -1,4 +1,5 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { Writable } from 'node:stream';
 import React from 'react';
 import { QueryClient } from '@tanstack/react-query';
@@ -32,7 +33,7 @@ vi.doMock('../config/client', () => ({
   _setSsrConfigResolver: vi.fn(),
 }));
 
-const { renderSsrTreeStream } = await import('./render');
+const { renderSsrTreeStream, SsrClientDisconnectedError } = await import('./render');
 
 function makeCallContext(): Context {
   // The stream renderer treats Context as opaque; it's only passed to the
@@ -191,7 +192,7 @@ describe('renderSsrTreeStream', () => {
 
     dest.destroy();
 
-    await expect(pipePromise).rejects.toThrow(/closed before streaming completed/);
+    await expect(pipePromise).rejects.toBeInstanceOf(SsrClientDisconnectedError);
     expect(clearSpy).toHaveBeenCalledTimes(1);
     expect(onError).toHaveBeenCalled();
     expect(() => handle.getQueryState()).toThrow(/before stream finished/);
@@ -224,7 +225,7 @@ describe('renderSsrTreeStream', () => {
     const { dest } = collectInto();
     dest.destroy();
 
-    await expect(handle.pipe(dest)).rejects.toThrow(/closed before piping started/);
+    await expect(handle.pipe(dest)).rejects.toBeInstanceOf(SsrClientDisconnectedError);
     expect(clearSpy).toHaveBeenCalledTimes(1);
     expect(onError).toHaveBeenCalled();
   });
@@ -286,5 +287,74 @@ describe('renderSsrTreeStream', () => {
     expect(clearSpy).toHaveBeenCalledTimes(1);
     expect(dest.listenerCount('close')).toBe(0);
     expect(dest.listenerCount('error')).toBe(0);
+  });
+
+  test('completes cleanly and aborts on disconnect against a real http.ServerResponse', async () => {
+    const clearSpy = vi.spyOn(QueryClient.prototype, 'clear');
+    const onError = vi.fn<(error: unknown) => void>();
+    let pipePromise!: Promise<void>;
+    let resolvePipeStarted!: () => void;
+    const pipeStarted = new Promise<void>((resolve) => {
+      resolvePipeStarted = resolve;
+    });
+
+    const server = createHttpServer(async (req, res) => {
+      if (req.url === '/ok') {
+        const handle = await renderSsrTreeStream({
+          callContext: makeCallContext(),
+          loadingElement: null,
+          routesElement: <main>http ok</main>,
+        });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.write('<div id="root">');
+        await handle.pipe(res);
+        res.write(`</div><script>${handle.getQueryState()}</script>`);
+        res.end();
+        return;
+      }
+
+      const handle = await renderSuspendedStream(onError);
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.write('<div id="root">');
+      pipePromise = handle.pipe(res);
+      pipePromise.catch(() => {});
+      resolvePipeStarted();
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') {
+        throw new Error('Failed to bind test server');
+      }
+
+      // 1. Normal completion: ServerResponse emits 'close' after end(), no false disconnect.
+      const okRes = await fetch(`http://127.0.0.1:${addr.port}/ok`);
+      expect(okRes.status).toBe(200);
+      const html = await okRes.text();
+      expect(html).toContain('http ok');
+      expect(html).toContain('<script>');
+      expect(clearSpy).toHaveBeenCalledTimes(1);
+
+      // 2. Premature client abort while Suspense is pending: rejects with SsrClientDisconnectedError.
+      await new Promise<void>((resolve, reject) => {
+        const req = httpRequest({ host: '127.0.0.1', port: addr.port, path: '/abort' }, (res) => {
+          res.once('data', () => {
+            req.destroy();
+            resolve();
+          });
+        });
+        req.on('error', reject);
+        req.end();
+      });
+
+      await pipeStarted;
+      await expect(pipePromise).rejects.toBeInstanceOf(SsrClientDisconnectedError);
+      expect(clearSpy).toHaveBeenCalledTimes(2);
+      expect(onError).toHaveBeenCalled();
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
