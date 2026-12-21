@@ -51,6 +51,8 @@ URL:
   - The variables the user defines in the dashboard, and the ones `env` ties to a resource.
 
 Containers have no persistent disk: each deploy replaces them, and files written to disk are lost.
+For uploads and other files the app keeps, every environment has [file storage](/cloud/files):
+containers get its key as `MODELENCE_FILES_KEY`.
 
 ## Choose how each service is built
 
@@ -357,8 +359,9 @@ Report the project as not compatible with Modelence Cloud, and say why, when:
   host elsewhere: MySQL, Elasticsearch, RabbitMQ and so on. MongoDB, PostgreSQL and Redis are the only
   ones provisioned, and a service can't run one itself, since containers have no persistent disk.
 - **It keeps data on the local disk**: a SQLite file, or uploads written to a folder. Each deploy
-  replaces the containers and loses those files. Suggest PostgreSQL or MongoDB for the data, and an
-  external storage service for files.
+  replaces the containers and loses those files. Suggest PostgreSQL or MongoDB for the data. For
+  files, the app can move to Modelence [file storage](/cloud/files) over HTTP, or keep using an
+  external storage service such as S3.
 - **It needs more than {{maxServices}} services.**
 
 A database hosted elsewhere is not a reason to report the project as not compatible. An app that

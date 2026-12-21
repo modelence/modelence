@@ -1,0 +1,194 @@
+---
+title: 'Files'
+description: 'Store and serve files from any app over HTTP'
+icon: 'file'
+---
+
+Every Modelence Cloud environment has file storage. Any app can use it, whatever its language or
+framework, through a small HTTP API: upload a file, get a URL to show or download it, list what is
+there, and delete it.
+
+<Note>
+  Apps built with the Modelence framework can call the same storage through
+  [`modelence/server`](/files) instead.
+</Note>
+
+## Credentials
+
+Each environment has a files key. It reaches that environment's files and nothing else, so you can
+put it in a local `.env`, a script, or an app hosted somewhere else.
+
+Deployed containers already have everything they need:
+
+| Variable | Value |
+| --- | --- |
+| `MODELENCE_FILES_KEY` | The environment's files key |
+| `MODELENCE_SERVICE_ENDPOINT` | The API's base URL, `https://cloud.modelence.com` |
+
+To use the key anywhere else, open the environment's **Files** page in the dashboard, select
+**Files API**, and reveal the key.
+
+Send the key as a bearer token on every request:
+
+```bash
+curl -X POST "$MODELENCE_SERVICE_ENDPOINT/api/files/list" \
+  -H "Authorization: Bearer $MODELENCE_FILES_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
+<Warning>
+  The key gives access to all of the environment's files. Keep it on your server and never send it
+  to the browser. To let your users upload or download, check what they may access in your own
+  backend, then call the API there and hand them the URL it returns.
+</Warning>
+
+## Paths and visibility
+
+A file path starts with its visibility:
+
+- `public/...`: the file gets a permanent URL anyone can open, for images and other assets.
+- `private/...`: the file is only reachable through a URL signed for 5 minutes.
+
+For example `public/avatars/42.png` or `private/invoices/2026-12.pdf`. Paths can contain `/` but
+not `?`, `#`, `*`, `"` or `\`, and spaces become `-`.
+
+## Upload a file
+
+Uploading takes two requests. First ask for an upload, then send the file straight to storage with
+the URL and form fields you get back. The file never passes through your server twice.
+
+```bash
+curl -X POST "$MODELENCE_SERVICE_ENDPOINT/api/files/upload" \
+  -H "Authorization: Bearer $MODELENCE_FILES_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "filePath": "avatars/42.png", "contentType": "image/png", "visibility": "public" }'
+```
+
+```json Response
+{
+  "url": "https://...",
+  "fields": { "key": "...", "Policy": "...", "X-Amz-Signature": "..." },
+  "maxSizeBytes": 52428800,
+  "filePath": "public/avatars/42.png"
+}
+```
+
+Then post every field, and the file last, as `multipart/form-data`:
+
+```ts
+const response = await fetch(`${process.env.MODELENCE_SERVICE_ENDPOINT}/api/files/upload`, {
+  method: 'POST',
+  headers: {
+    Authorization: `Bearer ${process.env.MODELENCE_FILES_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({ filePath: 'avatars/42.png', contentType: 'image/png', visibility: 'public' }),
+});
+const { url, fields, filePath } = await response.json();
+
+const form = new FormData();
+for (const [key, value] of Object.entries(fields)) {
+  form.append(key, value as string);
+}
+form.append('file', new Blob([imageBytes], { type: 'image/png' }));
+await fetch(url, { method: 'POST', body: form });
+
+// Store filePath ('public/avatars/42.png') to find the file later.
+```
+
+The upload URL expires after 60 seconds and takes files up to 50 MB. Pass `maxSizeBytes` to accept
+less, for example when the URL goes to one of your users. Uploading to an existing path replaces the
+file.
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `filePath` | Yes | The path, without the visibility |
+| `contentType` | Yes | The file's MIME type |
+| `visibility` | Yes | `public` or `private` |
+| `maxSizeBytes` | No | The largest file to accept, up to 50 MB |
+
+## Get a URL
+
+`/api/files/url` returns a URL to show the file: the permanent one for a public file, and one valid
+for 5 minutes for a private file.
+
+```bash
+curl -X POST "$MODELENCE_SERVICE_ENDPOINT/api/files/url" \
+  -H "Authorization: Bearer $MODELENCE_FILES_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "filePath": "private/invoices/2026-12.pdf" }'
+```
+
+```json Response
+{ "url": "https://..." }
+```
+
+`/api/files/download` takes the same body and returns `{ "downloadUrl": "..." }`, a URL valid for 5
+minutes that makes the browser save the file instead of showing it.
+
+## List files
+
+```bash
+curl -X POST "$MODELENCE_SERVICE_ENDPOINT/api/files/list" \
+  -H "Authorization: Bearer $MODELENCE_FILES_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "prefix": "private/invoices/" }'
+```
+
+```json Response
+{
+  "files": [
+    {
+      "filePath": "private/invoices/2026-12.pdf",
+      "size": 48213,
+      "lastModified": "2026-12-21T12:55:28.000Z",
+      "url": null
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+Public files come with their permanent `url`; for a private one, call `/api/files/url`.
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `prefix` | No | Only paths that start with it. It must start with `public/` or `private/`. Without it, both are listed. |
+| `limit` | No | Files per page, from 1 to 1000. 100 by default. |
+| `cursor` | No | The `nextCursor` of the previous page. It is `null` on the last page. |
+
+## Delete a file
+
+```bash
+curl -X POST "$MODELENCE_SERVICE_ENDPOINT/api/files/delete" \
+  -H "Authorization: Bearer $MODELENCE_FILES_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "filePath": "public/avatars/42.png" }'
+```
+
+```json Response
+{ "success": true }
+```
+
+## Errors
+
+Errors come back as `{ "error": "..." }`:
+
+| Status | Meaning |
+| --- | --- |
+| `400` | The body is invalid, for example a path that doesn't start with `public/` or `private/` |
+| `401` | The key is missing or wrong |
+| `403` | The environment is stopped or its organization is suspended |
+
+## In the dashboard
+
+The environment's **Files** page shows your app's files under **App's files**. You can upload,
+download, rename and delete them there too. **Uploaded here** holds files uploaded in the
+dashboard, which your app can't reach through this API.
+
+## Replacing the key
+
+If the key leaks, select **Regenerate key** under **Files API** on the **Files** page. The old key
+stops working right away. Deployed containers get the new key when the environment restarts, so
+restart it after regenerating.

@@ -57,6 +57,7 @@
             "group": "Data",
             "pages": [
               "cloud/databases",
+              "cloud/files",
               "cloud/backups"
             ]
           },
