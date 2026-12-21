@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { Mock } from 'vitest';
+import { MongoServerError } from 'mongodb';
 
 type SetupResult = {
   initRateLimits: typeof import('./rules').initRateLimits;
@@ -474,6 +475,54 @@ describe('rate-limit/rules', () => {
     await expect(
       consumeRateLimit({ bucket: 'api', type: 'ip', value: '127.0.0.1' })
     ).rejects.toThrow('Rate limit exceeded for api');
+  });
+
+  test('retries Step 1 when concurrent findOneAndUpsert throws E11000 duplicate key', async () => {
+    vi.useFakeTimers().setSystemTime(new Date('2024-01-01T00:01:00.000Z'));
+    const { initRateLimits, consumeRateLimit, mocks } = await loadModule();
+
+    initRateLimits([{ bucket: 'api', type: 'ip', window: 60_000, limit: 5 }]);
+
+    const dupError = new MongoServerError({ message: 'E11000 duplicate key error' });
+    dupError.code = 11000;
+
+    mocks.findOneAndUpdate.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      bucket: 'api',
+      type: 'ip',
+      value: '127.0.0.1',
+      windowMs: 60_000,
+      windowStart: new Date('2024-01-01T00:01:00.000Z'),
+      windowCount: 2,
+      prevWindowCount: 0,
+      expiresAt: new Date('2024-01-01T00:03:00.000Z'),
+    });
+    mocks.findOne.mockResolvedValueOnce(null);
+    mocks.findOneAndUpsert.mockRejectedValueOnce(dupError);
+
+    await expect(
+      consumeRateLimit({ bucket: 'api', type: 'ip', value: '127.0.0.1' })
+    ).resolves.toBeUndefined();
+
+    expect(mocks.findOneAndUpsert).toHaveBeenCalledTimes(1);
+    expect(mocks.findOneAndUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  test('rethrows non-duplicate-key errors from findOneAndUpsert immediately', async () => {
+    vi.useFakeTimers().setSystemTime(new Date('2024-01-01T00:01:00.000Z'));
+    const { initRateLimits, consumeRateLimit, mocks } = await loadModule();
+
+    initRateLimits([{ bucket: 'api', type: 'ip', window: 60_000, limit: 5 }]);
+
+    mocks.findOneAndUpdate.mockResolvedValueOnce(null);
+    mocks.findOne.mockResolvedValueOnce(null);
+    mocks.findOneAndUpsert.mockRejectedValueOnce(new Error('DB down'));
+
+    await expect(
+      consumeRateLimit({ bucket: 'api', type: 'ip', value: '127.0.0.1' })
+    ).rejects.toThrow('DB down');
+
+    expect(mocks.findOneAndUpsert).toHaveBeenCalledTimes(1);
+    expect(mocks.findOneAndUpdate).toHaveBeenCalledTimes(1);
   });
 
   test('allows the request when the current window count is strictly below the limit', async () => {
