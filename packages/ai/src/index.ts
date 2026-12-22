@@ -26,21 +26,29 @@ type ModelenceGenerateTextOptions<T> = T extends unknown
  */
 export type GenerateTextOptions = ModelenceGenerateTextOptions<OriginalGenerateTextParams>;
 
+function requireApiKey(key: Parameters<typeof getConfig>[0]): string {
+  const value = getConfig(key);
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`Configure ${key} in Modelence before calling generateText`);
+  }
+  return value;
+}
+
 function getProviderModel(provider: Provider, model: string) {
   switch (provider) {
     case 'openai':
       return createOpenAI({
-        apiKey: String(getConfig('_system.openai.apiKey')),
+        apiKey: requireApiKey('_system.openai.apiKey'),
       })(model);
     
     case 'anthropic':
       return createAnthropic({
-        apiKey: String(getConfig('_system.anthropic.apiKey')),
+        apiKey: requireApiKey('_system.anthropic.apiKey'),
       })(model);
     
     case 'google':
       return createGoogleGenerativeAI({
-        apiKey: String(getConfig('_system.gemini.apiKey')),
+        apiKey: requireApiKey('_system.gemini.apiKey'),
       })(model);
     
     default:

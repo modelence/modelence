@@ -111,6 +111,26 @@ describe('@modelence/ai generateText', () => {
     expect(mockGoogleModelFactory).toHaveBeenCalledWith('gemini-1.5-pro');
   });
 
+  test.each([
+    ['openai', '_system.openai.apiKey', undefined],
+    ['anthropic', '_system.anthropic.apiKey', '   '],
+    ['google', '_system.gemini.apiKey', ''],
+    ['google', '_system.gemini.apiKey', false],
+    ['openai', '_system.openai.apiKey', 42],
+  ] as const)('rejects unusable %s credentials (%s, %s)', async (provider, key, value) => {
+    mockGetConfig.mockReturnValueOnce(value);
+    mockGenerateText.mockResolvedValue({ text: 'unexpected' });
+
+    await expect(
+      generateText({ provider, model: 'example', prompt: 'Hello' })
+    ).rejects.toThrow(key);
+
+    expect(mockCreateOpenAI).not.toHaveBeenCalled();
+    expect(mockCreateAnthropic).not.toHaveBeenCalled();
+    expect(mockCreateGoogleGenerativeAI).not.toHaveBeenCalled();
+    expect(mockGenerateText).not.toHaveBeenCalled();
+  });
+
   test('rethrows an unsupported provider without calling AI SDK', async () => {
     await expect(
       generateText({
