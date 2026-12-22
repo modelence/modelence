@@ -5,6 +5,8 @@ import { getSecurityConfig } from './securityConfig';
 
 type ClientIpRequest = Pick<IncomingMessage, 'headers' | 'socket'>;
 
+const DEFAULT_TRUSTED_PROXIES = ['loopback', 'linklocal', 'uniquelocal'];
+
 export function configureTrustedProxies(app: Application) {
   const trustProxy = resolveTrustedProxies();
   warnUntrustedProxyConfig(trustProxy !== undefined);
@@ -29,9 +31,8 @@ function resolveTrustedProxies(): string[] | undefined {
   return [...new Set([...envTrustedProxies, ...(configTrustedProxies ?? [])])];
 }
 
-function getTrustedProxySetting(trustProxy = resolveTrustedProxies()) {
-  // Preserve the existing behavior for apps without proxy settings.
-  return trustProxy === undefined ? true : trustProxy;
+function getTrustedProxySetting(trustProxy = resolveTrustedProxies()): string[] {
+  return trustProxy ?? [...DEFAULT_TRUSTED_PROXIES];
 }
 
 function warnUntrustedProxyConfig(hasTrustedProxies: boolean) {
@@ -47,9 +48,10 @@ function warnUntrustedProxyConfig(hasTrustedProxies: boolean) {
 
   console.warn(
     `[modelence] security.clientIpHeader (${configuredHeader}) is set without security.trustedProxies or ` +
-      'MODELENCE_TRUSTED_PROXIES. Every peer is trusted by default, so direct callers can forge this header ' +
-      'and forwarding headers to spoof their IP and bypass per-IP rate limits. Configure security.trustedProxies ' +
-      'or MODELENCE_TRUSTED_PROXIES with your trusted proxy IP addresses or CIDR ranges ' +
+      'MODELENCE_TRUSTED_PROXIES. Only private-network proxies (loopback, linklocal, uniquelocal) are trusted ' +
+      'by default, so this header is ignored for public proxy peers (such as Cloudflare) while untrusted ' +
+      'private-network peers can still spoof it. Configure security.trustedProxies or MODELENCE_TRUSTED_PROXIES ' +
+      'with your trusted proxy IP addresses or CIDR ranges ' +
       '(only use security.trustedProxies: [] when no proxy or load balancer sits in front of the app; behind a ' +
       "proxy, it resolves all clients to the proxy's connection IP so they share one rate-limit bucket)."
   );
@@ -101,7 +103,7 @@ export function getClientIp(req: Request): string | undefined {
 
 export function createClientIpResolver() {
   const ranges = getTrustedProxySetting();
-  const trust = ranges === true ? () => true : proxyaddr.compile(ranges);
+  const trust = proxyaddr.compile(ranges);
 
   return (req: IncomingMessage): string | undefined => {
     if (!req.socket?.remoteAddress) {
