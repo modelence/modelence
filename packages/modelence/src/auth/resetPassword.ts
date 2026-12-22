@@ -246,6 +246,13 @@ export async function handleResetPassword(args: Args, context: Context) {
   if (!userDoc) {
     throw new Error('User not found');
   }
+  if (userDoc.status === 'disabled' || userDoc.status === 'deleted') {
+    // Consume the token and clear the cookie so the link cannot be retried if
+    // the account is later re-enabled (matching the magic link path).
+    await claimResetTokenById(resetTokenDoc._id as ObjectId);
+    clearCookie();
+    throw new Error('User account is not active');
+  }
 
   // App-level password policy. Runs before the token is claimed below, so a
   // rejected password leaves the link valid and the user can retry with a
@@ -289,11 +296,15 @@ export async function handleResetPassword(args: Args, context: Context) {
     await claimUnverifiedEmail(userDoc._id, resetTokenDoc.email);
   }
 
-  // Update user's password
-  await usersCollection.updateOne(
-    { _id: userDoc._id },
+  // Update user's password only while the account remains active.
+  const updateResult = await usersCollection.updateOne(
+    { _id: userDoc._id, status: { $nin: ['deleted', 'disabled'] } },
     { $set: { 'authMethods.password.hash': hash } }
   );
+  if (updateResult.matchedCount === 0) {
+    clearCookie();
+    throw new Error('User not found');
+  }
 
   // Invalidate all existing sessions for this user so that other browsers/devices
   // are forced to re-authenticate with the new password

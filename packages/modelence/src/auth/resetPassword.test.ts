@@ -197,6 +197,7 @@ describe('auth/resetPassword', () => {
     mockHtmlToText.mockImplementation((html: string) => html.replace(/<[^>]*>/g, ''));
     mockTime.hours.mockReturnValue(3600000); // 1 hour in ms
     mockGetConfig.mockReturnValue('https://example.com');
+    mockUsersUpdateOne.mockResolvedValue({ matchedCount: 1 } as never);
   });
 
   describe('handleSendResetPasswordToken', () => {
@@ -712,7 +713,7 @@ describe('auth/resetPassword', () => {
       expect(mockClaimUnverifiedEmail).toHaveBeenCalledWith(userId, email);
       expect(mockUsersUpdateOne).toHaveBeenCalledTimes(1);
       expect(mockUsersUpdateOne).toHaveBeenCalledWith(
-        { _id: userId },
+        { _id: userId, status: { $nin: ['deleted', 'disabled'] } },
         { $set: { 'authMethods.password.hash': hashedPassword } }
       );
       expect(mockInvalidateAllUserSessions).toHaveBeenCalledWith(userId);
@@ -1029,7 +1030,7 @@ describe('auth/resetPassword', () => {
       expect(mockClaimUnverifiedEmail).not.toHaveBeenCalled();
       expect(mockUsersUpdateOne).toHaveBeenCalledTimes(1);
       expect(mockUsersUpdateOne).toHaveBeenCalledWith(
-        { _id: userId },
+        { _id: userId, status: { $nin: ['deleted', 'disabled'] } },
         { $set: { 'authMethods.password.hash': 'hashedPassword' } }
       );
       expect(mockInvalidateAllUserSessions).toHaveBeenCalledWith(userId);
@@ -1101,6 +1102,85 @@ describe('auth/resetPassword', () => {
       expect(mockUsersUpdateOne).not.toHaveBeenCalled();
       // The link stays valid so the user can retry — token must NOT be consumed.
       expect(mockResetTokensFindOneAndDelete).not.toHaveBeenCalled();
+    });
+
+    test.each(['disabled', 'deleted'] as const)(
+      'rejects password reset for %s user, burns token, and clears cookie without mutating account',
+      async (status) => {
+        const token = 'validtoken';
+        const password = 'NewP@ssw0rd!';
+        const userId = new ObjectId();
+
+        mockValidatePassword.mockReturnValue(password);
+        const tokenDoc = createMockResetToken({
+          userId,
+          email: 'user@example.com',
+          token,
+          expiresAt: new Date(Date.now() + 1000000),
+          createdAt: new Date(),
+        });
+        mockResetTokensFindOne.mockResolvedValue(tokenDoc);
+        mockResetTokensFindOneAndDelete.mockResolvedValue(tokenDoc);
+        mockUsersFindOne.mockResolvedValue(createMockUser({ _id: userId, status }));
+
+        const clearCookie = vi.fn();
+        const httpContext = {
+          ...createContext(),
+          res: { clearCookie },
+        };
+
+        await expect(
+          handleResetPassword({ token, password }, httpContext as never)
+        ).rejects.toThrow('User account is not active');
+
+        expect(mockResetTokensFindOneAndDelete).toHaveBeenCalledWith({ _id: tokenDoc!._id });
+        expect(clearCookie).toHaveBeenCalledWith('resetPasswordToken', {
+          httpOnly: true,
+          secure: false,
+          sameSite: 'lax',
+          path: '/api/_internal/',
+        });
+        expect(mockClaimUnverifiedEmail).not.toHaveBeenCalled();
+        expect(mockUsersUpdateOne).not.toHaveBeenCalled();
+      }
+    );
+
+    test('aborts cleanly if user is disabled or deleted concurrently before updateOne', async () => {
+      const token = 'validtoken';
+      const password = 'NewP@ssw0rd!';
+      const userId = new ObjectId();
+
+      mockValidatePassword.mockReturnValue(password);
+      const tokenDoc = createMockResetToken({
+        userId,
+        email: 'user@example.com',
+        token,
+        expiresAt: new Date(Date.now() + 1000000),
+        createdAt: new Date(),
+      });
+      mockResetTokensFindOne.mockResolvedValue(tokenDoc);
+      mockResetTokensFindOneAndDelete.mockResolvedValue(tokenDoc);
+      mockUsersFindOne.mockResolvedValue(createMockUser({ _id: userId, status: 'active' }));
+      mockBcryptHash.mockResolvedValue('hashedPassword');
+      mockUsersUpdateOne.mockResolvedValueOnce({ matchedCount: 0 } as never);
+
+      const clearCookie = vi.fn();
+      const httpContext = {
+        ...createContext(),
+        res: { clearCookie },
+      };
+
+      await expect(handleResetPassword({ token, password }, httpContext as never)).rejects.toThrow(
+        'User not found'
+      );
+
+      expect(mockUsersUpdateOne).toHaveBeenCalledWith(
+        { _id: userId, status: { $nin: ['deleted', 'disabled'] } },
+        { $set: { 'authMethods.password.hash': 'hashedPassword' } }
+      );
+      expect(mockInvalidateAllUserSessions).not.toHaveBeenCalled();
+      expect(mockMagicLinkTokensDeleteMany).not.toHaveBeenCalled();
+      expect(clearCookie).toHaveBeenCalled();
     });
 
     test('validates password before resetting', async () => {

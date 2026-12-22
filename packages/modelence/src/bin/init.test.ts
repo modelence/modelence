@@ -40,7 +40,7 @@ describe('init', () => {
       env: {},
     });
     expect(logged).toContain(`  ${AGENT_SETUP_PROMPT}`);
-    expect(logged.at(-1)).toContain('npx modelence@latest deploy');
+    expect(logged.at(-1)).toMatch(/npx modelence@latest verify.*npx modelence@latest deploy/);
   });
 
   // Studio refuses a $schema that is not a URL.

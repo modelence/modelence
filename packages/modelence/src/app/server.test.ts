@@ -894,7 +894,7 @@ describe('app/server startServer', () => {
     );
   });
 
-  test('preserves the legacy trust-all proxy behavior by default', async () => {
+  test('trusts loopback, linklocal, and uniquelocal proxies by default', async () => {
     const mockServer = createMockServer();
 
     await startServer(mockServer, {
@@ -902,7 +902,11 @@ describe('app/server startServer', () => {
       channels: [],
     });
 
-    expect(mockApp.set).toHaveBeenCalledWith('trust proxy', true);
+    expect(mockApp.set).toHaveBeenCalledWith('trust proxy', [
+      'loopback',
+      'linklocal',
+      'uniquelocal',
+    ]);
   });
 
   test('configures only the explicitly trusted proxy addresses', async () => {
@@ -988,7 +992,11 @@ describe('app/server startServer', () => {
         channels: [],
       });
 
-      expect(mockApp.set).toHaveBeenCalledWith('trust proxy', true);
+      expect(mockApp.set).toHaveBeenCalledWith('trust proxy', [
+        'loopback',
+        'linklocal',
+        'uniquelocal',
+      ]);
       expect(warnSpy).not.toHaveBeenCalled();
     } finally {
       warnSpy.mockRestore();

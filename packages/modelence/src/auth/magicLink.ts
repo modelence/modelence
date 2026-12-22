@@ -443,8 +443,9 @@ async function authenticateMagicLinkUser(params: MagicLinkAuthParams) {
         currentUserDoc = claimedDoc;
         claimedEmail = true;
       } else {
-        // A concurrent verification, reset or link proved ownership first and
-        // its credentials stand. Re-read so hooks and the response see them.
+        // Either a concurrent verification, reset or link proved ownership
+        // first (so its credentials stand), or the account was disabled or
+        // deleted in between. Re-read so hooks and the response see it.
         currentUserDoc = (await usersCollection.findOne({ _id: userDoc._id })) ?? userDoc;
       }
     }

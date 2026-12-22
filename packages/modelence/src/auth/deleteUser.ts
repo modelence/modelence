@@ -8,7 +8,17 @@ import {
 } from './db';
 import { invalidateAllUserSessions } from './session';
 
-export async function clearTokens(userId: ObjectId) {
+function getLowercasedUserEmails(userDoc: { emails?: { address: string }[] } | null): string[] {
+  return Array.from(
+    new Set(
+      (userDoc?.emails ?? [])
+        .map((e) => e.address?.toLowerCase())
+        .filter((address): address is string => Boolean(address))
+    )
+  );
+}
+
+export async function clearTokens(userId: ObjectId, userEmails?: string[]) {
   await emailVerificationTokensCollection.deleteMany({
     userId,
   });
@@ -21,25 +31,18 @@ export async function clearTokens(userId: ObjectId) {
   // must be revoked by the user's addresses. Without this, disabling a user leaves
   // any link issued before the disable able to authenticate once re-enabled, and
   // (with allowSignup) a deleted user's old link could create a fresh account for
-  // the same email. Read the user before the caller wipes `emails`. Magic link
-  // tokens are stored under the `validateEmail`-lowercased address while stored
-  // addresses may keep original casing (e.g. OAuth accounts), so match lowercased.
-  const userDoc = await usersCollection.findOne({ _id: userId });
-  const userEmails = Array.from(
-    new Set(
-      (userDoc?.emails ?? [])
-        .map((e) => e.address?.toLowerCase())
-        .filter((address): address is string => Boolean(address))
-    )
-  );
-  if (userEmails.length > 0) {
-    await magicLinkTokensCollection.deleteMany({ email: { $in: userEmails } });
+  // the same email. Magic link tokens are stored under the `validateEmail`-lowercased
+  // address while stored addresses may keep original casing (e.g. OAuth accounts),
+  // so match lowercased.
+  const emailsToClear =
+    userEmails ?? getLowercasedUserEmails(await usersCollection.findOne({ _id: userId }));
+
+  if (emailsToClear.length > 0) {
+    await magicLinkTokensCollection.deleteMany({ email: { $in: emailsToClear } });
   }
 }
 
 export async function disableUser(userId: ObjectId) {
-  await clearTokens(userId);
-
   await usersCollection.updateOne(
     {
       _id: userId,
@@ -52,13 +55,17 @@ export async function disableUser(userId: ObjectId) {
     }
   );
 
-  // Invalidate sessions after updating the user's status so that no new session
-  // can be created during cleanup and survive account re-enablement.
+  // Clear tokens and sessions strictly after updating status so tokens and
+  // sessions active before the status change are revoked.
+  await clearTokens(userId);
   await invalidateAllUserSessions(userId);
 }
 
 export async function deleteUser(userId: ObjectId) {
-  await clearTokens(userId);
+  // Read stored emails before wiping `emails` below so magic link / one-time
+  // code tokens (keyed by email) can still be revoked after `status` becomes `'deleted'`.
+  const userDoc = await usersCollection.findOne({ _id: userId });
+  const userEmails = getLowercasedUserEmails(userDoc);
 
   await usersCollection.updateOne(
     {
@@ -75,6 +82,8 @@ export async function deleteUser(userId: ObjectId) {
     }
   );
 
-  // Invalidate sessions after updating status so no orphaned sessions remain.
+  // Clear tokens and sessions strictly after updating status so tokens and
+  // sessions active before the status change are revoked.
+  await clearTokens(userId, userEmails);
   await invalidateAllUserSessions(userId);
 }

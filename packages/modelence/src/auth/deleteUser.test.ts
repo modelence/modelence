@@ -107,7 +107,16 @@ describe('auth/deleteUser', () => {
       }
     );
     expect(mockInvalidateAllUserSessions).toHaveBeenCalledWith(userId);
-    // Invalidate sessions strictly after updating the database status
+    // Clear tokens and invalidate sessions strictly after updating the database status.
+    expect(mockEmailDeleteMany.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockUsersUpdateOne.mock.invocationCallOrder[0]
+    );
+    expect(mockResetDeleteMany.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockUsersUpdateOne.mock.invocationCallOrder[0]
+    );
+    expect(mockMagicLinkDeleteMany.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockUsersUpdateOne.mock.invocationCallOrder[0]
+    );
     expect(mockInvalidateAllUserSessions.mock.invocationCallOrder[0]).toBeGreaterThan(
       mockUsersUpdateOne.mock.invocationCallOrder[0]
     );
@@ -120,7 +129,8 @@ describe('auth/deleteUser', () => {
 
     expect(mockEmailDeleteMany).toHaveBeenCalledWith({ userId });
     expect(mockResetDeleteMany).toHaveBeenCalledWith({ userId });
-    // Magic links must be revoked before the profile update wipes `emails`.
+    // Stored emails must be read before the profile update wipes `emails` so
+    // magic links can still be revoked after `status` becomes `'deleted'`.
     expect(mockMagicLinkDeleteMany).toHaveBeenCalledWith({
       email: { $in: ['user@example.com'] },
     });
@@ -143,7 +153,16 @@ describe('auth/deleteUser', () => {
       }
     );
     expect(mockInvalidateAllUserSessions).toHaveBeenCalledWith(userId);
-    // Invalidate sessions strictly after updating the database status
+    // Clear tokens and invalidate sessions strictly after updating the database status.
+    expect(mockEmailDeleteMany.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockUsersUpdateOne.mock.invocationCallOrder[0]
+    );
+    expect(mockResetDeleteMany.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockUsersUpdateOne.mock.invocationCallOrder[0]
+    );
+    expect(mockMagicLinkDeleteMany.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockUsersUpdateOne.mock.invocationCallOrder[0]
+    );
     expect(mockInvalidateAllUserSessions.mock.invocationCallOrder[0]).toBeGreaterThan(
       mockUsersUpdateOne.mock.invocationCallOrder[0]
     );

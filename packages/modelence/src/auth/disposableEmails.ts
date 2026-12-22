@@ -1,3 +1,4 @@
+import { MongoBulkWriteError } from 'mongodb';
 import { time } from '../time';
 import { dbDisposableEmailDomains } from './db';
 
@@ -43,21 +44,19 @@ export const updateDisposableEmailListCron = {
       const batch = domains.slice(i, i + batchSize);
 
       try {
-        await dbDisposableEmailDomains.insertMany(
+        // Unordered, so a domain stored by an earlier run doesn't stop the rest of its batch.
+        await dbDisposableEmailDomains.rawCollection().insertMany(
           batch.map((domain) => ({
             domain,
             addedAt: now,
-          }))
+          })),
+          { ordered: false }
         );
       } catch (error: unknown) {
-        // MongoDB throws BulkWriteError when some documents are duplicates
-        if (
-          error &&
-          typeof error === 'object' &&
-          'name' in error &&
-          error.name === 'MongoBulkWriteError'
-        ) {
-          // console.warn(`Error inserting batch starting at index ${i}:`, error.message);
+        // Ignore only duplicate keys from domains stored by an earlier run.
+        const writeErrors = error instanceof MongoBulkWriteError ? [error.writeErrors].flat() : [];
+        if (writeErrors.length === 0 || !writeErrors.every((e) => e.code === 11000)) {
+          throw error;
         }
       }
     }
