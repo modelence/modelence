@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "modelence",
-  "version": "0.38.1",
+  "version": "0.38.2",
   "description": "Deploy almost any app to a production cloud on autopilot, as it is, from Claude Code, Cursor or Codex, with databases, scheduled jobs and monitoring built in. This package is the Modelence CLI and SDK.",
   "keywords": [
     "modelence",
