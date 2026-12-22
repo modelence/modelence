@@ -23,7 +23,7 @@ function extractFromName(from: string | undefined): string | undefined {
 }
 
 function normalizeAddressList(value: string | string[] | undefined): string[] | undefined {
-  if (!value) return undefined;
+  if (!value?.length) return undefined;
   return Array.isArray(value) ? value : [value];
 }
 
@@ -53,7 +53,12 @@ function describeManagedEmailError(error: unknown): Error {
 
 export const managedEmailProvider: EmailProvider = {
   async sendEmail(payload: EmailPayload): Promise<void> {
-    if (payload.cc || payload.bcc || payload.attachments || payload.headers) {
+    if (
+      payload.cc?.length ||
+      payload.bcc?.length ||
+      payload.attachments?.length ||
+      (payload.headers && Object.keys(payload.headers).length > 0)
+    ) {
       throw new Error(
         'Modelence managed email does not support cc, bcc, attachments, or custom headers in v1. ' +
           'Configure your own provider (Resend, SES, SMTP) to use these features. ' +
