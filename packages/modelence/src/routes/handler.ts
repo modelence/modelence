@@ -51,6 +51,14 @@ function resolveRouteAuthToken(req: Request, allowCookieAuth: boolean): string |
   return null;
 }
 
+function errorText(error: unknown): string {
+  try {
+    return String(error);
+  } catch {
+    return 'Unknown error';
+  }
+}
+
 export function createRouteHandler(
   method: string,
   path: string,
@@ -123,10 +131,16 @@ export function createRouteHandler(
       if (!isClientError) {
         logError('Error in route handler:', { error, path: req.path });
       }
+      if (res.headersSent) {
+        // Express owns a partially written response. A falsey value or the
+        // strings 'route' and 'router' would signal normal middleware flow.
+        next(error instanceof Error ? error : new Error(errorText(error)));
+        return;
+      }
       if (error instanceof ModelenceError) {
         res.status(error.status).send(error.message);
       } else {
-        res.status(500).send(String(error));
+        res.status(500).send(errorText(error));
       }
     }
   };

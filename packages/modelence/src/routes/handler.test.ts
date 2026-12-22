@@ -573,4 +573,49 @@ describe('routes/handler', () => {
     expect(res.status).toHaveBeenCalledWith(500);
     expect(res.send).toHaveBeenCalledWith('string failure');
   });
+
+  test.each([
+    new Error('write failed'),
+    new UpstreamError('source closed'),
+    new ValidationError('invalid row'),
+  ])('passes errors after a partial response to Express: %s', async (error) => {
+    const handler = createRouteHandler('GET', '/test', async ({ res }) => {
+      Object.defineProperty(res, 'headersSent', { value: true });
+      throw error;
+    });
+
+    await handler(baseReq, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(next).toHaveBeenCalledWith(error);
+    expect(res.status).not.toHaveBeenCalled();
+    expect(res.send).not.toHaveBeenCalled();
+    expect(mockLogError).toHaveBeenCalledTimes(error instanceof ValidationError ? 0 : 1);
+  });
+
+  test.each([undefined, null, false, 'route', 'router', Object.create(null)])(
+    'forwards thrown non-Errors as errors after headers are sent (case %#)',
+    async (value) => {
+      const handler = createRouteHandler('GET', '/test', async () => {
+        throw value;
+      });
+      Object.defineProperty(res, 'headersSent', { value: true });
+      await handler(baseReq, res, next);
+
+      expect(next).toHaveBeenCalledWith(expect.any(Error));
+      expect(res.send).not.toHaveBeenCalled();
+    }
+  );
+
+  test('can send a 500 when the thrown value has no string representation', async () => {
+    const handler = createRouteHandler('GET', '/test', async () => {
+      throw Object.create(null);
+    });
+
+    await handler(baseReq, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.send).toHaveBeenCalledWith('Unknown error');
+    expect(next).not.toHaveBeenCalled();
+  });
 });
