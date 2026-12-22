@@ -141,8 +141,9 @@ type FetchOptions<T> = {
 export type IndexCreationMode = 'blocking' | 'background';
 export type IndexReconcileMode = 'full' | 'drop-only' | 'create-only';
 
+// Exclude `background`: `background` is ignored by MongoDB 4.2+, so adding or
+// removing it in code must not rebuild an existing index.
 const COMPARABLE_INDEX_OPTION_FIELDS = [
-  'background',
   'bits',
   'bucketSize',
   'collation',
