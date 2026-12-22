@@ -276,11 +276,8 @@ function isDocumentRequest(req: express.Request): boolean {
     return false;
   }
 
-  // Treat as a document unless the client explicitly asked for something
-  // other than HTML. `*/*` and missing Accept (curl, health checks) count
-  // as document-ok; path-based filters below catch the genuinely non-doc cases.
-  const accept = req.get('accept') ?? '';
-  if (accept && !accept.includes('text/html') && !accept.includes('*/*')) {
+  // A more specific exclusion (text/html;q=0) wins over a wildcard.
+  if (!req.accepts('text/html')) {
     return false;
   }
 
