@@ -24,7 +24,7 @@ export const AGENT_SETUP_PROMPT = `Use ${SETUP_DOCS_URL}.md to set up Modelence 
 
 export type EnvDeclarationType = 'text' | 'secret';
 export type EnvDeclarationScope = 'build' | 'runtime';
-export type ManagedResourceType = 'postgres' | 'redis' | 'telemetry';
+export type ManagedResourceType = 'postgres' | 'redis' | 'telemetry' | 's3';
 export type PlatformResourceType = 'mongodb' | 'elastic';
 export type ResourceType = 'service' | ManagedResourceType | PlatformResourceType;
 
@@ -103,7 +103,7 @@ export function isDockerfileService(
   return resource.dockerfile !== undefined;
 }
 
-// A database, cache or telemetry ingest the deploy creates in the environment.
+// A database, cache, telemetry ingest or S3 bucket the deploy creates in the environment.
 export interface ManagedResource {
   type: ManagedResourceType;
 }
@@ -125,7 +125,12 @@ export type AppResource = ServiceResource | ManagedResource | PlatformResource;
 // Checked by name: the CLI reads the file before Studio validates it, so a
 // missing or misspelled type must not pass as a managed resource.
 export function isManagedResource(resource: AppResource): resource is ManagedResource {
-  return resource.type === 'postgres' || resource.type === 'redis' || resource.type === 'telemetry';
+  return (
+    resource.type === 'postgres' ||
+    resource.type === 'redis' ||
+    resource.type === 'telemetry' ||
+    resource.type === 's3'
+  );
 }
 
 export function isPlatformResource(resource: AppResource): resource is PlatformResource {
@@ -263,6 +268,8 @@ export function formatAppSpec(spec: AppSpec): string[] {
   for (const [name, resource] of entries) {
     if (resource.type === 'telemetry') {
       lines.push(`  telemetry: ${name}`);
+    } else if (resource.type === 's3') {
+      lines.push(`  bucket:  ${name} (s3)`);
     } else if (isPlatformResource(resource)) {
       const label = resource.type === 'mongodb' ? 'db:' : 'metrics:';
       lines.push(`  ${label.padEnd(8)} ${name} (${resource.type})`);

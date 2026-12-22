@@ -393,9 +393,11 @@ describe('plan formatting', () => {
           'main-db': { type: 'postgres' },
           cache: { type: 'redis' },
           telemetry: { type: 'telemetry' },
+          uploads: { type: 's3' },
         },
         env: {
           DATABASE_URL: { type: 'resource', resource: 'main-db', output: 'url' },
+          S3_BUCKET: { type: 'resource', resource: 'uploads', output: 'bucket' },
           OTEL_EXPORTER_OTLP_ENDPOINT: {
             type: 'resource',
             resource: 'telemetry',
@@ -410,7 +412,9 @@ describe('plan formatting', () => {
       '  db:      main-db (postgres)',
       '  db:      cache (redis)',
       '  telemetry: telemetry',
+      '  bucket:  uploads (s3)',
       '  env:     DATABASE_URL (main-db.url)',
+      '  env:     S3_BUCKET (uploads.bucket)',
       '  env:     OTEL_EXPORTER_OTLP_ENDPOINT (telemetry.endpoint)',
     ]);
   });

@@ -1,0 +1,195 @@
+---
+title: 'S3 buckets'
+description: 'Amazon S3 buckets for uploads and other files, with any S3 client'
+icon: 'box-archive'
+---
+
+An app on Modelence Cloud keeps files in Amazon S3 buckets. Each bucket is a real S3 bucket in the
+environment's [region](/cloud/regions), with an access key of its own, so the official AWS SDKs and
+any S3-compatible tool or open-source product work with it as they are.
+
+Containers have no persistent disk: each deploy replaces them, and files written to disk are lost.
+Keep uploads and other files the app needs in a bucket.
+
+<Note>
+  Buckets are available on paid plans. They are billed at what AWS charges for them; see
+  [Pricing](#pricing).
+</Note>
+
+## Add a bucket
+
+A bucket is a resource in [`modelence.config.json`](/deploy/config), and `env` passes its details to
+the app. Pick any variable names: the ones below are an example.
+
+```json modelence.config.json
+{
+  "resources": {
+    "api": {
+      "type": "service",
+      "build": { "commands": ["npm ci"] },
+      "start": { "commands": ["node server.js"] }
+    },
+    "uploads": { "type": "s3" }
+  },
+  "env": {
+    "S3_BUCKET": { "type": "resource", "resource": "uploads", "output": "bucket" },
+    "S3_REGION": { "type": "resource", "resource": "uploads", "output": "region" },
+    "S3_ENDPOINT": { "type": "resource", "resource": "uploads", "output": "endpoint" },
+    "S3_ACCESS_KEY_ID": { "type": "resource", "resource": "uploads", "output": "accessKeyId" },
+    "S3_SECRET_ACCESS_KEY": { "type": "resource", "resource": "uploads", "output": "secretAccessKey" },
+    "S3_PUBLIC_URL": { "type": "resource", "resource": "uploads", "output": "publicUrl" }
+  }
+}
+```
+
+The next deploy creates the bucket, and the new version starts once it is ready, usually within a
+minute. Each environment gets its own bucket from the same file, so staging and production never
+share files.
+
+| Output | Value |
+| --- | --- |
+| `bucket` | The bucket's name, such as `modelence-prod-6750f1c2a7d34e0012ab34cd`. |
+| `region` | The bucket's AWS region, such as `us-west-2`: the environment's region. |
+| `endpoint` | The S3 endpoint of that region, such as `https://s3.us-west-2.amazonaws.com`. AWS SDKs don't need it; tools that ask for an endpoint do. |
+| `accessKeyId` | The bucket's access key. |
+| `secretAccessKey` | The secret of that key. |
+| `publicUrl` | Where files under `public/` are read without a key, such as `https://<bucket>.s3.us-west-2.amazonaws.com/public`. |
+
+An app can declare several buckets, each with its own name, outputs and key. They count toward the
+{{maxResources}} managed resources an environment can have. Names starting with `MODELENCE_` are
+reserved, so variable names like `MODELENCE_S3_BUCKET` can't be used.
+
+## Use it from the app
+
+Pass the outputs to an S3 client. With the AWS SDK for JavaScript:
+
+```ts
+import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+
+const s3 = new S3Client({
+  region: process.env.S3_REGION,
+  credentials: {
+    accessKeyId: process.env.S3_ACCESS_KEY_ID!,
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY!,
+  },
+});
+
+await s3.send(
+  new PutObjectCommand({
+    Bucket: process.env.S3_BUCKET,
+    Key: 'reports/2026-12.csv',
+    Body: csv,
+    ContentType: 'text/csv',
+  }),
+);
+```
+
+With Python and boto3:
+
+```python
+import os
+import boto3
+
+s3 = boto3.client(
+    "s3",
+    region_name=os.environ["S3_REGION"],
+    aws_access_key_id=os.environ["S3_ACCESS_KEY_ID"],
+    aws_secret_access_key=os.environ["S3_SECRET_ACCESS_KEY"],
+)
+s3.upload_file("report.csv", os.environ["S3_BUCKET"], "reports/2026-12.csv")
+```
+
+Pass the credentials to the client explicitly, as above. If the app also uses AWS with keys of its
+own, those stay in effect for everything else.
+
+An open-source product that stores files in S3 takes the same values under its own names: tie its
+variables to the bucket's outputs in `env`. For example, a product that reads `AWS_S3_BUCKET` and
+`AWS_S3_ACCESS_KEY` gets `"AWS_S3_BUCKET": { "type": "resource", "resource": "uploads", "output":
+"bucket" }`, and so on for each value it needs.
+
+The key can read, write, list and delete the bucket's files. It can't change the bucket's settings,
+its CORS rules or its policy, or delete the bucket.
+
+## Public files
+
+Files under `public/` can be read by anyone at `publicUrl`, without a key: a file stored as
+`public/avatars/42.png` is at `<publicUrl>/avatars/42.png`. Use it for images and other assets the
+app links to.
+
+Everything else is private. To let someone download a private file, give them a presigned URL,
+which works for a limited time:
+
+```ts
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+
+const url = await getSignedUrl(
+  s3,
+  new GetObjectCommand({ Bucket: process.env.S3_BUCKET, Key: 'invoices/1042.pdf' }),
+  { expiresIn: 300 },
+);
+```
+
+## Uploads from the browser
+
+A browser can upload straight to the bucket, so large files don't pass through the app. The app
+signs an upload URL and the browser sends the file to it:
+
+```ts
+import { PutObjectCommand } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+
+// On the server: a URL the browser can PUT one file to for 5 minutes.
+const uploadUrl = await getSignedUrl(
+  s3,
+  new PutObjectCommand({ Bucket: process.env.S3_BUCKET, Key: `uploads/${fileId}`, ContentType: type }),
+  { expiresIn: 300 },
+);
+
+// In the browser:
+await fetch(uploadUrl, { method: 'PUT', body: file, headers: { 'Content-Type': type } });
+```
+
+The bucket accepts requests from any origin (CORS), so this works from the app's own domain and from
+local development. Check the file's size and type on the server before signing, since the bucket
+takes whatever a valid URL sends.
+
+## In the dashboard
+
+- **Resources** on the environment's overview lists each bucket with what it cost this month. Its
+  details show the bucket's name, region and public URL.
+- **Files** shows a bucket's files: pick the bucket at the top of the page to browse, upload, rename,
+  download or delete them. A file is shown as public when it is under `public/`.
+- **Environment variables** lists the variables `env` ties to the bucket, and reveals their values,
+  for example to copy them into a local `.env`.
+
+## Replacing the key
+
+To replace a bucket's access key, for example after it leaked, open the bucket's details under
+**Resources** and click **Replace key**. A new key is created and the environment restarts, so the
+app gets it.
+
+The old key keeps working until every container runs with the new one, so the app keeps working
+during the restart. If the restart can't run (the environment is stopped, or a deploy is in
+progress) or fails, the old key keeps working until the next deploy or restart. The key can be
+replaced again once the old one has stopped working.
+
+## Pricing
+
+A bucket costs what AWS charges for it: AWS's public
+[S3 prices](https://aws.amazon.com/s3/pricing/) for the bucket's region, for its storage, its
+requests, and the data it sends out to the internet or another region. Reading and writing from the
+app's own containers costs nothing extra for data transfer, since they are in the same region.
+
+Costs come from AWS's daily report and are usually a day behind. Each day is billed on the usage
+invoice two days after it ends, and counts toward the plan's included cloud usage like containers
+and databases. The organization's **Usage** page lists each bucket with what it stored, its
+requests and its data transfer.
+
+There is no limit on file size or on a bucket's total size beyond S3's own: one upload can be up to
+5 GB, and a multipart upload up to 5 TB.
+
+## Deleting a bucket
+
+A bucket removed from `modelence.config.json` is not deleted, and keeps its files and its cost.
+Delete it in the dashboard under **Resources**. Its key stops working right away, and the bucket
+and all of its files are permanently deleted.
