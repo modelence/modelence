@@ -281,11 +281,23 @@ Follow these steps in order. Do not skip the verification step.
      file already exists with `?version=1`, change it to `?version=2` and give every `env` entry a
      `type`.
 
-8. **Verify locally**, each service on its own:
-   - A Node.js service: run its build commands, then its start commands with `PORT=3000` set, in
-     order and exactly as written in the file, and confirm the app answers on
-     `http://localhost:3000`. For a static site, confirm the `dir` exists after the build and holds
-     `index.html`.
+8. **Verify locally.** How depends on the services in the file:
+   - Exactly one service, built with Node.js: run `npx modelence@latest verify` in the directory of
+     `modelence.config.json`. It copies the files a deploy uploads to a temporary directory, without
+     `node_modules` or uncommitted `.env` files, runs the build there, starts the result through the
+     Modelence runtime on a random `PORT`, and exits non-zero with the reason if the app doesn't
+     answer. For a static site, also confirm that it prints `GET / -> 200`: a 404 there passes, but
+     usually means the `dir` has no `index.html`.
+     - Set the variables declared without a `value`, and `MONGODB_URI` if the app uses MongoDB, in
+       the shell. Those that aren't set there come from the connected environment, if the project
+       has one (`modelence setup`).
+     - The connected environment's database URLs point to its real databases. If the build changes
+       data, or the app does as it starts, set local URLs in the shell or ask the user first. A
+       Modelence framework app does: it creates indexes and runs migrations and cron jobs.
+   - Several services, or Windows outside WSL, where `verify` doesn't run: check each Node.js service
+     on its own. Run its build commands, then its start commands with `PORT=3000` set, in order and
+     exactly as written in the file, and confirm the app answers on `http://localhost:3000`. For a
+     static site, confirm the `dir` exists after the build and holds `index.html`.
    - A Dockerfile service: build and run its image as described in
      [Verifying the build](/deploy/dockerfile#verifying-the-build).
 
