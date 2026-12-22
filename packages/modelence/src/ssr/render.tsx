@@ -39,9 +39,17 @@ function ensureSsrResolversInstalled() {
 }
 
 export class SsrClientDisconnectedError extends Error {
-  constructor(message = 'SSR response stream closed before streaming completed') {
+  cause?: unknown;
+
+  constructor(
+    message = 'SSR response stream closed before streaming completed',
+    options?: { cause?: unknown }
+  ) {
     super(message);
     this.name = 'SsrClientDisconnectedError';
+    if (options && 'cause' in options) {
+      this.cause = options.cause;
+    }
   }
 }
 
@@ -131,11 +139,19 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
     );
   });
 
+  let queryClientCleared = false;
+  const clearQueryClient = () => {
+    if (!queryClientCleared) {
+      queryClientCleared = true;
+      queryClient.clear();
+    }
+  };
+
   // Await so shell errors surface before the caller starts piping.
   try {
     await shellReady;
   } catch (error) {
-    queryClient.clear();
+    clearQueryClient();
     throw error;
   }
 
@@ -144,7 +160,7 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
   const pipe = (destination: Writable): Promise<void> => {
     return new Promise((resolve, reject) => {
       if (!streamRef) {
-        queryClient.clear();
+        clearQueryClient();
         reject(new Error('SSR stream was not initialized'));
         return;
       }
@@ -158,7 +174,7 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
         try {
           stream.abort(error);
         } finally {
-          queryClient.clear();
+          clearQueryClient();
           reject(error);
         }
         return;
@@ -196,7 +212,7 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
         try {
           stream.abort(error);
         } finally {
-          queryClient.clear();
+          clearQueryClient();
           reject(error);
         }
       };
@@ -223,7 +239,7 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
             callback(err instanceof Error ? err : new Error(String(err)));
             return;
           } finally {
-            queryClient.clear();
+            clearQueryClient();
           }
           settled = true;
           cleanupListeners();
@@ -238,14 +254,17 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
       };
 
       const onDestinationError = (err: Error) => {
-        abortAndFail(err);
+        abortAndFail(new SsrClientDisconnectedError(undefined, { cause: err }));
       };
 
       passthrough.on('error', (err) => {
         if (settled) {
           return;
         }
-        abortAndFail(err);
+        const disconnected = destination.destroyed || destination.writableEnded;
+        abortAndFail(
+          disconnected ? new SsrClientDisconnectedError(undefined, { cause: err }) : err
+        );
         destination.destroy();
       });
       destination.on('close', onDestinationClose);

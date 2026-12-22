@@ -34,6 +34,7 @@ vi.doMock('../config/client', () => ({
 }));
 
 const { renderSsrTreeStream, SsrClientDisconnectedError } = await import('./render');
+const { getSsrContext } = await import('./context');
 
 function makeCallContext(): Context {
   // The stream renderer treats Context as opaque; it's only passed to the
@@ -207,10 +208,13 @@ describe('renderSsrTreeStream', () => {
 
     const { dest } = collectInto();
     const pipePromise = handle.pipe(dest);
+    const socketError = new Error('socket reset');
 
-    dest.destroy(new Error('socket reset'));
+    dest.destroy(socketError);
 
-    await expect(pipePromise).rejects.toThrow('socket reset');
+    const rejected = await pipePromise.catch((err) => err);
+    expect(rejected).toBeInstanceOf(SsrClientDisconnectedError);
+    expect((rejected as InstanceType<typeof SsrClientDisconnectedError>).cause).toBe(socketError);
     expect(clearSpy).toHaveBeenCalledTimes(1);
     expect(onError).toHaveBeenCalled();
     expect(dest.listenerCount('close')).toBe(0);
@@ -244,8 +248,12 @@ describe('renderSsrTreeStream', () => {
     const pipePromise = handle.pipe(failingDest);
     const closed = new Promise<void>((resolve) => failingDest.once('close', () => resolve()));
 
-    await expect(pipePromise).rejects.toThrow('write failed');
+    const rejected = await pipePromise.catch((err) => err);
     await closed;
+    expect(rejected).toBeInstanceOf(SsrClientDisconnectedError);
+    const cause = (rejected as InstanceType<typeof SsrClientDisconnectedError>).cause;
+    expect(cause).toBeInstanceOf(Error);
+    expect((cause as Error).message).toBe('write failed');
     expect(clearSpy).toHaveBeenCalledTimes(1);
     expect(onError).toHaveBeenCalled();
     expect(failingDest.destroyed).toBe(true);
@@ -271,6 +279,31 @@ describe('renderSsrTreeStream', () => {
     ).rejects.toThrow('shell boom');
 
     expect(clearSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('rejects with the original error (not SsrClientDisconnectedError) when final() throws', async () => {
+    const clearSpy = vi.spyOn(QueryClient.prototype, 'clear');
+
+    function UnserializableData() {
+      getSsrContext()?.queryClient.setQueryData(['bad'], BigInt(42));
+      return <div>rendered</div>;
+    }
+
+    const handle = await renderSsrTreeStream({
+      callContext: makeCallContext(),
+      loadingElement: null,
+      routesElement: <UnserializableData />,
+    });
+
+    const { dest } = collectInto();
+    const rejected = await handle.pipe(dest).catch((err) => err);
+
+    expect(rejected).toBeInstanceOf(TypeError);
+    expect(rejected).not.toBeInstanceOf(SsrClientDisconnectedError);
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(dest.destroyed).toBe(true);
+    expect(dest.listenerCount('close')).toBe(0);
+    expect(dest.listenerCount('error')).toBe(0);
   });
 
   test('removes destination close and error listeners after normal pipe() completion', async () => {

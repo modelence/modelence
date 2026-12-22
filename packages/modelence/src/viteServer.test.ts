@@ -504,13 +504,14 @@ describe('ViteServer SSR disconnect handling', () => {
     }
   });
 
-  test('suppresses error logs when response is already destroyed even on generic error', async () => {
+  test('logs SSR render error when response is destroyed on a non-disconnect error', async () => {
     ssrTestServer.enableSsr();
 
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const renderError = new TypeError('Do not know how to serialize a BigInt');
     const handleSsrSpy = vi
       .spyOn(ssrTestServer as unknown as { handleSsr: () => Promise<void> }, 'handleSsr')
-      .mockRejectedValueOnce(new Error('write after destroy'));
+      .mockRejectedValueOnce(renderError);
 
     const res = makeSsrResponse({
       destroyed: true,
@@ -520,8 +521,11 @@ describe('ViteServer SSR disconnect handling', () => {
     });
     try {
       await ssrTestServer.handler(makeSsrRequest(), res);
-      expect(consoleErrorSpy).not.toHaveBeenCalled();
-      expect(res.end).not.toHaveBeenCalled();
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        'SSR render error:',
+        expect.objectContaining({ url: '/dashboard', method: 'GET', error: renderError })
+      );
+      expect(res.end).toHaveBeenCalledTimes(1);
     } finally {
       handleSsrSpy.mockRestore();
       consoleErrorSpy.mockRestore();
