@@ -203,6 +203,17 @@ const isSameIndexKey = (left: unknown, right: unknown): boolean => {
 };
 
 /**
+ * The collation options MongoDB defaults the same way for every locale. The others (caseFirst,
+ * alternate, normalization, backwards) vary, so their value alone doesn't say it was declared.
+ */
+const DEFAULT_COLLATION_OPTIONS: Document = {
+  strength: 3,
+  caseLevel: false,
+  numericOrdering: false,
+  maxVariable: 'punct',
+};
+
+/**
  * MongoDB reports an index's collation fully expanded (every option plus the ICU `version`),
  * while code declares only the fields it sets, e.g. { locale: 'en', strength: 2 }. Compare the
  * declared fields only, or an unchanged index looks different on every startup and is rebuilt.
@@ -217,8 +228,17 @@ const isSameCollation = (existing: unknown, desired: unknown): boolean => {
     return isDeepStrictEqual(existing, desired);
   }
 
-  return Object.entries(desired).every(([field, value]) =>
-    isDeepStrictEqual(existing[field], value)
+  // An option that was removed from the code has to return to its default.
+  const hasOnlyDefaultsOmitted = Object.entries(DEFAULT_COLLATION_OPTIONS).every(
+    ([field, defaultValue]) =>
+      desired[field] !== undefined ||
+      existing[field] === undefined ||
+      existing[field] === defaultValue
+  );
+
+  return (
+    hasOnlyDefaultsOmitted &&
+    Object.entries(desired).every(([field, value]) => isDeepStrictEqual(existing[field], value))
   );
 };
 

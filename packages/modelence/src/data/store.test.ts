@@ -306,6 +306,19 @@ describe('data/store', () => {
     expect(collectionMock.createIndexes).not.toHaveBeenCalled();
   });
 
+  const EXPANDED_EN_COLLATION = {
+    locale: 'en',
+    caseLevel: false,
+    caseFirst: 'off',
+    strength: 3,
+    numericOrdering: false,
+    alternate: 'non-ignorable',
+    maxVariable: 'punct',
+    normalization: false,
+    backwards: false,
+    version: '57.1',
+  };
+
   const createListingMock = (existingIndexes: unknown[]) => ({
     listIndexes: vi.fn().mockReturnValue({
       toArray: vi
@@ -611,6 +624,58 @@ describe('data/store', () => {
 
     expect(collectionMock.dropIndex).toHaveBeenCalledWith('_modelence_handle_1');
     expect(collectionMock.createIndexes).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    { removed: 'strength', existing: { strength: 2 } },
+    { removed: 'caseLevel', existing: { caseLevel: true } },
+    { removed: 'numericOrdering', existing: { numericOrdering: true } },
+    { removed: 'maxVariable', existing: { maxVariable: 'space' } },
+  ])(
+    'createIndexes rebuilds a collation index when $removed is no longer declared',
+    async ({ existing }) => {
+      const store = createStore({
+        indexes: [{ key: { handle: 1 }, unique: true, collation: { locale: 'en' } }],
+      });
+      const collectionMock = createListingMock([
+        {
+          name: '_modelence_handle_1',
+          key: { handle: 1 },
+          unique: true,
+          collation: { ...EXPANDED_EN_COLLATION, ...existing },
+        },
+      ]);
+      (store as unknown as { collection: typeof collectionMock }).collection = collectionMock;
+
+      await store.createIndexes();
+
+      expect(collectionMock.dropIndex).toHaveBeenCalledWith('_modelence_handle_1');
+      expect(collectionMock.createIndexes).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  test('createIndexes keeps an index whose omitted collation fields have the defaults of its locale', async () => {
+    const store = createStore({
+      indexes: [
+        { key: { a: 1 }, collation: { locale: 'en' } },
+        { key: { b: 1 }, collation: { locale: 'fr_CA' } },
+      ],
+    });
+    const collectionMock = createListingMock([
+      { name: '_modelence_a_1', key: { a: 1 }, collation: EXPANDED_EN_COLLATION },
+      {
+        name: '_modelence_b_1',
+        key: { b: 1 },
+        // fr_CA is a locale where MongoDB defaults backwards to true
+        collation: { ...EXPANDED_EN_COLLATION, locale: 'fr_CA', backwards: true },
+      },
+    ]);
+    (store as unknown as { collection: typeof collectionMock }).collection = collectionMock;
+
+    await store.createIndexes();
+
+    expect(collectionMock.dropIndex).not.toHaveBeenCalled();
+    expect(collectionMock.createIndexes).not.toHaveBeenCalled();
   });
 
   test('createIndexes replaces conflicting manual indexes with code-defined index names', async () => {
