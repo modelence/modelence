@@ -70,7 +70,10 @@ describe('migration/index', () => {
       { version: 2, description: 'second migration', handler: handlerTwo },
     ]);
 
-    expect(mockFetch).toHaveBeenCalledWith({ version: { $in: [1, 2] } });
+    expect(mockFetch).toHaveBeenCalledWith(
+      { $or: [{ version: { $in: [1, 2] } }, { status: 'failed' }] },
+      { projection: { version: 1, status: 1 } }
+    );
     expect(handlerOne).not.toHaveBeenCalled();
     expect(handlerTwo).toHaveBeenCalledTimes(1);
     expect(mockUpsertOne).toHaveBeenCalledWith(
@@ -88,6 +91,107 @@ describe('migration/index', () => {
       source: 'migrations',
     });
     expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
+  });
+
+  test('blocks a higher version on restart without retrying the failed migration', async () => {
+    mockFetch
+      .mockResolvedValueOnce([{ version: 1, status: 'failed' }] as never)
+      .mockResolvedValueOnce([] as never);
+    const first = vi.fn();
+    const second = vi.fn();
+
+    await runMigrations([
+      { version: 1, description: 'first', handler: first },
+      { version: 2, description: 'second', handler: second },
+    ]);
+
+    expect(first).not.toHaveBeenCalled();
+    expect(second).not.toHaveBeenCalled();
+    expect(mockUpsertOne).not.toHaveBeenCalled();
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      2,
+      { status: 'completed' },
+      { sort: { version: -1 }, limit: 1, projection: { version: 1 } }
+    );
+    expect(mockLogError).toHaveBeenCalledWith(
+      'Migrations blocked by failed migration v1; delete or update its _modelenceMigrations record to continue',
+      {
+        source: 'migrations',
+      }
+    );
+    expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
+  });
+
+  test('does not block when a higher version already completed (failed v1, completed v2, pending v3)', async () => {
+    mockFetch
+      .mockResolvedValueOnce([
+        { version: 1, status: 'failed' },
+        { version: 2, status: 'completed' },
+      ] as never)
+      .mockResolvedValueOnce([{ version: 2 }] as never);
+    const first = vi.fn();
+    const second = vi.fn();
+    const third = vi.fn(async () => 'ran-three');
+
+    await runMigrations([
+      { version: 1, description: 'first', handler: first },
+      { version: 2, description: 'second', handler: second },
+      { version: 3, description: 'third', handler: third },
+    ]);
+
+    expect(first).not.toHaveBeenCalled();
+    expect(second).not.toHaveBeenCalled();
+    expect(third).toHaveBeenCalledTimes(1);
+    expect(mockUpsertOne).toHaveBeenCalledTimes(1);
+    expect(mockUpsertOne).toHaveBeenCalledWith(
+      { version: 3 },
+      { $set: expect.objectContaining({ version: 3, status: 'completed', output: 'ran-three' }) }
+    );
+    expect(mockLogError).not.toHaveBeenCalled();
+    expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
+  });
+
+  test('does not block when a removed higher version already completed', async () => {
+    mockFetch
+      .mockResolvedValueOnce([{ version: 1, status: 'failed' }] as never)
+      .mockResolvedValueOnce([{ version: 2 }] as never);
+    const third = vi.fn(async () => 'ran-three');
+
+    await runMigrations([{ version: 3, description: 'third', handler: third }]);
+
+    expect(third).toHaveBeenCalledTimes(1);
+    expect(mockLogError).not.toHaveBeenCalled();
+    expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
+  });
+
+  test('runs lower pending versions even when a higher pending version appears earlier in the array', async () => {
+    mockFetch
+      .mockResolvedValueOnce([
+        { version: 4, status: 'failed' },
+        { version: 2, status: 'failed' },
+      ] as never)
+      .mockResolvedValueOnce([] as never);
+    const first = vi.fn();
+    const third = vi.fn();
+
+    await runMigrations(
+      [
+        { version: 3, description: 'third', handler: third },
+        { version: 1, description: 'first', handler: first },
+      ],
+      { lockMode: 'skip' }
+    );
+
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(third).not.toHaveBeenCalled();
+    expect(mockLogError).toHaveBeenCalledTimes(1);
+    expect(mockLogError).toHaveBeenCalledWith(
+      'Migrations blocked by failed migration v2; delete or update its _modelenceMigrations record to continue',
+      {
+        source: 'migrations',
+      }
+    );
+    expect(mockReleaseLock).not.toHaveBeenCalled();
   });
 
   test('supports lockMode skip without lock acquire/release', async () => {
@@ -120,9 +224,82 @@ describe('migration/index', () => {
         }),
       }
     );
-    expect(mockLogInfo).toHaveBeenCalledWith('Migration v3 is failed: boom', {
+    expect(mockLogError).toHaveBeenCalledWith('Migration v3 is failed: boom', {
       source: 'migrations',
     });
+  });
+
+  test('stops running subsequent migrations after a failure', async () => {
+    const handlerOne = vi.fn(async () => {
+      throw new Error('v1 failed');
+    });
+    const handlerTwo = vi.fn(async () => 'ran-two');
+
+    await runMigrations([
+      { version: 1, description: 'first', handler: handlerOne },
+      { version: 2, description: 'second', handler: handlerTwo },
+    ]);
+
+    expect(handlerOne).toHaveBeenCalledTimes(1);
+    expect(handlerTwo).not.toHaveBeenCalled();
+    expect(mockUpsertOne).toHaveBeenCalledTimes(1);
+    expect(mockUpsertOne).toHaveBeenCalledWith(
+      { version: 1 },
+      { $set: expect.objectContaining({ version: 1, status: 'failed', output: 'v1 failed' }) }
+    );
+    expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
+  });
+
+  test('stops at a later failure after earlier migrations complete', async () => {
+    const handlerOne = vi.fn(async () => 'ran-one');
+    const handlerTwo = vi.fn(async () => {
+      throw new Error('v2 failed');
+    });
+    const handlerThree = vi.fn(async () => 'ran-three');
+
+    await runMigrations([
+      { version: 1, description: 'first', handler: handlerOne },
+      { version: 2, description: 'second', handler: handlerTwo },
+      { version: 3, description: 'third', handler: handlerThree },
+    ]);
+
+    expect(handlerThree).not.toHaveBeenCalled();
+    expect(mockUpsertOne).toHaveBeenCalledTimes(2);
+    expect(mockUpsertOne).toHaveBeenCalledWith(
+      { version: 1 },
+      { $set: expect.objectContaining({ status: 'completed' }) }
+    );
+    expect(mockUpsertOne).toHaveBeenCalledWith(
+      { version: 2 },
+      { $set: expect.objectContaining({ status: 'failed', output: 'v2 failed' }) }
+    );
+    expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
+  });
+
+  test.each([
+    ['a string', 'string failure', 'string failure'],
+    ['a number', 42, '42'],
+    ['undefined', undefined, 'undefined'],
+  ])('records and stops on a migration that throws %s', async (_label, thrown, expected) => {
+    const handlerOne = vi.fn(async () => {
+      throw thrown;
+    });
+    const handlerTwo = vi.fn(async () => 'ran-two');
+
+    await runMigrations([
+      { version: 1, description: 'first', handler: handlerOne },
+      { version: 2, description: 'second', handler: handlerTwo },
+    ]);
+
+    expect(handlerTwo).not.toHaveBeenCalled();
+    expect(mockUpsertOne).toHaveBeenCalledWith(
+      { version: 1 },
+      { $set: expect.objectContaining({ version: 1, status: 'failed', output: expected }) }
+    );
+    expect(mockLogError).toHaveBeenCalledWith(`Migration v1 is failed: ${expected}`, {
+      source: 'migrations',
+    });
+    expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
   });
 
   test('releases lock if unexpected error occurs before migration loop', async () => {
