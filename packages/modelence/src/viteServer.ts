@@ -19,12 +19,21 @@ const CLIENT_BUILD_DIR = './.modelence/build/client'.replace(/\\/g, '/');
 const SSR_BUILD_DIR = './.modelence/build/ssr'.replace(/\\/g, '/');
 // Resolved relative to Vite's `root` (./src/client).
 const SSR_ENTRY_VIRTUAL_PATH = '/index.tsx';
-// Match the empty root container regardless of attribute order/quoting/extra
-// attributes (e.g. `<div id='root' class="app">`) and whitespace variants Vite
-// may emit. Capture group 1 is the opening tag so its attributes are preserved
-// when we stream our own content into it.
-const ROOT_PLACEHOLDER_REGEX = /(<div\b[^>]*\bid\s*=\s*["']root["'][^>]*>)\s*<\/div>/i;
 const HEAD_CLOSE_TAG = '</head>';
+// Quoted values may contain ">" or text that looks like another attribute.
+// Keep the opening tag intact for hydration and inspect its attributes separately.
+const EMPTY_DIV = /(<div(?=\s)(?:[^"'<>]|"[^"]*"|'[^']*')*>)\s*<\/div\s*>/gi;
+const ATTRIBUTE = /\s([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+
+function hasRootId(openTag: string): boolean {
+  for (const [, name, doubleQuoted, singleQuoted, unquoted] of openTag.matchAll(ATTRIBUTE)) {
+    // HTML attribute names are case insensitive. The id value is case sensitive.
+    if (name.toLowerCase() === 'id') {
+      return (doubleQuoted ?? singleQuoted ?? unquoted) === 'root';
+    }
+  }
+  return false;
+}
 
 class ViteServer implements AppServer {
   private viteServer?: ViteDevServer;
@@ -309,15 +318,17 @@ export function splitTemplateAtRoot(template: string): {
   rootOpenTag: string;
   epilogue: string;
 } {
-  const match = template.match(ROOT_PLACEHOLDER_REGEX);
-  if (!match || match.index === undefined) {
-    throw new Error('SSR template is missing the expected `<div id="root"></div>` placeholder.');
+  for (const match of template.matchAll(EMPTY_DIV)) {
+    const rootOpenTag = match[1];
+    if (hasRootId(rootOpenTag)) {
+      return {
+        prelude: template.slice(0, match.index),
+        rootOpenTag,
+        epilogue: template.slice(match.index + match[0].length),
+      };
+    }
   }
-  const prelude = template.slice(0, match.index);
-  const epilogue = template.slice(match.index + match[0].length);
-  // Preserve the template's own opening tag (with any attributes) so the
-  // streamed root matches what the client hydrates against.
-  return { prelude, rootOpenTag: match[1], epilogue };
+  throw new Error('SSR template is missing the expected `<div id="root"></div>` placeholder.');
 }
 
 // Insert CSS <link>s before </head> so styles ship with the first chunk.

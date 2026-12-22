@@ -443,6 +443,31 @@ describe('splitTemplateAtRoot', () => {
     expect(rootOpenTag).toBe('<div id="root">');
   });
 
+  test('streams into the actual root after empty divs with similar attributes', () => {
+    const prelude = [
+      '<div data-id="root"></div>',
+      '<div aria-labelledby="root" data-testid="root"></div>',
+      '<div title=\'example id="root"\'></div>',
+      '<div id="ROOT"></div>',
+    ].join('');
+    const rootOpenTag = '<div class="app" ID = "root" data-title="x > y">';
+    const epilogue = '<script type="module" src="/src/index.tsx"></script>';
+    expect(splitTemplateAtRoot(prelude + rootOpenTag + '\n</div>' + epilogue)).toEqual({
+      prelude,
+      rootOpenTag,
+      epilogue,
+    });
+  });
+
+  test('does not use a data attribute as a fallback mount point', () => {
+    expect(() => splitTemplateAtRoot('<div data-id="root"></div>')).toThrow(/placeholder/);
+  });
+
+  test('preserves an unquoted root id and quoted attributes containing angle brackets', () => {
+    const rootOpenTag = '<div title="x > y" id=root hidden>';
+    expect(splitTemplateAtRoot(rootOpenTag + '</div>').rootOpenTag).toBe(rootOpenTag);
+  });
+
   test('throws when no root placeholder is present', () => {
     expect(() => splitTemplateAtRoot('<body><div id="app"></div></body>')).toThrow(
       /missing the expected/
