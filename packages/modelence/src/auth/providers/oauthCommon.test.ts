@@ -1053,6 +1053,27 @@ describe('auth/providers/oauthCommon', () => {
     });
 
     describe('Flow: Brand New User', () => {
+      test('rejects new user signup when provider email is unverified', async () => {
+        mockUsersFindOne.mockResolvedValueOnce(null as never).mockResolvedValueOnce(null as never);
+        const onBeforeSignup = vi.fn();
+        mockGetAuthConfig.mockReturnValue({ ...authConfig, onBeforeSignup });
+
+        await moduleExports.handleOAuthUserAuthentication(req, res, {
+          id: 'google-id',
+          email: 'victim@company.com',
+          emailVerified: false,
+          providerName: 'google',
+        });
+
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'A verified email address is required for google signup.',
+        });
+        expect(mockUsersInsertOne).not.toHaveBeenCalled();
+        expect(mockStartUserSession).not.toHaveBeenCalled();
+        expect(onBeforeSignup).not.toHaveBeenCalled();
+      });
+
       test('creates new user when no existing records found', async () => {
         mockUsersFindOne.mockResolvedValueOnce(null as never).mockResolvedValueOnce(null as never);
         const insertedId = new ObjectId();

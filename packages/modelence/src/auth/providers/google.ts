@@ -118,6 +118,17 @@ async function handleGoogleAuthenticationCallback(req: Request, res: Response) {
     // Fetch user info
     const googleUser = await fetchGoogleUserInfo(tokenData.access_token);
 
+    if (mode !== 'link' && !googleUser.verified_email) {
+      sendOAuthError(
+        res,
+        400,
+        'A verified email address is required for Google authentication.',
+        outcome,
+        'email_required'
+      );
+      return;
+    }
+
     const userData: OAuthUserData = {
       id: googleUser.id,
       email: googleUser.email,
