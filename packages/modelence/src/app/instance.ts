@@ -22,8 +22,35 @@ function getMachineKey(): string {
     }
     const generated = randomUUID();
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(file, generated + '\n');
-    return generated;
+    const temporary = path.join(dir, `.machine-id-${generated}`);
+    fs.writeFileSync(temporary, generated + '\n', { flag: 'wx' });
+    try {
+      // Publish a complete key without replacing a concurrent launch's key.
+      // Opening the final path directly can expose an empty file to a reader.
+      fs.linkSync(temporary, file);
+      return generated;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EEXIST') {
+        return fs.readFileSync(file, 'utf8').trim() || os.hostname();
+      }
+      // Some home filesystems cannot create hard links.
+      if (code === 'EPERM' || code === 'ENOTSUP' || code === 'ENOSYS') {
+        try {
+          fs.writeFileSync(file, generated + '\n', { flag: 'wx' });
+          return generated;
+        } catch {
+          return fs.readFileSync(file, 'utf8').trim() || os.hostname();
+        }
+      }
+      throw error;
+    } finally {
+      try {
+        fs.unlinkSync(temporary);
+      } catch {
+        // A cleanup failure must not change the identity already published.
+      }
+    }
   } catch {
     return os.hostname();
   }
