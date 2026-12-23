@@ -158,7 +158,8 @@ takes whatever a valid URL sends.
 - **Resources** on the environment's overview lists each bucket with what it cost this month. Its
   details show the bucket's name, region and public URL.
 - **Files** shows a bucket's files: pick the bucket at the top of the page to browse, upload, rename,
-  download or delete them. A file is shown as public when it is under `public/`.
+  download or delete them. A file is shown as public when it is under `public/`. An upload never
+  replaces a file the bucket already has: rename or delete that file first.
 - **Environment variables** lists the variables `env` ties to the bucket, and reveals their values,
   for example to copy them into a local `.env`.
 
@@ -172,6 +173,9 @@ The old key keeps working until every container runs with the new one, so the ap
 during the restart. If the restart can't run (the environment is stopped, or a deploy is in
 progress) or fails, the old key keeps working until the next deploy or restart. The key can be
 replaced again once the old one has stopped working.
+
+If the old key leaked, click **Delete old key now** in the bucket's details to stop it right away.
+Containers still running with it lose access to the bucket until the next deploy or restart.
 
 ## Pricing
 
