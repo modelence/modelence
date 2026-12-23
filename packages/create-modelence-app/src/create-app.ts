@@ -5,8 +5,17 @@ import { downloadTemplate } from 'giget';
 
 // Use GitHub's archive URL rather than giget's `github:` provider, which goes through
 // api.github.com and is limited to 60 unauthenticated requests per hour per IP
-const TEMPLATE_SOURCE =
-  'https://github.com/modelence/app-builder-empty-project/archive/refs/heads/main.tar.gz';
+const getTemplateSource = (repo: string) =>
+  `https://github.com/modelence/${repo}/archive/refs/heads/main.tar.gz`;
+
+// The template repo is being renamed, and this has to work before and after that
+async function downloadStarter(projectPath: string) {
+  try {
+    await downloadTemplate(getTemplateSource('modelence-starter'), { dir: projectPath });
+  } catch {
+    await downloadTemplate(getTemplateSource('app-builder-empty-project'), { dir: projectPath });
+  }
+}
 
 export async function createApp(projectName: string) {
   console.log(`Creating new Modelence app: ${projectName}`);
@@ -24,7 +33,7 @@ export async function createApp(projectName: string) {
   }
 
   try {
-    await downloadTemplate(TEMPLATE_SOURCE, { dir: projectPath });
+    await downloadStarter(projectPath);
 
     // Update package.json
     const packageJsonPath = path.join(projectPath, 'package.json');
