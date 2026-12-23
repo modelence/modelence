@@ -18,6 +18,24 @@ function isNavigation(request: IncomingMessage): boolean {
 }
 
 /*
+  How long an idle connection stays open. It must exceed the idle timeout of
+  the load balancer in front of the container (60s by default on AWS ALB), or
+  the router closes connections the load balancer is about to reuse, and those
+  requests fail with intermittent 502s. Node's default is 5s. Same default and
+  override as the framework's own server.
+*/
+const DEFAULT_KEEP_ALIVE_TIMEOUT_MS = 65_000;
+
+function setKeepAlive(server: Server): void {
+  const timeoutMs =
+    Number(process.env.MODELENCE_KEEP_ALIVE_TIMEOUT_MS) || DEFAULT_KEEP_ALIVE_TIMEOUT_MS;
+  server.keepAliveTimeout = timeoutMs;
+  // Must exceed keepAliveTimeout, or a request whose headers are still in
+  // flight when keep-alive expires is dropped (nodejs/node#27363).
+  server.headersTimeout = timeoutMs + 5000;
+}
+
+/*
   Serves the mounts on `port`; with an appPort, everything the mounts don't
   answer as a file is proxied there.
 */
@@ -50,6 +68,8 @@ export function startRouter(mounts: PreparedMount[], port: number, appPort: numb
       .end('Not found');
   });
 
+  setKeepAlive(server);
+
   server.on('upgrade', (request, socket, head) => {
     if (!appPort) {
       socket.destroy();
@@ -66,7 +86,12 @@ export function startRouter(mounts: PreparedMount[], port: number, appPort: numb
   // In front of an app, the app's exit ends the process once it has drained.
   if (!appPort) {
     for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-      process.on(signal, () => server.close(() => process.exit(0)));
+      process.on(signal, () => {
+        server.close(() => process.exit(0));
+        // Node 18 leaves idle connections open on close(), which would hold
+        // the exit until their keep-alive runs out.
+        server.closeIdleConnections();
+      });
     }
   }
   return server;
