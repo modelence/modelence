@@ -215,7 +215,7 @@ describe('auth/providers/google', () => {
     );
   });
 
-  test('callback handler rejects unverified Google email during sign-in without authenticating', async () => {
+  test('callback handler forwards verified_email: false so already-linked users can still sign in', async () => {
     const route = findRoute('/api/_internal/auth/google/callback');
     const handler = route.handlers[1];
 
@@ -234,9 +234,9 @@ describe('auth/providers/google', () => {
         ok: true,
         json: async () => ({
           id: 'google-id',
-          email: 'victim@company.com',
+          email: 'linked@example.com',
           verified_email: false,
-          name: 'Unverified User',
+          name: 'Linked User',
         }),
       } as never);
 
@@ -254,15 +254,21 @@ describe('auth/providers/google', () => {
       res
     );
 
-    expect(mockSendOAuthError).toHaveBeenCalledWith(
-      res,
-      400,
-      'A verified email address is required for Google authentication.',
-      { platform: 'web' },
-      'email_required'
+    expect(mockHandleOAuthUserAuthentication).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      {
+        id: 'google-id',
+        email: 'linked@example.com',
+        emailVerified: false,
+        providerName: 'google',
+        firstName: undefined,
+        lastName: undefined,
+        avatarUrl: undefined,
+      },
+      { platform: 'web' }
     );
-    expect(mockHandleOAuthUserAuthentication).not.toHaveBeenCalled();
-    expect(mockHandleOAuthProviderLink).not.toHaveBeenCalled();
+    expect(mockSendOAuthError).not.toHaveBeenCalled();
   });
 
   test('callback handler allows linking when verified_email is false for an already signed-in user', async () => {

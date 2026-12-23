@@ -213,6 +213,29 @@ describe('auth/providers/oauthCommon', () => {
         expect(authConfig.login.onSuccess).toHaveBeenCalledWith(existingUser);
       });
 
+      test('allows an already-linked user to sign in when emailVerified is false', async () => {
+        const existingUser = {
+          _id: new ObjectId(),
+          handle: 'demo',
+          status: 'active',
+          firstName: 'Existing',
+          lastName: 'User',
+          avatarUrl: 'https://existing-pic.com',
+        };
+        mockUsersFindOne.mockResolvedValueOnce(existingUser as never);
+
+        await moduleExports.handleOAuthUserAuthentication(req, res, {
+          id: 'provider-id',
+          email: 'linked@example.com',
+          emailVerified: false,
+          providerName: 'google',
+        });
+
+        expect(mockStartUserSession).toHaveBeenCalledWith('token', existingUser._id);
+        expect(res.redirect).toHaveBeenCalledWith('/');
+        expect(res.status).not.toHaveBeenCalled();
+      });
+
       test('a failing login hook does not fail the OAuth login', async () => {
         const existingUser = {
           _id: new ObjectId(),
