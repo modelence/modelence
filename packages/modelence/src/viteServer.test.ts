@@ -519,6 +519,7 @@ describe('ViteServer SSR disconnect handling', () => {
       path: '/dashboard',
       originalUrl: '/dashboard',
       get: (header: string) => (header.toLowerCase() === 'accept' ? 'text/html' : undefined),
+      accepts: (type: string) => (type === 'text/html' ? type : false),
     } as unknown as Request;
   }
 
