@@ -43,7 +43,7 @@ An environment runs up to {{maxServices}} services. More than one needs a paid p
 | `ports` | number[] | `[3000]` | The ports the process listens on, main port first, such as `[8000]` or `[15672, 5672]`. The container gets the main port as `PORT`, and the health check probes it. A Node.js service's main port is always `3000`, so it lists `3000` first, then any extra ports: `[3000, 9090]`. Up to {{maxPorts}}. Which hostname goes to which port is set in the dashboard. See [Ports](/deploy/services#ports) and [Domains](/deploy/services#domains). |
 | `watchPaths` | string[] | none: every deploy rebuilds the service | Files and folders, relative to the project root, whose changes rebuild the service, such as `["api", "shared", "package-lock.json"]`. 1 to 20 paths. See [What a deploy rebuilds](/deploy/services#what-a-deploy-rebuilds). |
 | `healthCheck` | object | `{ "type": "tcp" }` | How the platform decides a container is healthy. See [Health checks](#health-checks). |
-| `rollout` | `"overlap"` \| `"recreate"` | `"overlap"` | How a deploy or restart replaces running containers. Leave it out for almost every service. `"overlap"` starts the new ones and stops the old ones once the new ones are healthy, so the service stays up and both versions run for a while. `"recreate"` stops the old ones first, so the service is down on every deploy and restart until a new container is up, however many containers it runs. Use it only when a second copy would break something, such as a bot that is allowed one connection or a scheduler that would run a job twice, and keep that service on one container, because `rollout` doesn't stop two containers from both running it. Don't use it on a service that takes web traffic. |
+| `rollout` | `"overlap"` \| `"recreate"` | `"overlap"` | How a deploy or restart replaces running containers. Leave it out. **WARNING: `"recreate"` causes downtime on every deploy and every restart.** It is not recommended; read [Rollout](#rollout) before setting it. |
 | `stopTimeout` | number | `{{stopTimeoutDefault}}` | Seconds a stopping container gets between `SIGTERM` and `SIGKILL`, {{stopTimeoutMin}} to {{stopTimeoutMax}}. Requests can still reach it for about {{requestsAfterSigtermSeconds}} seconds after `SIGTERM`, public and private alike: from callers that looked up its address just before, and over connections already open. To stop without dropping any, keep serving for 10 to 15 seconds after `SIGTERM`, then close open connections and exit. That needs a `stopTimeout` longer than the wait plus the time to close connections; the default of 30 is. With a lower one, the container is killed while it still serves. |
 
 ### Keys of a Node.js service
@@ -80,6 +80,30 @@ listens.
 
 The check connects from outside the container, so the process must listen on `0.0.0.0`, not only on
 `127.0.0.1`.
+
+### Rollout
+
+Leave `rollout` out. The default, `"overlap"`, starts the new containers and stops the old ones once
+the new ones are healthy, so the service stays up during a deploy. Both versions run for a while.
+
+<Warning>
+**WARNING: `"rollout": "recreate"` causes downtime on every deploy and every restart.** It stops all
+of the service's containers before it starts new ones, so nothing is running until a new container is
+up, and running more containers doesn't prevent that. It is not recommended. Don't set it unless you
+really need it and know exactly what it does.
+
+Never set it on a service that takes web traffic, and never to work around a migration or another
+script that runs at start.
+</Warning>
+
+`"recreate"` is only for a process that breaks if two copies run at the same moment, even briefly, and
+that can't be made safe another way. An example is a bot whose provider allows a single connection.
+For jobs on a timer, have each job take a lock in the database instead. A service that does need
+`"recreate"` must also stay on one container, because `rollout` doesn't stop two containers from
+running side by side between deploys.
+
+A coding agent must not set `"recreate"` on its own: it first tells the user that the service will go
+down on every deploy and restart, and sets it only if the user agrees.
 
 ### Missing, empty and none
 

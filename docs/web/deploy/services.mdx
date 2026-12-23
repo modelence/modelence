@@ -217,8 +217,13 @@ run side by side for a while, which is fine for a job queue such as BullMQ, wher
 one worker at a time.
 
 A scheduler that starts jobs on a timer is different, because two copies would each run every job.
-Keep it on one container and set [`"rollout": "recreate"`](/deploy/config#keys-of-every-service), so
-the old one stops before the new one starts, or have each job take a lock in the database.
+Have each job take a lock in the database, so it runs once however many copies there are.
+
+<Warning>
+**WARNING: don't use `"rollout": "recreate"` for this unless a lock is really not possible.** It stops
+the scheduler before it starts the new one, which causes downtime on every deploy and every restart,
+and jobs due during that time don't run. See [Rollout](/deploy/config#rollout).
+</Warning>
 
 **An npm workspaces monorepo** with a site and an internal API that both import
 `packages/shared`:
