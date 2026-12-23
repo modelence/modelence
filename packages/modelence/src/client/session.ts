@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { z } from 'zod';
 import { callMethod } from './method';
@@ -263,6 +264,12 @@ export function useSession() {
   if (typeof window === 'undefined' && ssrSessionResolver) {
     return { user: ssrSessionResolver() };
   }
-  const user = useSessionStore((state) => state.user);
+  const user = useSyncExternalStore(useSessionStore.subscribe, getCurrentUser, getCurrentUser);
   return { user };
+}
+
+// zustand hydrates from its initial state (no user), but hydrateSession has
+// already stored the ssr user, so hydration must read the current state
+function getCurrentUser() {
+  return useSessionStore.getState().user;
 }
