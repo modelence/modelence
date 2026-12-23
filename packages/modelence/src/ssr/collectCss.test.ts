@@ -1,5 +1,14 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'vite';
 import { describe, test, expect } from 'vitest';
-import { renderStylesheetLinks, buildEarlyHintsLink, type CssAssets } from './collectCss';
+import {
+  collectDevCssAssets,
+  renderStylesheetLinks,
+  buildEarlyHintsLink,
+  type CssAssets,
+} from './collectCss';
 
 describe('renderStylesheetLinks', () => {
   test('emits a <link rel="stylesheet"> tag for every asset', () => {
@@ -40,5 +49,53 @@ describe('buildEarlyHintsLink', () => {
 
   test('returns empty array for no assets', () => {
     expect(buildEarlyHintsLink({ hrefs: [], source: 'dev' })).toEqual([]);
+  });
+});
+
+describe('collectDevCssAssets', () => {
+  test('keeps imported styles separate from CSS requested as a string or URL', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'modelence-ssr-css-'));
+    const server = await createServer({
+      root,
+      configFile: false,
+      server: { middlewareMode: true, hmr: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+    });
+
+    try {
+      await writeFile(
+        join(root, 'index.tsx'),
+        `import './page.css';
+         import './nested';
+         import './separate.css?raw';
+         import './separate.css';
+         import './embedded.css?v=1&inline';
+         export { default as text } from './shadow.css?inline';
+         export { default as raw } from './print.css?raw';
+         export { default as url } from './alternate.css?url';`
+      );
+      await writeFile(join(root, 'nested.js'), "import './page.css'; import './theme.css?v=1';");
+      for (const name of [
+        'page',
+        'theme',
+        'shadow',
+        'print',
+        'alternate',
+        'separate',
+        'embedded',
+      ]) {
+        await writeFile(join(root, name + '.css'), 'body { color: red }');
+      }
+
+      const entry = await server.ssrLoadModule('/index.tsx');
+      expect(entry.text).toContain('color: red');
+      expect(entry.raw).toContain('color: red');
+      expect(entry.url).toContain('alternate.css');
+      const assets = collectDevCssAssets(server, '/index.tsx');
+      expect(assets.hrefs.sort()).toEqual(['/page.css', '/separate.css', '/theme.css?v=1']);
+    } finally {
+      await server.close();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

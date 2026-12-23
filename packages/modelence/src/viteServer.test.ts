@@ -42,7 +42,8 @@ vi.doMock('fs', () => ({
 }));
 
 // Import after mocking
-const { splitTemplateAtRoot } = await import('./viteServer');
+const { splitTemplateAtRoot, viteServer: ssrTestServer } = await import('./viteServer');
+const { SsrClientDisconnectedError } = await import('./ssr/render');
 
 const createResponse = (): Response => {
   const response = {
@@ -371,6 +372,63 @@ describe('safelyMergeConfig', () => {
 
     expect(plugins).toContain(asyncPlugin);
   });
+
+  test('includes Modelence sensitive paths and Vite defaults in server.fs.deny and preserves them across user overrides', async () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'development';
+    try {
+      vi.resetModules();
+      mockReactPlugin.mockReturnValue({ name: 'vite:react', marker: 'framework' });
+      mockExistsSync.mockReturnValue(false);
+      mockLoadConfigFromFile.mockResolvedValue(
+        createLoadConfigResult({
+          server: {
+            fs: {
+              deny: ['**/custom-secret/**'],
+            },
+          },
+        })
+      );
+      mockMergeConfig.mockImplementation((base: UserConfig, user: UserConfig) => ({
+        ...base,
+        ...user,
+        server: {
+          ...base.server,
+          ...user.server,
+          fs: {
+            ...base.server?.fs,
+            ...user.server?.fs,
+            deny: [...(base.server?.fs?.deny ?? []), ...(user.server?.fs?.deny ?? [])],
+          },
+        },
+      }));
+      mockCreateServer.mockResolvedValue({ middlewares: [] } as unknown as ViteDevServer);
+
+      const { viteServer } = await import('./viteServer');
+      await viteServer.init({ httpServer: {} as import('http').Server });
+
+      const resolvedConfig = mockCreateServer.mock.calls[0][0];
+      const deny = resolvedConfig.server?.fs?.deny ?? [];
+      const expectedServerDir = `${process.cwd().replace(/\\/g, '/')}/src/server/**`;
+
+      expect(deny).toEqual(
+        expect.arrayContaining([
+          '.env',
+          '.env.*',
+          '*.{crt,pem}',
+          '**/.git/**',
+          '.modelence.env',
+          '.modelence.*.env',
+          '.modelence.env.*',
+          '**/.modelence/**',
+          expectedServerDir,
+          '**/custom-secret/**',
+        ])
+      );
+    } finally {
+      process.env.NODE_ENV = originalNodeEnv;
+    }
+  });
 });
 
 describe('modelenceAssetPlugin', () => {
@@ -447,5 +505,110 @@ describe('splitTemplateAtRoot', () => {
     expect(() => splitTemplateAtRoot('<body><div id="app"></div></body>')).toThrow(
       /missing the expected/
     );
+  });
+});
+
+describe('ViteServer SSR disconnect handling', () => {
+  afterEach(() => {
+    (ssrTestServer as unknown as { ssrEnabled: boolean }).ssrEnabled = false;
+  });
+
+  function makeSsrRequest(): Request {
+    return {
+      method: 'GET',
+      path: '/dashboard',
+      originalUrl: '/dashboard',
+      get: (header: string) => (header.toLowerCase() === 'accept' ? 'text/html' : undefined),
+    } as unknown as Request;
+  }
+
+  function makeSsrResponse(overrides: Record<string, unknown> = {}) {
+    const res = {
+      destroyed: false,
+      writableFinished: false,
+      writableEnded: false,
+      headersSent: false,
+      sendFile: vi.fn(),
+      status: vi.fn().mockReturnThis(),
+      send: vi.fn().mockReturnThis(),
+      end: vi.fn(),
+      ...overrides,
+    };
+    return res as unknown as Response & {
+      sendFile: Mock;
+      end: Mock;
+    };
+  }
+
+  test('does not log SSR render errors when client disconnects during streaming', async () => {
+    ssrTestServer.enableSsr();
+
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const handleSsrSpy = vi
+      .spyOn(ssrTestServer as unknown as { handleSsr: () => Promise<void> }, 'handleSsr')
+      .mockRejectedValueOnce(new SsrClientDisconnectedError());
+
+    const res = makeSsrResponse({ destroyed: true, headersSent: true });
+    try {
+      await ssrTestServer.handler(makeSsrRequest(), res);
+      expect(handleSsrSpy).toHaveBeenCalledTimes(1);
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+      expect(res.end).toHaveBeenCalledTimes(1);
+      expect(res.sendFile).not.toHaveBeenCalled();
+    } finally {
+      handleSsrSpy.mockRestore();
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  test('logs SSR render error when response is destroyed on a non-disconnect error', async () => {
+    ssrTestServer.enableSsr();
+
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const renderError = new TypeError('Do not know how to serialize a BigInt');
+    const handleSsrSpy = vi
+      .spyOn(ssrTestServer as unknown as { handleSsr: () => Promise<void> }, 'handleSsr')
+      .mockRejectedValueOnce(renderError);
+
+    const res = makeSsrResponse({
+      destroyed: true,
+      writableFinished: false,
+      writableEnded: true,
+      headersSent: true,
+    });
+    try {
+      await ssrTestServer.handler(makeSsrRequest(), res);
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        'SSR render error:',
+        expect.objectContaining({ url: '/dashboard', method: 'GET', error: renderError })
+      );
+      expect(res.end).toHaveBeenCalledTimes(1);
+    } finally {
+      handleSsrSpy.mockRestore();
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  test('logs SSR render error and ends response when an active SSR request fails mid-stream', async () => {
+    ssrTestServer.enableSsr();
+
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const renderError = new Error('boom');
+    const handleSsrSpy = vi
+      .spyOn(ssrTestServer as unknown as { handleSsr: () => Promise<void> }, 'handleSsr')
+      .mockRejectedValueOnce(renderError);
+
+    const res = makeSsrResponse({ destroyed: false, headersSent: true });
+    try {
+      await ssrTestServer.handler(makeSsrRequest(), res);
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        'SSR render error:',
+        expect.objectContaining({ url: '/dashboard', method: 'GET', error: renderError })
+      );
+      expect(res.end).toHaveBeenCalledTimes(1);
+    } finally {
+      handleSsrSpy.mockRestore();
+      consoleErrorSpy.mockRestore();
+    }
   });
 });
