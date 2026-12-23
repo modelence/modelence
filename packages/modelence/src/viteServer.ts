@@ -26,6 +26,22 @@ const SSR_ENTRY_VIRTUAL_PATH = '/index.tsx';
 const ROOT_PLACEHOLDER_REGEX = /(<div\b[^>]*\bid\s*=\s*["']root["'][^>]*>)\s*<\/div>/i;
 const HEAD_CLOSE_TAG = '</head>';
 
+// Configuring `server.fs.deny` overrides Vite's built-in defaults instead of
+// appending to them, so keep Vite's defaults alongside Modelence's sensitive paths.
+const VITE_DEFAULT_FS_DENY = ['.env', '.env.*', '*.{crt,pem}', '**/.git/**'];
+
+function getModelenceFsDeny(appDir: string): string[] {
+  const serverDir = path.resolve(appDir, 'src/server').replace(/\\/g, '/');
+  return [
+    ...VITE_DEFAULT_FS_DENY,
+    '.modelence.env',
+    '.modelence.*.env',
+    '.modelence.env.*',
+    '**/.modelence/**',
+    `${serverDir}/**`,
+  ];
+}
+
 class ViteServer implements AppServer {
   private viteServer?: ViteDevServer;
   private config?: UserConfig;
@@ -409,6 +425,18 @@ function safelyMergeConfig(baseConfig: UserConfig, userConfig: UserConfig) {
       .reverse(); // Back to the original order
   }
 
+  const baseDeny = baseConfig.server?.fs?.deny ?? [];
+  if (baseDeny.length > 0) {
+    const existingDeny = mergedConfig.server?.fs?.deny ?? [];
+    mergedConfig.server = {
+      ...mergedConfig.server,
+      fs: {
+        ...mergedConfig.server?.fs,
+        deny: Array.from(new Set([...baseDeny, ...existingDeny])),
+      },
+    };
+  }
+
   return mergedConfig;
 }
 
@@ -448,6 +476,9 @@ async function getConfig(httpServer?: import('http').Server, options: { ssr?: bo
     server: {
       middlewareMode: true,
       hmr: httpServer ? { server: httpServer } : undefined,
+      fs: {
+        deny: getModelenceFsDeny(appDir),
+      },
     },
     appType: options.ssr ? 'custom' : 'spa',
     root: './src/client',

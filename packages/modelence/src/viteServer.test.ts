@@ -372,6 +372,63 @@ describe('safelyMergeConfig', () => {
 
     expect(plugins).toContain(asyncPlugin);
   });
+
+  test('includes Modelence sensitive paths and Vite defaults in server.fs.deny and preserves them across user overrides', async () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'development';
+    try {
+      vi.resetModules();
+      mockReactPlugin.mockReturnValue({ name: 'vite:react', marker: 'framework' });
+      mockExistsSync.mockReturnValue(false);
+      mockLoadConfigFromFile.mockResolvedValue(
+        createLoadConfigResult({
+          server: {
+            fs: {
+              deny: ['**/custom-secret/**'],
+            },
+          },
+        })
+      );
+      mockMergeConfig.mockImplementation((base: UserConfig, user: UserConfig) => ({
+        ...base,
+        ...user,
+        server: {
+          ...base.server,
+          ...user.server,
+          fs: {
+            ...base.server?.fs,
+            ...user.server?.fs,
+            deny: [...(base.server?.fs?.deny ?? []), ...(user.server?.fs?.deny ?? [])],
+          },
+        },
+      }));
+      mockCreateServer.mockResolvedValue({ middlewares: [] } as unknown as ViteDevServer);
+
+      const { viteServer } = await import('./viteServer');
+      await viteServer.init({ httpServer: {} as import('http').Server });
+
+      const resolvedConfig = mockCreateServer.mock.calls[0][0];
+      const deny = resolvedConfig.server?.fs?.deny ?? [];
+      const expectedServerDir = `${process.cwd().replace(/\\/g, '/')}/src/server/**`;
+
+      expect(deny).toEqual(
+        expect.arrayContaining([
+          '.env',
+          '.env.*',
+          '*.{crt,pem}',
+          '**/.git/**',
+          '.modelence.env',
+          '.modelence.*.env',
+          '.modelence.env.*',
+          '**/.modelence/**',
+          expectedServerDir,
+          '**/custom-secret/**',
+        ])
+      );
+    } finally {
+      process.env.NODE_ENV = originalNodeEnv;
+    }
+  });
 });
 
 describe('modelenceAssetPlugin', () => {
