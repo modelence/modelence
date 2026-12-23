@@ -52,6 +52,9 @@ type LockHeartbeat = {
 const lockHeartbeats = new Map<string, LockHeartbeat>();
 const lockGenerations = new Map<string, number>();
 
+/** Generation of the most recent DB acquisition attempt for each resource. */
+const lastAttemptGenerations = new Map<string, number>();
+
 const getLockGeneration = (resource: string): number => lockGenerations.get(resource) ?? 0;
 
 const bumpLockGeneration = (resource: string): number => {
@@ -104,10 +107,12 @@ const tryAcquireLockById = async ({
   resource,
   staleThresholdDate,
   instanceId,
+  acquiredAt,
 }: {
   resource: string;
   staleThresholdDate: Date;
   instanceId: string;
+  acquiredAt: Date;
 }): Promise<boolean> => {
   const result = await locksCollection.upsertOne(
     {
@@ -118,7 +123,7 @@ const tryAcquireLockById = async ({
       $set: {
         resource,
         instanceId,
-        acquiredAt: new Date(),
+        acquiredAt,
       },
       $setOnInsert: {
         _id: resource,
@@ -126,7 +131,32 @@ const tryAcquireLockById = async ({
     }
   );
 
-  return result.upsertedCount > 0 || result.modifiedCount > 0;
+  // An owner re-acquiring within the same millisecond matches without modifying.
+  return result.upsertedCount > 0 || result.matchedCount > 0;
+};
+
+/**
+ * Deletes the lock written by an acquisition that `releaseLock` superseded while
+ * its upsert was in flight. Matching `acquiredAt` leaves any newer lock in place.
+ */
+const rollbackLockAcquisition = async ({
+  resource,
+  instanceId,
+  acquiredAt,
+}: {
+  resource: string;
+  instanceId: string;
+  acquiredAt: Date;
+}): Promise<void> => {
+  try {
+    await locksCollection.deleteOne({ _id: resource, instanceId, acquiredAt });
+  } catch {
+    logDebug(`Failed to roll back released lock: ${resource}`, {
+      source: 'lock',
+      resource,
+      instanceId,
+    });
+  }
 };
 
 const deleteLegacyLock = async ({
@@ -343,6 +373,8 @@ export async function acquireLock(
   }
 
   const staleThresholdDate = new Date(now - lockDuration);
+  const acquiredAt = new Date(now);
+  lastAttemptGenerations.set(resource, generation);
 
   logDebug(`Attempting to acquire lock: ${resource}`, {
     source: 'lock',
@@ -355,9 +387,14 @@ export async function acquireLock(
       resource,
       staleThresholdDate,
       instanceId,
+      acquiredAt,
     });
 
     if (getLockGeneration(resource) !== generation) {
+      // A later acquireLock may already own the document, so leave it alone then.
+      if (isLockAcquired && lastAttemptGenerations.get(resource) === generation) {
+        await rollbackLockAcquisition({ resource, instanceId, acquiredAt });
+      }
       return false;
     }
 
@@ -412,13 +449,15 @@ const acquireLockById = async ({
   resource,
   staleThresholdDate,
   instanceId,
+  acquiredAt,
 }: {
   resource: string;
   staleThresholdDate: Date;
   instanceId: string;
+  acquiredAt: Date;
 }): Promise<boolean> => {
   try {
-    return await tryAcquireLockById({ resource, staleThresholdDate, instanceId });
+    return await tryAcquireLockById({ resource, staleThresholdDate, instanceId, acquiredAt });
   } catch (error) {
     // TODO(v1.0.0): Remove the legacy fallback
     // Backward compatibility: if an old lock doc exists with a non-resource _id and
@@ -436,7 +475,7 @@ const acquireLockById = async ({
       }
 
       try {
-        return await tryAcquireLockById({ resource, staleThresholdDate, instanceId });
+        return await tryAcquireLockById({ resource, staleThresholdDate, instanceId, acquiredAt });
       } catch (retryError) {
         if (isDuplicateKeyError(retryError)) {
           return false;
