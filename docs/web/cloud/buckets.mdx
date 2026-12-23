@@ -155,8 +155,10 @@ takes whatever a valid URL sends.
 
 ## In the dashboard
 
-- **Resources** on the environment's overview lists each bucket with what it cost this month. Its
-  details show the bucket's name, region and public URL.
+- **Resources** on the environment's overview lists each bucket with its estimated monthly cost and
+  what it has cost this month so far. The estimate is the last 7 days AWS has fully reported, at a
+  monthly rate, so a new bucket gets one a few days after it is created. Its details show the
+  bucket's name, region and public URL.
 - **Files** shows a bucket's files: pick the bucket at the top of the page to browse, upload, rename,
   download or delete them. A file is shown as public when it is under `public/`. An upload never
   replaces a file the bucket already has: rename or delete that file first.
