@@ -44,6 +44,42 @@ describe('telemetry/index', () => {
       expect(telemetry.redactSensitive(null)).toBe(null);
       expect(telemetry.redactSensitive(42)).toBe(42);
     });
+
+    test('redacts circular objects and arrays without retaining the input graph', () => {
+      const request: Record<string, unknown> = { token: 'raw', route: '/invoices' };
+      const history: unknown[] = [request];
+      request.history = history;
+      history.push(history);
+
+      const result = telemetry.redactSensitive(request);
+      expect(result).toEqual({
+        token: '[redacted]',
+        route: '/invoices',
+        history: ['[Circular]', '[Circular]'],
+      });
+      expect(JSON.stringify(result)).not.toContain('raw');
+      expect(history[0]).toBe(request);
+      expect(history[1]).toBe(history);
+      expect(request.token).toBe('raw');
+    });
+
+    test('copies shared values each time they occur outside the current path', () => {
+      const user = { name: 'Al', password: 'hidden' };
+      const result = telemetry.redactSensitive({ from: user, to: [user] });
+      const safe = { name: 'Al', password: '[redacted]' };
+      expect(result).toEqual({ from: safe, to: [safe] });
+    });
+
+    test('does not read values it will redact', () => {
+      const context = {
+        id: 42,
+        get authToken() {
+          throw new Error('token unavailable');
+        },
+      };
+
+      expect(telemetry.redactSensitive(context)).toEqual({ id: 42, authToken: '[redacted]' });
+    });
   });
 
   afterEach(() => {

@@ -125,8 +125,42 @@ describe('utils/index', () => {
       expect(htmlToText('<a data-href="https://example.com">Link</a>')).toBe('Link');
     });
 
+    test('should not run text into a link when there is no whitespace between blocks', () => {
+      const url = 'https://app.example.com/api/_internal/auth/magic-link?token=abc';
+      expect(
+        htmlToText(
+          `<p>Hi,</p><p><a href="${url}">${url}</a></p><p>Or enter this code:</p><p>123</p>`
+        )
+      ).toBe(`Hi, ${url} Or enter this code: 123`);
+      expect(htmlToText(`<div>${url}</div><h2 class="next">Next</h2>`)).toBe(`${url} Next`);
+      expect(htmlToText(`${url}<br />Next`)).toBe(`${url} Next`);
+    });
+
+    test('should keep words split by inline tags together', () => {
+      expect(htmlToText('<strong>S</strong>ign <em>in</em>.')).toBe('Sign in.');
+    });
+
+    test('should drop comments, styles and other hidden content', () => {
+      const html =
+        '<html><head><title>Sign in</title><style>p > a { color: red; }</style></head>' +
+        '<body><!-- a > b --><header>Acme</header><style type="text/css">.x {}</style><p>Hi</p></body></html>';
+      expect(htmlToText(html)).toBe('Acme Hi');
+    });
+
+    test('should decode HTML entities', () => {
+      expect(htmlToText('<p>You didn&#39;t ask? Fish &amp; Chips&nbsp;&copy;&#x20;2026</p>')).toBe(
+        "You didn't ask? Fish & Chips © 2026"
+      );
+      expect(htmlToText('<a href="https://example.com/reset?a=1&amp;b=2">Reset</a>')).toBe(
+        'Reset (https://example.com/reset?a=1&b=2)'
+      );
+      expect(htmlToText('&lt;b&gt; &amp;lt; &unknown; &constructor; &#99999999;')).toBe(
+        '<b> &lt; &unknown; &constructor; &#99999999;'
+      );
+    });
+
     test('should handle self-closing tags', () => {
-      expect(htmlToText('Line 1<br/>Line 2')).toBe('Line 1Line 2');
+      expect(htmlToText('Line 1<br/>Line 2')).toBe('Line 1 Line 2');
       expect(htmlToText('Image: <img src="test.jpg" />')).toBe('Image:');
     });
   });

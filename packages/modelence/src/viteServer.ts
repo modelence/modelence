@@ -26,6 +26,22 @@ const SSR_ENTRY_VIRTUAL_PATH = '/index.tsx';
 const ROOT_PLACEHOLDER_REGEX = /(<div\b[^>]*\bid\s*=\s*["']root["'][^>]*>)\s*<\/div>/i;
 const HEAD_CLOSE_TAG = '</head>';
 
+// Configuring `server.fs.deny` overrides Vite's built-in defaults instead of
+// appending to them, so keep Vite's defaults alongside Modelence's sensitive paths.
+const VITE_DEFAULT_FS_DENY = ['.env', '.env.*', '*.{crt,pem}', '**/.git/**'];
+
+function getModelenceFsDeny(appDir: string): string[] {
+  const serverDir = path.resolve(appDir, 'src/server').replace(/\\/g, '/');
+  return [
+    ...VITE_DEFAULT_FS_DENY,
+    '.modelence.env',
+    '.modelence.*.env',
+    '.modelence.env.*',
+    '**/.modelence/**',
+    `${serverDir}/**`,
+  ];
+}
+
 class ViteServer implements AppServer {
   private viteServer?: ViteDevServer;
   private config?: UserConfig;
@@ -99,6 +115,14 @@ class ViteServer implements AppServer {
       try {
         await this.handleSsr(req, res);
       } catch (error) {
+        // Client closed the connection mid-stream (or before pipe finished);
+        // settling pipe() cleanly should not flood production logs with render errors.
+        if (error instanceof Error && error.name === 'SsrClientDisconnectedError') {
+          if (res.headersSent && !res.writableEnded) {
+            res.end();
+          }
+          return;
+        }
         if (this.isDev() && this.viteServer && error instanceof Error) {
           this.viteServer.ssrFixStacktrace(error);
         }
@@ -276,11 +300,8 @@ function isDocumentRequest(req: express.Request): boolean {
     return false;
   }
 
-  // Treat as a document unless the client explicitly asked for something
-  // other than HTML. `*/*` and missing Accept (curl, health checks) count
-  // as document-ok; path-based filters below catch the genuinely non-doc cases.
-  const accept = req.get('accept') ?? '';
-  if (accept && !accept.includes('text/html') && !accept.includes('*/*')) {
+  // A more specific exclusion (text/html;q=0) wins over a wildcard.
+  if (!req.accepts('text/html')) {
     return false;
   }
 
@@ -401,6 +422,18 @@ function safelyMergeConfig(baseConfig: UserConfig, userConfig: UserConfig) {
       .reverse(); // Back to the original order
   }
 
+  const baseDeny = baseConfig.server?.fs?.deny ?? [];
+  if (baseDeny.length > 0) {
+    const existingDeny = mergedConfig.server?.fs?.deny ?? [];
+    mergedConfig.server = {
+      ...mergedConfig.server,
+      fs: {
+        ...mergedConfig.server?.fs,
+        deny: Array.from(new Set([...baseDeny, ...existingDeny])),
+      },
+    };
+  }
+
   return mergedConfig;
 }
 
@@ -440,6 +473,9 @@ async function getConfig(httpServer?: import('http').Server, options: { ssr?: bo
     server: {
       middlewareMode: true,
       hmr: httpServer ? { server: httpServer } : undefined,
+      fs: {
+        deny: getModelenceFsDeny(appDir),
+      },
     },
     appType: options.ssr ? 'custom' : 'spa',
     root: './src/client',

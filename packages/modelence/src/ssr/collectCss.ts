@@ -4,6 +4,9 @@ import type { ViteDevServer, ModuleNode } from 'vite';
 
 const CSS_EXTENSION_REGEX = /\.(css|scss|sass|less|styl|stylus|pcss|postcss)(\?|$)/;
 
+// Vite returns these imports to the caller as data, without applying them.
+const CSS_VALUE_QUERY = /[?&](?:inline|raw|url)\b/;
+
 export type CssAssetSource = 'dev' | 'prod';
 
 export interface CssAssets {
@@ -37,9 +40,16 @@ export function collectDevCssAssets(
     }
     seen.add(mod);
 
-    if (mod.url && CSS_EXTENSION_REGEX.test(mod.url) && !hrefSet.has(mod.url)) {
-      hrefSet.add(mod.url);
-      hrefs.push(mod.url);
+    if (mod.url && CSS_EXTENSION_REGEX.test(mod.url)) {
+      // Skip the subtree too. Vite tracks the unqualified file as a
+      // dependency of a ?raw import so it can invalidate it on changes.
+      if (CSS_VALUE_QUERY.test(mod.url)) {
+        return;
+      }
+      if (!hrefSet.has(mod.url)) {
+        hrefSet.add(mod.url);
+        hrefs.push(mod.url);
+      }
     }
 
     for (const imported of mod.importedModules) {
