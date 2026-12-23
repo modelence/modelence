@@ -251,7 +251,8 @@ Follow these steps in order. Do not skip the verification step.
    `CMD`: every container runs them on every start, multiple at once during a rollout, and a slow one
    is killed by the health check partway through. Leave them out and tell the user to run them against
    the environment's database before deploying. A step may run before the server only if it is fast
-   and safe to run in parallel, such as `prisma generate`.
+   and safe to run in parallel, such as `prisma generate`. Don't set `"rollout": "recreate"` to make a
+   start step safe: it takes the service down on every deploy and restart.
 
 6. **Use the provided databases.** If the project needs MongoDB, declare a `mongodb` resource in
    step 7 and read the connection string from the `MONGODB_URI` (or `MONGO_URL`) variable instead of
@@ -273,6 +274,10 @@ Follow these steps in order. Do not skip the verification step.
    - With multiple services, put the one that serves the site first in `resources`: the first deploy
      attaches the environment's URL to it. Give each service that calls another a `"type": "resource"` variable with the other's `url`. See
      [Multiple services](/deploy/services).
+   - Leave `rollout` out. Set `"rollout": "recreate"` only on a service where a second copy would break
+     something, such as a bot that is allowed one connection or a scheduler, and never on one that
+     takes web traffic. If the web process also polls or runs jobs on a timer, move that work to a
+     service of its own, or have each run take a lock in the database.
    - Add a `telemetry` resource only when the user asks for traces or metrics, or the project already
      uses OpenTelemetry: a deploy fails on a plan without monitoring. Tie
      `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` to its outputs instead of a

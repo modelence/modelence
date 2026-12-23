@@ -23,8 +23,9 @@ containers, so the others handle traffic while one is replaced. Each container i
 
 By default a deploy starts the new version's containers next to the running ones, and the old
 containers are stopped only once the new ones are up and passing checks, so a deploy doesn't take the
-app down. A service set to [`"rollout": "recreate"`](/deploy/config#keys-of-every-service) stops its
-old containers first, for a process that must never run twice, so it has a short gap on each deploy.
+app down. A service set to [`"rollout": "recreate"`](/deploy/config#keys-of-every-service) stops all of
+its old containers first, so it is down on each deploy and restart until a new one is up, even with two
+or more containers. Keep the default for anything that takes web traffic.
 If the new version keeps crashing, the deploy is rolled back to the previous version automatically.
 
 ## Databases

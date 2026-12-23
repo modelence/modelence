@@ -202,8 +202,7 @@ neither sets `watchPaths`, and every deploy rebuilds both:
       "type": "service",
       "build": { "commands": ["npm ci", "npm run build"] },
       "start": { "commands": ["node dist/worker.js"] },
-      "healthCheck": { "type": "none" },
-      "rollout": "recreate"
+      "healthCheck": { "type": "none" }
     },
     "queue": { "type": "redis" }
   },
@@ -213,9 +212,13 @@ neither sets `watchPaths`, and every deploy rebuilds both:
 }
 ```
 
-The worker listens on no port, so it has no health check. `"rollout": "recreate"` stops the old
-worker before the new one starts, so a job is never taken by both versions. Keep the worker on one
-container if its jobs must not run twice, or have each job take a lock in the database.
+The worker listens on no port, so it has no health check. During a deploy the old and the new worker
+run side by side for a while, which is fine for a job queue such as BullMQ, where each job goes to
+one worker at a time.
+
+A scheduler that starts jobs on a timer is different, because two copies would each run every job.
+Keep it on one container and set [`"rollout": "recreate"`](/deploy/config#keys-of-every-service), so
+the old one stops before the new one starts, or have each job take a lock in the database.
 
 **An npm workspaces monorepo** with a site and an internal API that both import
 `packages/shared`:
