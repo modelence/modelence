@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'vite';
@@ -54,7 +54,8 @@ describe('buildEarlyHintsLink', () => {
 
 describe('collectDevCssAssets', () => {
   test('keeps imported styles separate from CSS requested as a string or URL', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'modelence-ssr-css-'));
+    // macOS's temp dir is a symlink, while Vite keys modules by their real path.
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'modelence-ssr-css-')));
     const server = await createServer({
       root,
       configFile: false,
