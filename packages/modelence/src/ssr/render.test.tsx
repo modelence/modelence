@@ -1,6 +1,8 @@
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { Writable } from 'node:stream';
 import React from 'react';
+import { QueryClient } from '@tanstack/react-query';
 import type { Context } from '../methods/types';
 import type { SessionInitPayload } from '../client/session';
 
@@ -31,7 +33,8 @@ vi.doMock('../config/client', () => ({
   _setSsrConfigResolver: vi.fn(),
 }));
 
-const { renderSsrTreeStream } = await import('./render');
+const { renderSsrTreeStream, SsrClientDisconnectedError } = await import('./render');
+const { getSsrContext } = await import('./context');
 
 function makeCallContext(): Context {
   // The stream renderer treats Context as opaque; it's only passed to the
@@ -59,6 +62,28 @@ function collectInto(): { dest: Writable; buffer: () => string; ended: () => boo
   };
 }
 
+function renderSuspendedStream(onError: (error: unknown) => void) {
+  const never = new Promise<never>(() => {});
+
+  function Suspended(): React.ReactNode {
+    throw never;
+  }
+
+  return renderSsrTreeStream({
+    callContext: makeCallContext(),
+    loadingElement: null,
+    routesElement: (
+      <div>
+        shell
+        <React.Suspense fallback={<div>fallback</div>}>
+          <Suspended />
+        </React.Suspense>
+      </div>
+    ),
+    onError,
+  });
+}
+
 describe('renderSsrTreeStream', () => {
   beforeEach(() => {
     mockCallInProcessMethod.mockReset();
@@ -67,6 +92,10 @@ describe('renderSsrTreeStream', () => {
       user: { id: 'user-1', email: 'a@b.c' },
       configs: {},
     } as SessionInitPayload);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   test('streams full HTML when caller writes prelude + epilogue around pipe()', async () => {
@@ -152,5 +181,213 @@ describe('renderSsrTreeStream', () => {
     const { dest } = collectInto();
     await handle.pipe(dest);
     expect(onShellReady).toHaveBeenCalledTimes(1);
+  });
+
+  test('aborts React stream and clears QueryClient when destination closes early during Suspense', async () => {
+    const clearSpy = vi.spyOn(QueryClient.prototype, 'clear');
+    const onError = vi.fn<(error: unknown) => void>();
+    const handle = await renderSuspendedStream(onError);
+
+    const { dest } = collectInto();
+    const pipePromise = handle.pipe(dest);
+
+    dest.destroy();
+
+    await expect(pipePromise).rejects.toBeInstanceOf(SsrClientDisconnectedError);
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalled();
+    expect(() => handle.getQueryState()).toThrow(/before stream finished/);
+    expect(dest.listenerCount('close')).toBe(0);
+    expect(dest.listenerCount('error')).toBe(0);
+  });
+
+  test('aborts React stream and clears QueryClient when destination emits error mid-stream', async () => {
+    const clearSpy = vi.spyOn(QueryClient.prototype, 'clear');
+    const onError = vi.fn<(error: unknown) => void>();
+    const handle = await renderSuspendedStream(onError);
+
+    const { dest } = collectInto();
+    const pipePromise = handle.pipe(dest);
+    const socketError = new Error('socket reset');
+
+    dest.destroy(socketError);
+
+    const rejected = await pipePromise.catch((err) => err);
+    expect(rejected).toBeInstanceOf(SsrClientDisconnectedError);
+    expect((rejected as InstanceType<typeof SsrClientDisconnectedError>).cause).toBe(socketError);
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalled();
+    expect(dest.listenerCount('close')).toBe(0);
+    expect(dest.listenerCount('error')).toBe(0);
+  });
+
+  test('aborts React stream and clears QueryClient when destination is already destroyed before pipe()', async () => {
+    const clearSpy = vi.spyOn(QueryClient.prototype, 'clear');
+    const onError = vi.fn<(error: unknown) => void>();
+    const handle = await renderSuspendedStream(onError);
+
+    const { dest } = collectInto();
+    dest.destroy();
+
+    await expect(handle.pipe(dest)).rejects.toBeInstanceOf(SsrClientDisconnectedError);
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalled();
+  });
+
+  test('aborts React stream, destroys destination, and clears QueryClient when write fails', async () => {
+    const clearSpy = vi.spyOn(QueryClient.prototype, 'clear');
+    const onError = vi.fn<(error: unknown) => void>();
+    const handle = await renderSuspendedStream(onError);
+
+    const failingDest = new Writable({
+      write(_chunk, _encoding, callback) {
+        callback(new Error('write failed'));
+      },
+    });
+
+    const pipePromise = handle.pipe(failingDest);
+    const closed = new Promise<void>((resolve) => failingDest.once('close', () => resolve()));
+
+    const rejected = await pipePromise.catch((err) => err);
+    await closed;
+    expect(rejected).toBeInstanceOf(SsrClientDisconnectedError);
+    const cause = (rejected as InstanceType<typeof SsrClientDisconnectedError>).cause;
+    expect(cause).toBeInstanceOf(Error);
+    expect((cause as Error).message).toBe('write failed');
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalled();
+    expect(failingDest.destroyed).toBe(true);
+    expect(failingDest.listenerCount('close')).toBe(0);
+    expect(failingDest.listenerCount('error')).toBe(0);
+  });
+
+  test('clears QueryClient when shell rendering fails', async () => {
+    const clearSpy = vi.spyOn(QueryClient.prototype, 'clear');
+    const onError = vi.fn<(error: unknown) => void>();
+
+    function BadShell(): React.ReactNode {
+      throw new Error('shell boom');
+    }
+
+    await expect(
+      renderSsrTreeStream({
+        callContext: makeCallContext(),
+        loadingElement: null,
+        routesElement: <BadShell />,
+        onError,
+      })
+    ).rejects.toThrow('shell boom');
+
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('rejects with the original error (not SsrClientDisconnectedError) when final() throws', async () => {
+    const clearSpy = vi.spyOn(QueryClient.prototype, 'clear');
+
+    function UnserializableData() {
+      getSsrContext()?.queryClient.setQueryData(['bad'], BigInt(42));
+      return <div>rendered</div>;
+    }
+
+    const handle = await renderSsrTreeStream({
+      callContext: makeCallContext(),
+      loadingElement: null,
+      routesElement: <UnserializableData />,
+    });
+
+    const { dest } = collectInto();
+    const rejected = await handle.pipe(dest).catch((err) => err);
+
+    expect(rejected).toBeInstanceOf(TypeError);
+    expect(rejected).not.toBeInstanceOf(SsrClientDisconnectedError);
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(dest.destroyed).toBe(true);
+    expect(dest.listenerCount('close')).toBe(0);
+    expect(dest.listenerCount('error')).toBe(0);
+  });
+
+  test('removes destination close and error listeners after normal pipe() completion', async () => {
+    const clearSpy = vi.spyOn(QueryClient.prototype, 'clear');
+    const handle = await renderSsrTreeStream({
+      callContext: makeCallContext(),
+      loadingElement: null,
+      routesElement: <div>done</div>,
+    });
+
+    const { dest } = collectInto();
+    await handle.pipe(dest);
+
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(dest.listenerCount('close')).toBe(0);
+    expect(dest.listenerCount('error')).toBe(0);
+  });
+
+  test('completes cleanly and aborts on disconnect against a real http.ServerResponse', async () => {
+    const clearSpy = vi.spyOn(QueryClient.prototype, 'clear');
+    const onError = vi.fn<(error: unknown) => void>();
+    let pipePromise!: Promise<void>;
+    let resolvePipeStarted!: () => void;
+    const pipeStarted = new Promise<void>((resolve) => {
+      resolvePipeStarted = resolve;
+    });
+
+    const server = createHttpServer(async (req, res) => {
+      if (req.url === '/ok') {
+        const handle = await renderSsrTreeStream({
+          callContext: makeCallContext(),
+          loadingElement: null,
+          routesElement: <main>http ok</main>,
+        });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.write('<div id="root">');
+        await handle.pipe(res);
+        res.write(`</div><script>${handle.getQueryState()}</script>`);
+        res.end();
+        return;
+      }
+
+      const handle = await renderSuspendedStream(onError);
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.write('<div id="root">');
+      pipePromise = handle.pipe(res);
+      pipePromise.catch(() => {});
+      resolvePipeStarted();
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') {
+        throw new Error('Failed to bind test server');
+      }
+
+      // 1. Normal completion: ServerResponse emits 'close' after end(), no false disconnect.
+      const okRes = await fetch(`http://127.0.0.1:${addr.port}/ok`);
+      expect(okRes.status).toBe(200);
+      const html = await okRes.text();
+      expect(html).toContain('http ok');
+      expect(html).toContain('<script>');
+      expect(clearSpy).toHaveBeenCalledTimes(1);
+
+      // 2. Premature client abort while Suspense is pending: rejects with SsrClientDisconnectedError.
+      await new Promise<void>((resolve, reject) => {
+        const req = httpRequest({ host: '127.0.0.1', port: addr.port, path: '/abort' }, (res) => {
+          res.once('data', () => {
+            req.destroy();
+            resolve();
+          });
+        });
+        req.on('error', reject);
+        req.end();
+      });
+
+      await pipeStarted;
+      await expect(pipePromise).rejects.toBeInstanceOf(SsrClientDisconnectedError);
+      expect(clearSpy).toHaveBeenCalledTimes(2);
+      expect(onError).toHaveBeenCalled();
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

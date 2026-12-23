@@ -99,6 +99,14 @@ class ViteServer implements AppServer {
       try {
         await this.handleSsr(req, res);
       } catch (error) {
+        // Client closed the connection mid-stream (or before pipe finished);
+        // settling pipe() cleanly should not flood production logs with render errors.
+        if (error instanceof Error && error.name === 'SsrClientDisconnectedError') {
+          if (res.headersSent && !res.writableEnded) {
+            res.end();
+          }
+          return;
+        }
         if (this.isDev() && this.viteServer && error instanceof Error) {
           this.viteServer.ssrFixStacktrace(error);
         }
