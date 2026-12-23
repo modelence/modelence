@@ -275,9 +275,11 @@ Follow these steps in order. Do not skip the verification step.
      attaches the environment's URL to it. Give each service that calls another a `"type": "resource"` variable with the other's `url`. See
      [Multiple services](/deploy/services).
    - Leave `rollout` out. Set `"rollout": "recreate"` only on a service where a second copy would break
-     something, such as a bot that is allowed one connection or a scheduler, and never on one that
-     takes web traffic. If the web process also polls or runs jobs on a timer, move that work to a
-     service of its own, or have each run take a lock in the database.
+     something, such as a bot that is allowed one connection or a scheduler, and tell the user to keep
+     that service on one container. Never set it on a service that takes web traffic. If the web
+     process also polls or runs jobs on a timer, move that work to a service of its own, or have each
+     run take a lock in the database. Cron jobs of the Modelence framework already take a lock, so
+     they can stay in the web process.
    - Add a `telemetry` resource only when the user asks for traces or metrics, or the project already
      uses OpenTelemetry: a deploy fails on a plan without monitoring. Tie
      `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` to its outputs instead of a

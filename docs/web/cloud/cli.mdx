@@ -140,6 +140,7 @@ npx modelence@latest restart --env production
 ```
 
 `restart` starts new containers on the version that is already deployed. They replace the running
-ones once they are healthy. Containers read their variables when they start, so a changed runtime
+ones once they are healthy. A service set to [`"rollout": "recreate"`](/deploy/config#keys-of-every-service)
+stops its running containers first, so it is down until a new one is up. Containers read their variables when they start, so a changed runtime
 variable reaches the app on a restart; after `env set`, `env push` or `env remove`, the CLI prints
 the `restart` command when one is needed. A changed build variable takes effect on the next deploy.
