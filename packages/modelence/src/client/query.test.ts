@@ -256,5 +256,32 @@ describe('modelenceLiveQuery', () => {
       expect(query.live).toHaveLength(1);
       query.cleanup();
     });
+
+    test('stays subscribed when a later update fails', async () => {
+      const query = observeLiveQuery();
+      await pushFirstFrame(query);
+
+      query.live[0].onError('fetch failed');
+
+      expect(query.unsubscribeLive).not.toHaveBeenCalled();
+      expect(query.observer.getCurrentResult().data).toEqual(['old']);
+      query.live[0].onData(['new']);
+      await vi.waitFor(() => expect(query.observer.getCurrentResult().data).toEqual(['new']));
+      query.cleanup();
+      expect(query.unsubscribeLive).toHaveBeenCalledTimes(1);
+    });
+
+    test('reports an error when the first load fails, and can subscribe again', async () => {
+      const query = observeLiveQuery();
+      await vi.waitFor(() => expect(query.live).toHaveLength(1));
+
+      query.live[0].onError('fetch failed');
+
+      await vi.waitFor(() => expect(query.observer.getCurrentResult().status).toBe('error'));
+      expect(query.unsubscribeLive).toHaveBeenCalledTimes(1);
+      void query.observer.refetch();
+      await vi.waitFor(() => expect(query.live).toHaveLength(2));
+      query.cleanup();
+    });
   });
 });

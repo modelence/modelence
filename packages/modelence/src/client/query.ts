@@ -165,6 +165,14 @@ export function modelenceLiveQuery<T = unknown>(methodName: string, args: Args =
             (error, details) => {
               const currentSub = subscriptions.get(subscriptionKey);
               if (currentSub) {
+                const isAccessLost = error === ACCESS_REVOKED_ERROR || details?.isResubscribe;
+                // One update failed to load, but the server keeps the subscription open
+                // and sends the next one. Unsubscribing here would freeze the query on
+                // its current data.
+                if (currentSub.latest && !isAccessLost) {
+                  return;
+                }
+
                 if (currentSub.resolvers.size) {
                   currentSub.resolvers.forEach((r) => r.reject(new Error(error)));
                   currentSub.resolvers.clear();
@@ -175,8 +183,7 @@ export function modelenceLiveQuery<T = unknown>(methodName: string, args: Args =
                 // Nothing is pending to reject once data has arrived, so the query
                 // would keep showing old data. Refetch to subscribe with the current
                 // token; if that is refused too, the query reports the error.
-                const isAccessLost = error === ACCESS_REVOKED_ERROR || details?.isResubscribe;
-                if (isAccessLost && currentSub.latest) {
+                if (currentSub.latest) {
                   void queryClientRef?.invalidateQueries({ queryKey, exact: true });
                 }
               }
