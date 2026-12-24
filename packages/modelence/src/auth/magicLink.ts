@@ -446,8 +446,30 @@ async function authenticateMagicLinkUser(params: MagicLinkAuthParams) {
         // Either a concurrent verification, reset or link proved ownership
         // first (so its credentials stand), or the account was disabled or
         // deleted in between. Re-read so hooks and the response see it.
-        currentUserDoc = (await usersCollection.findOne({ _id: userDoc._id })) ?? userDoc;
+        const latestUserDoc = await usersCollection.findOne({ _id: userDoc._id });
+        if (
+          !latestUserDoc ||
+          latestUserDoc.status === 'disabled' ||
+          latestUserDoc.status === 'deleted'
+        ) {
+          clearCookie();
+          throw new Error('User account is not active');
+        }
+        currentUserDoc = latestUserDoc;
       }
+    } else if (!isNew) {
+      // Already verified before this step, so claimUnverifiedEmail was skipped.
+      // Re-verify active status after onBeforeLogin so a concurrent disable/delete
+      // cannot receive a fresh session after invalidateAllUserSessions has run.
+      const activeUserDoc = await usersCollection.findOne({
+        _id: userDoc._id,
+        status: { $nin: ['deleted', 'disabled'] },
+      });
+      if (!activeUserDoc) {
+        clearCookie();
+        throw new Error('User account is not active');
+      }
+      currentUserDoc = activeUserDoc;
     }
 
     const userSession = await startUserSession(session.authToken, currentUserDoc._id);
