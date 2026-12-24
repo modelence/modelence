@@ -1,7 +1,12 @@
 const SESSION_KEY = 'modelence.session';
 
 function hasLocalStorage(): boolean {
-  return typeof globalThis !== 'undefined' && typeof globalThis.localStorage !== 'undefined';
+  try {
+    return Boolean(globalThis.localStorage);
+  } catch {
+    // Reading it throws when the browser is set to block site data.
+    return false;
+  }
 }
 
 export function getLocalStorageSession() {
