@@ -5,6 +5,7 @@ import { QueryClient, dehydrate } from '@tanstack/react-query';
 import { serializeQueryState } from './queryState';
 import { AppProvider } from '../client/AppProvider';
 import { ModelenceQueryProvider } from '../client/queryProvider';
+import { SsrShellMarker, SSR_SHELL_MARKER_ID } from '../client/ssrShellMarker';
 import { getSsrContext, runWithSsrContext } from './context';
 import { callInProcessMethod } from './callInProcess';
 import type { Context } from '../methods/types';
@@ -61,25 +62,40 @@ export type SsrRenderOptions = {
   location?: string;
 };
 
+export type SsrPipeOptions = {
+  onPreamble?: (preambleHtml: string) => void;
+};
+
 export type SsrStreamHandle = {
   /** Session bootstrap payload — inline before the shell flushes. */
   sessionState: string;
   /** Pipe React's HTML into `destination`. Resolves when streaming finishes. */
-  pipe: (destination: Writable) => Promise<void>;
+  pipe: (destination: Writable, options?: SsrPipeOptions) => Promise<void>;
   /** Dehydrated query state. Only call after `pipe()` resolves. */
   getQueryState: () => string;
 };
 
 export type SsrStreamOptions = SsrRenderOptions & {
-  /** Fires when the shell is flushed; caller writes prelude + state here. */
+  /** Fires when the shell is ready. */
   onShellReady?: () => void;
   /** Non-fatal SSR errors (Suspense fallbacks, etc.). */
   onError?: (error: unknown) => void;
+  waitForAll?: boolean;
 };
 
+const SHELL_MARKER_BYTES = Buffer.from(`<template id="${SSR_SHELL_MARKER_ID}"></template>`, 'utf8');
+
 export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<SsrStreamHandle> {
-  const { callContext, loadingElement, routesElement, router, location, onShellReady, onError } =
-    options;
+  const {
+    callContext,
+    loadingElement,
+    routesElement,
+    router,
+    location,
+    onShellReady,
+    onError,
+    waitForAll = false,
+  } = options;
 
   ensureSsrResolversInstalled();
 
@@ -100,14 +116,18 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
 
   const routedTree = router ? router({ children: routesElement, location }) : routesElement;
   const tree = (
-    <AppProvider loadingElement={loadingElement}>
-      <ModelenceQueryProvider client={queryClient}>{routedTree}</ModelenceQueryProvider>
-    </AppProvider>
+    <>
+      <SsrShellMarker server />
+      <AppProvider loadingElement={loadingElement}>
+        <ModelenceQueryProvider client={queryClient}>{routedTree}</ModelenceQueryProvider>
+      </AppProvider>
+    </>
   );
 
   let streamRef: PipeableStream | null = null;
-  // Resolves with the stream once React renders above-fallback content;
-  // rejects on shell errors so the caller can fall back to a static response.
+  // Resolves once React renders above-fallback content (with `waitForAll`,
+  // once every boundary has resolved); rejects on shell errors so the caller
+  // can fall back to a static response.
   const shellReady = new Promise<PipeableStream>((resolve, reject) => {
     // Run the render inside the SSR context so components can resolve
     // session/config/query state from the per-request scope.
@@ -123,9 +143,17 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
       () => {
         const stream = renderToPipeableStream(tree, {
           onShellReady() {
-            streamRef = stream;
             onShellReady?.();
-            resolve(stream);
+            if (!waitForAll) {
+              streamRef = stream;
+              resolve(stream);
+            }
+          },
+          onAllReady() {
+            if (waitForAll) {
+              streamRef = stream;
+              resolve(stream);
+            }
           },
           onShellError(error) {
             reject(error);
@@ -157,7 +185,7 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
 
   let queryStateJson: string | null = null;
 
-  const pipe = (destination: Writable): Promise<void> => {
+  const pipe = (destination: Writable, pipeOptions: SsrPipeOptions = {}): Promise<void> => {
     return new Promise((resolve, reject) => {
       if (!streamRef) {
         clearQueryClient();
@@ -217,34 +245,95 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
         }
       };
 
+      // React's first flush is `preamble + marker + shell`, possibly over
+      // several writes: buffer bytes until the marker shows up.
+      let pending: Buffer | null = Buffer.alloc(0);
+
+      type Done = (err?: Error | null) => void;
+
+      const writeOut = (chunk: Buffer, done: Done) => {
+        if (chunk.length === 0) {
+          done();
+          return;
+        }
+        destination.write(chunk, (err) => done(err ?? undefined));
+      };
+
+      // Hands the preamble to the caller, then writes the start of the shell.
+      const flushPreamble = (preamble: Buffer, shellStart: Buffer, done: Done) => {
+        pending = null;
+        try {
+          if (pipeOptions.onPreamble) {
+            pipeOptions.onPreamble(preamble.toString('utf8'));
+          } else if (preamble.length > 0) {
+            destination.write(preamble);
+          }
+        } catch (error) {
+          done(error as Error);
+          return;
+        }
+        writeOut(shellStart, done);
+      };
+
       // react-dom calls `destination.end()` when done. The caller still needs
       // to write the epilogue + query state, so wrap with a passthrough whose
       // `final()` resolves the pipe promise without closing the response.
       const passthrough = new Writable({
-        write(chunk, _encoding, callback) {
+        write(chunk: Buffer | string, _encoding, callback) {
           if (settled) {
             callback();
             return;
           }
-          destination.write(chunk, (err) => callback(err ?? undefined));
+          const bytes = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+          if (pending === null) {
+            writeOut(bytes, callback);
+            return;
+          }
+          const buffered: Buffer = Buffer.concat([pending, bytes]);
+          const markerIndex = buffered.indexOf(SHELL_MARKER_BYTES);
+          if (markerIndex === -1) {
+            pending = buffered;
+            callback();
+            return;
+          }
+          flushPreamble(
+            buffered.subarray(0, markerIndex),
+            buffered.subarray(markerIndex + SHELL_MARKER_BYTES.length),
+            callback
+          );
         },
         final(callback) {
           if (settled) {
             callback();
             return;
           }
-          try {
-            queryStateJson = serializeQueryState(dehydrate(queryClient));
-          } catch (err) {
-            callback(err instanceof Error ? err : new Error(String(err)));
+          const finish: Done = (err) => {
+            if (err) {
+              callback(err);
+              return;
+            }
+            try {
+              queryStateJson = serializeQueryState(dehydrate(queryClient));
+            } catch (serializeError) {
+              callback(
+                serializeError instanceof Error ? serializeError : new Error(String(serializeError))
+              );
+              return;
+            } finally {
+              clearQueryClient();
+            }
+            settled = true;
+            cleanupListeners();
+            callback();
+            resolve();
+          };
+
+          if (pending === null) {
+            finish();
             return;
-          } finally {
-            clearQueryClient();
           }
-          settled = true;
-          cleanupListeners();
-          callback();
-          resolve();
+          // Marker never seen: send what we have rather than drop it.
+          flushPreamble(Buffer.alloc(0), pending, finish);
         },
       });
 
