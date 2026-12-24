@@ -401,19 +401,34 @@ async function handleExistingProviderLogin(
     return;
   }
 
+  // On web, re-verify active status after onBeforeLogin before writing profile
+  // backfill or calling startUserSession (mobile defers both to code redemption).
+  let currentUser = existingUser;
+  if (outcome.platform !== 'mobile') {
+    const activeUser = await usersCollection.findOne({
+      _id: existingUser._id,
+      status: { $nin: ['deleted', 'disabled'] },
+    });
+    if (!activeUser) {
+      sendOAuthError(res, 400, 'User account is not active.', outcome, 'account_inactive');
+      return;
+    }
+    currentUser = activeUser;
+  }
+
   try {
     const profile = getOAuthProfile(userData);
 
     // On mobile the backfill waits for redemption, after `onBeforeLogin`.
     const user =
       outcome.platform === 'mobile'
-        ? existingUser
-        : await backfillOAuthProfile(existingUser, profile);
+        ? currentUser
+        : await backfillOAuthProfile(currentUser, profile);
 
     const activeSession =
       (await authenticateUser(
         res,
-        existingUser._id,
+        currentUser._id,
         userData.providerName,
         outcome,
         { pendingLogin: profile },
