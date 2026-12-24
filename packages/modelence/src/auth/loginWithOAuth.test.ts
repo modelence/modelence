@@ -290,6 +290,25 @@ describe('auth/loginWithOAuth', () => {
       expect(onBeforeLogin).not.toHaveBeenCalled();
     });
 
+    test('rejects redemption without writing or creating session when disabled during onBeforeLogin', async () => {
+      const onAfterLogin = vi.fn();
+      const onBeforeLogin = vi.fn().mockImplementation(async () => {
+        mockFindOne.mockResolvedValueOnce(null);
+      });
+      mockGetAuthConfig.mockReturnValue({ onBeforeLogin, onAfterLogin });
+      mockFindOne.mockResolvedValueOnce(userDoc);
+      const res = {};
+
+      await expect(
+        handleLoginWithOAuth({ code: 'valid-code' }, makeContext({ res }))
+      ).rejects.toThrow('Invalid or expired sign-in code');
+
+      expect(onBeforeLogin).toHaveBeenCalledTimes(1);
+      expect(mockStartUserSession).not.toHaveBeenCalled();
+      expect(mockSetAuthTokenCookie).not.toHaveBeenCalled();
+      expect(onAfterLogin).not.toHaveBeenCalled();
+    });
+
     // The callback created this account after onBeforeSignup passed; a veto
     // here would leave a new account with no session.
     test('is skipped for a code minted for a new account', async () => {
