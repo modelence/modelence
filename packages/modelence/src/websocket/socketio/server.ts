@@ -15,6 +15,7 @@ import {
 import type { Collection, Document } from 'mongodb';
 import { logError } from '@/telemetry';
 import { createClientIpResolver } from '@/app/clientIp';
+import { isAllowedBrowserOrigin } from '@/app/requestGuards';
 
 let socketServer: SocketServer | null = null;
 let activeChannels: ServerChannel[] = [];
@@ -75,9 +76,12 @@ export async function init({
   multiInstance = Boolean(mongoCollection);
 
   socketServer = new SocketServer(httpServer, {
-    cors: {
-      origin: '*',
-      methods: ['GET', 'POST'],
+    allowRequest: (req, callback) => {
+      if (isAllowedBrowserOrigin(req)) {
+        callback(null, true);
+        return;
+      }
+      callback('Origin not allowed', false);
     },
     adapter: mongoCollection ? createAdapter(mongoCollection) : undefined,
     transports: ['websocket'],
