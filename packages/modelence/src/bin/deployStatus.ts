@@ -1,6 +1,7 @@
-import { StudioApiError, studioRequest } from './studioApi';
+import { isTransientError, StudioApiError, studioRequest } from './studioApi';
 import { isUnauthorized, type Session } from './deploySession';
 import { describeMissingEnvVars } from './missingEnv';
+import { printNote } from './output';
 
 const POLL_INTERVAL_MS = 3000;
 const POLL_TIMEOUT_MS = 30 * 60 * 1000;
@@ -76,6 +77,7 @@ export async function followDeploy(
   let lastMessage = '';
   let logCursor: string | null = null;
   let signedInAgain = false;
+  let warnedOffline = false;
 
   while (Date.now() < deadline) {
     let status: DeployStatus;
@@ -84,7 +86,17 @@ export async function followDeploy(
         token: session.token,
         query: { environmentId, buildId, ...(logCursor ? { logCursor } : {}) },
       });
+      warnedOffline = false;
     } catch (error) {
+      // The deploy runs on in Modelence Cloud, so one failed poll says nothing about it.
+      if (isTransientError(error)) {
+        if (!warnedOffline) {
+          warnedOffline = true;
+          printNote(`Could not read the deploy status, retrying: ${String(error)}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+        continue;
+      }
       // A token can expire while a long rollout is being watched; the
       // build keeps going on the server, so only the watching resumes.
       if (!isUnauthorized(error) || signedInAgain) {

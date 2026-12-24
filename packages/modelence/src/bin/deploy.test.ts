@@ -1145,6 +1145,55 @@ describe('status polling', () => {
     ]);
   });
 
+  it('keeps watching from the same log position when Studio cannot be reached', async () => {
+    vi.useFakeTimers();
+    const noted = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    request
+      .mockResolvedValueOnce({ ...completed, status: 'building', logCursor: 'f/2' })
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockRejectedValueOnce(new StudioApiError('Bad gateway', 502))
+      .mockResolvedValueOnce({ ...completed, status: 'building', logCursor: 'f/4' })
+      .mockRejectedValueOnce(new StudioApiError('Bad gateway', 502))
+      .mockResolvedValueOnce(completed);
+    const following = followDeploy(
+      { host: options.host, token: 'token' },
+      vi.fn(),
+      'env-id',
+      'build-id'
+    );
+    await Promise.all([following, vi.advanceTimersByTimeAsync(15000)]);
+    expect(request.mock.calls.map(([, , args]) => args?.query?.logCursor)).toEqual([
+      undefined,
+      'f/2',
+      'f/2',
+      'f/2',
+      'f/4',
+      'f/4',
+    ]);
+    // Once per outage, not on every poll.
+    expect(noted.mock.calls.map(([text]) => text)).toEqual([
+      'Could not read the deploy status, retrying: TypeError: fetch failed\n',
+      'Could not read the deploy status, retrying: StudioApiError: Bad gateway\n',
+    ]);
+    expect(process.exitCode).not.toBe(1);
+  });
+
+  it('gives up at the deadline when Studio stays unreachable', async () => {
+    vi.useFakeTimers();
+    request.mockRejectedValue(new TypeError('fetch failed'));
+    const following = followDeploy(
+      { host: options.host, token: 'token' },
+      vi.fn(),
+      'env-id',
+      'build-id'
+    );
+    await Promise.all([following, vi.advanceTimersByTimeAsync(30 * 60 * 1000)]);
+    expect(console.error).toHaveBeenCalledWith(
+      'Timed out waiting for the deployment; check the dashboard for its status.'
+    );
+    expect(process.exitCode).toBe(1);
+  });
+
   it('waits for approval, and keeps a full build deadline after it', async () => {
     vi.useFakeTimers();
     const pending = { ...completed, status: 'approval-pending', approvalUrl: 'https://approve' };
