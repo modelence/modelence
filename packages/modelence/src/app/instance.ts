@@ -25,25 +25,36 @@ function getMachineKey(): string {
     const temporary = path.join(dir, `.machine-id-${generated}`);
     fs.writeFileSync(temporary, generated + '\n', { flag: 'wx' });
     try {
-      // Publish a complete key without replacing a concurrent launch's key.
-      // Opening the final path directly can expose an empty file to a reader.
-      fs.linkSync(temporary, file);
-      return generated;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === 'EEXIST') {
-        return fs.readFileSync(file, 'utf8').trim() || os.hostname();
+      if (publishKey(temporary, file, generated)) {
+        return generated;
       }
-      // Some home filesystems cannot create hard links.
-      if (code === 'EPERM' || code === 'ENOTSUP' || code === 'ENOSYS') {
+
+      const existing = fs.readFileSync(file, 'utf8').trim();
+      if (existing) {
+        return existing;
+      }
+
+      // Only one launch may replace a blank file. Elect it with a complete
+      // candidate, so another launch can read the same key during the rename.
+      const repair = path.join(dir, '.machine-id-repair');
+      if (!publishKey(temporary, repair, generated)) {
+        let pending: string | undefined;
         try {
-          fs.writeFileSync(file, generated + '\n', { flag: 'wx' });
-          return generated;
+          pending = fs.readFileSync(repair, 'utf8').trim();
         } catch {
-          return fs.readFileSync(file, 'utf8').trim() || os.hostname();
+          // The winner may have moved the candidate into place already.
         }
+        return fs.readFileSync(file, 'utf8').trim() || pending || os.hostname();
       }
-      throw error;
+
+      // A previous repair may have finished between our read and election.
+      const winner = fs.readFileSync(file, 'utf8').trim();
+      if (winner) {
+        fs.unlinkSync(repair);
+        return winner;
+      }
+      fs.renameSync(repair, file);
+      return generated;
     } finally {
       try {
         fs.unlinkSync(temporary);
@@ -53,6 +64,27 @@ function getMachineKey(): string {
     }
   } catch {
     return os.hostname();
+  }
+}
+
+// Publish without replacing a concurrent launch's key.
+function publishKey(temporary: string, destination: string, key: string): boolean {
+  try {
+    try {
+      fs.linkSync(temporary, destination);
+    } catch (error) {
+      // Some home filesystems cannot create hard links.
+      if (!['EPERM', 'ENOTSUP', 'ENOSYS'].includes((error as NodeJS.ErrnoException).code || '')) {
+        throw error;
+      }
+      fs.writeFileSync(destination, key + '\n', { flag: 'wx' });
+    }
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      return false;
+    }
+    throw error;
   }
 }
 

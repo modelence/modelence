@@ -41,6 +41,51 @@ describe('development instance identity', () => {
     expect(await launch()).toBe(id);
   });
 
+  test.each(['', '  \n'])(
+    'repairs a blank key and reuses it on the next launch (case %#)',
+    async (blank) => {
+      fs.mkdirSync(dir);
+      fs.writeFileSync(file, blank);
+      const first = await launch();
+      const key = fs.readFileSync(file, 'utf8');
+      expect(key.trim()).toBeTruthy();
+
+      vi.spyOn(os, 'hostname').mockReturnValue('changed-host');
+      expect(await launch()).toBe(first);
+      expect(fs.readFileSync(file, 'utf8')).toBe(key);
+      expect(fs.readdirSync(dir)).toEqual(['machine-id']);
+    }
+  );
+
+  test('adopts a repair already in progress', async () => {
+    fs.mkdirSync(dir);
+    fs.writeFileSync(file, '');
+    const pending = path.join(dir, '.machine-id-repair');
+    fs.writeFileSync(pending, 'other-process\n');
+    const first = await launch();
+
+    fs.renameSync(pending, file);
+    expect(await launch()).toBe(first);
+    expect(fs.readdirSync(dir)).toEqual(['machine-id']);
+  });
+
+  test('preserves a key another launch saves just before repair', async () => {
+    fs.mkdirSync(dir);
+    fs.writeFileSync(file, '');
+    const link = fs.linkSync;
+    vi.spyOn(fs, 'linkSync').mockImplementation((source, destination) => {
+      if (destination !== file) {
+        fs.writeFileSync(file, 'other-process\n');
+      }
+      link(source, destination);
+    });
+
+    const first = await launch();
+    expect(fs.readFileSync(file, 'utf8')).toBe('other-process\n');
+    expect(fs.readdirSync(dir)).toEqual(['machine-id']);
+    expect(await launch()).toBe(first);
+  });
+
   test('keeps a fresh key across launches and separates environments', async () => {
     const first = await launch();
     const key = fs.readFileSync(file, 'utf8');
@@ -61,11 +106,16 @@ describe('development instance identity', () => {
     expect(fs.readFileSync(dir, 'utf8')).toBe('unavailable');
   });
 
-  test('persists a key when the home filesystem does not support links', async () => {
+  test.each([false, true])('persists a key without hard links (blank file: %s)', async (blank) => {
+    if (blank) {
+      fs.mkdirSync(dir);
+      fs.writeFileSync(file, '');
+    }
     vi.spyOn(fs, 'linkSync').mockImplementation(() => {
       throw Object.assign(new Error('unsupported'), { code: 'ENOTSUP' });
     });
     const first = await launch();
+    expect(fs.readFileSync(file, 'utf8').trim()).toBeTruthy();
     expect(await launch()).toBe(first);
     expect(fs.readdirSync(dir)).toEqual(['machine-id']);
   });
