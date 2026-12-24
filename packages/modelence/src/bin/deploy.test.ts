@@ -215,6 +215,45 @@ describe('deploy orchestration', () => {
     expect(deployArgs?.body).toMatchObject({ kind: 'bundle', spec: declared });
   });
 
+  describe('with "rollout": "recreate"', () => {
+    const recreate = {
+      resources: {
+        web: { ...spec.resources.app, rollout: 'overlap' },
+        bot: { type: 'service', dockerfile: 'Dockerfile', rollout: 'recreate' },
+      },
+    };
+    const warning = expect.stringContaining('WARNING: DOWNTIME ON EVERY DEPLOY for "bot"\n');
+
+    beforeEach(async () => {
+      await writeFile(join(project, 'modelence.config.json'), JSON.stringify(recreate));
+      vi.mocked(getProjectPath).mockImplementation((...parts: string[]) => join(project, ...parts));
+    });
+
+    it('warns about the downtime, naming only those services, and still deploys', async () => {
+      await deploy(options);
+      expect(console.warn).toHaveBeenCalledWith(warning);
+      expect(request.mock.calls.some(([, path]) => path === '/api/deploy')).toBe(true);
+    });
+
+    it('warns an agent before it stops for the user to confirm', async () => {
+      vi.mocked(isAgentShell).mockReturnValue(true);
+      await expect(deploy(options)).rejects.toThrow(DeployConfirmationError);
+      expect(console.warn).toHaveBeenCalledWith(warning);
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    // Studio runs a bundle as one container, whatever the file declares.
+    it('does not warn for a --prebuilt deploy', async () => {
+      await deploy({ ...options, prebuilt: true });
+      expect(console.warn).not.toHaveBeenCalledWith(warning);
+    });
+  });
+
+  it('does not warn about downtime with the default rollout', async () => {
+    await deploy(options);
+    expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining('DOWNTIME'));
+  });
+
   // The page sizes a new environment for every service; a database isn't one.
   it('sends the declared services to the sign-in page', async () => {
     vi.stubEnv('MODELENCE_TOKEN', '');
@@ -1104,6 +1143,55 @@ describe('status polling', () => {
       'f/2',
       'f/2',
     ]);
+  });
+
+  it('keeps watching from the same log position when Studio cannot be reached', async () => {
+    vi.useFakeTimers();
+    const noted = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    request
+      .mockResolvedValueOnce({ ...completed, status: 'building', logCursor: 'f/2' })
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockRejectedValueOnce(new StudioApiError('Bad gateway', 502))
+      .mockResolvedValueOnce({ ...completed, status: 'building', logCursor: 'f/4' })
+      .mockRejectedValueOnce(new StudioApiError('Bad gateway', 502))
+      .mockResolvedValueOnce(completed);
+    const following = followDeploy(
+      { host: options.host, token: 'token' },
+      vi.fn(),
+      'env-id',
+      'build-id'
+    );
+    await Promise.all([following, vi.advanceTimersByTimeAsync(15000)]);
+    expect(request.mock.calls.map(([, , args]) => args?.query?.logCursor)).toEqual([
+      undefined,
+      'f/2',
+      'f/2',
+      'f/2',
+      'f/4',
+      'f/4',
+    ]);
+    // Once per outage, not on every poll.
+    expect(noted.mock.calls.map(([text]) => text)).toEqual([
+      'Could not read the deploy status, retrying: TypeError: fetch failed\n',
+      'Could not read the deploy status, retrying: StudioApiError: Bad gateway\n',
+    ]);
+    expect(process.exitCode).not.toBe(1);
+  });
+
+  it('gives up at the deadline when Studio stays unreachable', async () => {
+    vi.useFakeTimers();
+    request.mockRejectedValue(new TypeError('fetch failed'));
+    const following = followDeploy(
+      { host: options.host, token: 'token' },
+      vi.fn(),
+      'env-id',
+      'build-id'
+    );
+    await Promise.all([following, vi.advanceTimersByTimeAsync(30 * 60 * 1000)]);
+    expect(console.error).toHaveBeenCalledWith(
+      'Timed out waiting for the deployment; check the dashboard for its status.'
+    );
+    expect(process.exitCode).toBe(1);
   });
 
   it('waits for approval, and keeps a full build deadline after it', async () => {

@@ -501,6 +501,25 @@ If you use a custom `WebsocketServerProvider`, implement `revalidateUser` to clo
 these connections.
 </Note>
 
+### Origin Allowlist
+
+WebSocket handshakes enforce the same origin rules as API routes. A browser client
+on another origin (such as Expo Web or a separately hosted frontend) cannot
+connect unless its origin is listed in
+[`security.allowedOrigins`](/api-reference/modelence/server/type-aliases/SecurityConfig#allowedorigins)
+in `startApp`:
+
+```typescript
+startApp({
+  security: {
+    allowedOrigins: ['https://app.example.com'],
+  },
+});
+```
+
+Same-origin browser clients and native clients that send no `Origin` header need
+no configuration.
+
 ### Channel Security
 
 ```typescript
@@ -688,7 +707,7 @@ const gameChannel = new ServerChannel<GameState>('game');
 - Verify server is started with channels registered in Module
 - Check that MongoDB is connected
 - Ensure firewall allows WebSocket connections
-- Verify CORS settings if connecting from different origin
+- Add the client's origin to [`security.allowedOrigins`](/api-reference/modelence/server/type-aliases/SecurityConfig#allowedorigins) in `startApp` if connecting from a browser on a different origin (same-origin browser clients and native clients that send no `Origin` header need no configuration)
 
 ### Messages Not Received
 

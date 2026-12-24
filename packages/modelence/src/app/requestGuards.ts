@@ -1,3 +1,4 @@
+import type { IncomingMessage } from 'http';
 import type { ErrorRequestHandler, Request, RequestHandler } from 'express';
 import { getConfig } from '@/config/server';
 import { getSecurityConfig } from './securityConfig';
@@ -93,14 +94,10 @@ export function crossOriginProtection(): RequestHandler {
   };
 }
 
-export function isRequestFromAllowedOrigin(
-  req: Request,
+export function isAllowedBrowserOrigin(
+  req: IncomingMessage,
   allowed: Set<string> = getAllowedOriginsSet()
 ): boolean {
-  if (SAFE_METHODS.has(req.method)) {
-    return true;
-  }
-
   const origin = getSingleHeader(req, 'origin');
   const secFetchSite = getSingleHeader(req, 'sec-fetch-site');
 
@@ -119,6 +116,17 @@ export function isRequestFromAllowedOrigin(
   return isOwnHost(req, origin) || isTrustedOrigin(origin, allowed);
 }
 
+export function isRequestFromAllowedOrigin(
+  req: Request,
+  allowed: Set<string> = getAllowedOriginsSet()
+): boolean {
+  if (SAFE_METHODS.has(req.method)) {
+    return true;
+  }
+
+  return isAllowedBrowserOrigin(req, allowed);
+}
+
 function isTrustedOrigin(origin: string | undefined, allowed: Set<string>): boolean {
   if (origin === undefined) {
     return false;
@@ -130,7 +138,7 @@ function isTrustedOrigin(origin: string | undefined, allowed: Set<string>): bool
  * Compares hosts only, as Go does: the scheme the app sees behind a TLS-
  * terminating proxy is often `http` even though the browser is on `https`.
  */
-function isOwnHost(req: Request, origin: string): boolean {
+function isOwnHost(req: IncomingMessage, origin: string): boolean {
   const originUrl = parseUrl(origin);
   if (!originUrl?.host) {
     // Covers the literal `null` origin sent by sandboxed iframes and
@@ -164,7 +172,7 @@ function parseUrl(value: string): URL | undefined {
   }
 }
 
-function getSingleHeader(req: Request, name: string): string | undefined {
+function getSingleHeader(req: IncomingMessage, name: string): string | undefined {
   const value = req.headers[name];
   return Array.isArray(value) ? value[0] : value;
 }

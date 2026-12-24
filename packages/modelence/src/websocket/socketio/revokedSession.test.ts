@@ -4,6 +4,7 @@ import type { AddressInfo } from 'net';
 import io, { type Socket as ClientSocket } from 'socket.io-client';
 import { ServerChannel } from '../serverChannel';
 import type { UserInfo } from '@/auth/types';
+import { setSecurityConfig } from '@/app/securityConfig';
 
 /*
   Runs the real Socket.IO server, client and live query handlers. Only the
@@ -78,7 +79,7 @@ describe('websocket connections of revoked sessions', () => {
 
   async function connect(
     token: string | null | (() => string),
-    options: { reconnection?: boolean } = {}
+    options: { reconnection?: boolean; extraHeaders?: Record<string, string> } = {}
   ) {
     const { port } = httpServer.address() as AddressInfo;
     const client = io(`http://127.0.0.1:${port}`, {
@@ -317,6 +318,32 @@ describe('websocket connections of revoked sessions', () => {
       await disconnected;
 
       expect(consoleError).toHaveBeenCalled();
+    });
+  });
+
+  describe('origin enforcement', () => {
+    afterEach(() => {
+      setSecurityConfig({ allowedOrigins: undefined });
+    });
+
+    test('rejects unlisted cross-origin WebSocket upgrades and accepts allowedOrigins and own origin', async () => {
+      const { port } = httpServer.address() as AddressInfo;
+
+      await expect(
+        connect(null, { extraHeaders: { origin: 'https://untrusted.example' } })
+      ).rejects.toThrow();
+
+      setSecurityConfig({ allowedOrigins: ['https://app.example.com'] });
+
+      const allowedClient = await connect(null, {
+        extraHeaders: { origin: 'https://app.example.com' },
+      });
+      expect(await join(allowedClient, 'public:news')).toBe('joined');
+
+      const ownOriginClient = await connect(null, {
+        extraHeaders: { origin: `http://127.0.0.1:${port}` },
+      });
+      expect(await join(ownOriginClient, 'public:news')).toBe('joined');
     });
   });
 });

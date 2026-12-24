@@ -1798,6 +1798,43 @@ describe('app/server startServer', () => {
     });
   });
 
+  test('awaits websocket provider init before listening and surfaces init errors', async () => {
+    let resolveInit!: () => void;
+    const initPromise = new Promise<void>((resolve) => {
+      resolveInit = resolve;
+    });
+    const mockWebsocketProvider = {
+      init: vi.fn(() => initPromise),
+      broadcast: vi.fn(),
+    };
+    mockGetWebsocketConfig.mockReturnValue({ provider: mockWebsocketProvider });
+
+    const mockServer = createMockServer();
+    const startPromise = startServer(mockServer, {
+      combinedModules: [],
+      channels: [],
+    });
+
+    await vi.waitFor(() => expect(mockWebsocketProvider.init).toHaveBeenCalledTimes(1));
+    expect(mockHttpServer.listen).not.toHaveBeenCalled();
+
+    resolveInit();
+    await startPromise;
+    expect(mockHttpServer.listen).toHaveBeenCalledTimes(1);
+
+    mockHttpServer.listen.mockClear();
+    const initError = new Error('websocket init boom');
+    mockWebsocketProvider.init.mockRejectedValueOnce(initError);
+
+    await expect(
+      startServer(mockServer, {
+        combinedModules: [],
+        channels: [],
+      })
+    ).rejects.toThrow('websocket init boom');
+    expect(mockHttpServer.listen).not.toHaveBeenCalled();
+  });
+
   test('skips websocket initialization when not configured', async () => {
     mockGetWebsocketConfig.mockReturnValue(null);
 

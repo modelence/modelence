@@ -7,7 +7,13 @@ import { packSource } from './source';
 import { build } from './build';
 import { prepareSpec } from './deploySpec';
 import { describeDeployKind, resolveDeployKind } from './deployKind';
-import { getServices, readAppSpecFile, type AppSpec } from './appSpec';
+import {
+  APP_SPEC_FILE_NAME,
+  getServices,
+  readAppSpecFile,
+  ROLLOUT_DOCS_URL,
+  type AppSpec,
+} from './appSpec';
 import { describeOtherHosts, describeTargetFlags, type CliTarget } from './deployTarget';
 import { isAgentShell, isCI } from './terminal';
 import type { AppRef, LoginAccess } from './authCache';
@@ -148,6 +154,10 @@ export async function deploy(options: DeployOptions) {
   const envAlias = options.env ?? NEW_PROJECT_ENV;
   if (!options.env) {
     console.log(`No --env given: this new project deploys to ${envAlias}.`);
+  }
+  // Before the stop for confirmation, so an agent has it to tell the user.
+  if (kind === 'source' && spec) {
+    warnAboutRecreate(spec);
   }
   assertDeployConfirmed(envAlias, options, app);
 
@@ -507,6 +517,31 @@ async function pathExists(path: string): Promise<boolean> {
 */
 function getDeclaredServices(kind: UploadKind, spec: AppSpec | undefined): string[] | undefined {
   return kind === 'source' && spec ? getServices(spec).map(([name]) => name) : undefined;
+}
+
+/*
+  "recreate" is for the rare process that can't run twice at the same moment,
+  but coding agents set it on ordinary web services, which then go down on
+  every deploy. The deploy still runs: the setting is valid.
+*/
+function warnAboutRecreate(spec: AppSpec): void {
+  const names = getServices(spec)
+    .filter(([, service]) => service.rollout === 'recreate')
+    .map(([name]) => `"${name}"`);
+  if (names.length === 0) {
+    return;
+  }
+  console.warn(
+    [
+      '',
+      `WARNING: DOWNTIME ON EVERY DEPLOY for ${names.join(', ')}`,
+      `${APP_SPEC_FILE_NAME} sets "rollout": "recreate", which stops all of a service's containers before new ones start. The service goes down on every deploy and every restart.`,
+      'This is not recommended, and never right for a service that takes web traffic. Remove "rollout" to deploy without downtime, unless the process breaks when two copies run at the same moment.',
+      'Coding agents: tell the user about this downtime and get their agreement before deploying.',
+      `See ${ROLLOUT_DOCS_URL}`,
+      '',
+    ].join('\n')
+  );
 }
 
 // `--size main-db=postgres-free` values, checked before anything is uploaded.
