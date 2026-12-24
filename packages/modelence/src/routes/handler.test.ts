@@ -574,6 +574,26 @@ describe('routes/handler', () => {
     expect(res.send).toHaveBeenCalledWith('string failure');
   });
 
+  test('logs a failure after the response ends without forwarding it to Express', async () => {
+    const error = new Error('follow-up failed');
+    const handler = createRouteHandler('GET', '/test', async ({ res }) => {
+      res.send('complete');
+      Object.defineProperties(res, {
+        headersSent: { value: true },
+        writableEnded: { value: true },
+      });
+      throw error;
+    });
+
+    await handler(baseReq, res, next);
+
+    expect(mockLogError).toHaveBeenCalledWith('Error in route handler:', { error, path: '/test' });
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).not.toHaveBeenCalled();
+    expect(res.send).toHaveBeenCalledTimes(1);
+    expect(res.send).toHaveBeenCalledWith('complete');
+  });
+
   test.each([
     new Error('write failed'),
     new UpstreamError('source closed'),

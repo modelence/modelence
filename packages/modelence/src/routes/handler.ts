@@ -131,6 +131,10 @@ export function createRouteHandler(
       if (!isClientError) {
         logError('Error in route handler:', { error, path: req.path });
       }
+      // Forwarding an error after end() can close the socket before buffered bytes flush.
+      if (res.writableEnded) {
+        return;
+      }
       if (res.headersSent) {
         // Express owns a partially written response. A falsey value or the
         // strings 'route' and 'router' would signal normal middleware flow.
