@@ -54,6 +54,33 @@ describe('config/client', () => {
     });
   });
 
+  describe('cross-module SSR resolver', () => {
+    it('reads a resolver installed from a separate module instance', async () => {
+      const originalWindow = (globalThis as { window?: unknown }).window;
+      let ssrRuntime: typeof import('./client') | undefined;
+      delete (globalThis as { window?: unknown }).window;
+      try {
+        vi.resetModules();
+        ssrRuntime = await import('./client');
+        vi.resetModules();
+        const userModule = await import('./client');
+
+        ssrRuntime._setConfig({});
+        ssrRuntime._setSsrConfigResolver((key) =>
+          key === 'sharedSsrKey' ? 'sharedSsrValue' : undefined
+        );
+
+        // The user module graph never calls _setSsrConfigResolver itself.
+        expect(userModule.getConfig('sharedSsrKey')).toBe('sharedSsrValue');
+      } finally {
+        ssrRuntime?._setSsrConfigResolver(null);
+        if (originalWindow !== undefined) {
+          (globalThis as { window?: unknown }).window = originalWindow;
+        }
+      }
+    });
+  });
+
   describe('_setConfig', () => {
     it('should set config and make it retrievable', () => {
       const configs = {
