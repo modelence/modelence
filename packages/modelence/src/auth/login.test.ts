@@ -246,6 +246,27 @@ describe('auth/login', () => {
       );
     });
 
+    test('rejects login and skips startUserSession when account is disabled during onBeforeLogin', async () => {
+      const onBeforeLogin = vi.fn().mockImplementation(async () => {
+        mockFindOne.mockResolvedValueOnce(null as never);
+      });
+      mockGetAuthConfig.mockReturnValue({ ...authConfig, onBeforeLogin });
+      mockFindOne.mockResolvedValueOnce(userDoc as never);
+
+      await expect(
+        handleLoginWithPassword(
+          { email: 'user@example.com', password: 'Secret123' },
+          baseContext as never
+        )
+      ).rejects.toThrow('Incorrect email/password combination');
+
+      expect(onBeforeLogin).toHaveBeenCalledTimes(1);
+      expect(mockStartUserSession).not.toHaveBeenCalled();
+      expect(mockSetAuthTokenCookie).not.toHaveBeenCalled();
+      expect(authConfig.onAfterLogin).not.toHaveBeenCalled();
+      expect(authConfig.onLoginError).toHaveBeenCalledTimes(1);
+    });
+
     test('a throwing hook blocks the login and fires onLoginError', async () => {
       const rejection = new AuthError('Your account is locked');
       const onBeforeLogin = vi.fn().mockRejectedValue(rejection);
