@@ -1,6 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Server } from 'node:http';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { Agent, get, type IncomingMessage, type Server } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { startRouter } from './router';
 
 describe('startRouter keep-alive', () => {
@@ -55,5 +58,68 @@ describe('startRouter keep-alive', () => {
     await new Promise((resolve) => setTimeout(resolve, 6500));
     expect(await get()).toContain('503');
     socket.destroy();
+  });
+});
+
+describe('startRouter shutdown', () => {
+  const signals = ['SIGTERM', 'SIGINT'] as const;
+  const listenersBefore = signals.map((signal) => process.listeners(signal));
+  let root: string;
+  let server: Server;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'modelence-router-'));
+  });
+
+  afterEach(async () => {
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    server.closeAllConnections();
+    await closed;
+    signals.forEach((signal, i) => {
+      for (const listener of process.listeners(signal)) {
+        if (!listenersBefore[i].includes(listener)) {
+          process.removeListener(signal, listener);
+        }
+      }
+    });
+    vi.restoreAllMocks();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('finishes a download in progress, then exits without waiting out its keep-alive', async () => {
+    // Larger than the socket buffers, so the response can't finish while the
+    // client isn't reading.
+    const size = 32 * 1024 * 1024;
+    writeFileSync(join(root, 'video.bin'), Buffer.alloc(size));
+    const exited = new Promise<string>((resolve) => {
+      vi.spyOn(process, 'exit').mockImplementation((() => resolve('exited')) as never);
+    });
+
+    server = startRouter([{ path: '/', root, index: null }], 0, null);
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const onSigterm = process
+      .listeners('SIGTERM')
+      .find((listener) => !listenersBefore[0].includes(listener))!;
+
+    // This client keeps the connection open for its next request.
+    const agent = new Agent({ keepAlive: true });
+    const { port } = server.address() as AddressInfo;
+    const response = await new Promise<IncomingMessage>((resolve) =>
+      get({ host: '127.0.0.1', port, path: '/video.bin', agent }, resolve)
+    );
+
+    onSigterm('SIGTERM');
+
+    let received = 0;
+    for await (const chunk of response) {
+      received += chunk.length;
+    }
+    expect(received).toBe(size);
+
+    const timeout = new Promise<string>((resolve) =>
+      setTimeout(() => resolve('still running'), 4000)
+    );
+    expect(await Promise.race([exited, timeout])).toBe('exited');
+    agent.destroy();
   });
 });

@@ -88,6 +88,10 @@ export function startRouter(mounts: PreparedMount[], port: number, appPort: numb
     for (const signal of ['SIGTERM', 'SIGINT'] as const) {
       process.on(signal, () => {
         server.close(() => process.exit(0));
+        // A connection still busy now goes idle once its response is done. Close
+        // it then instead of holding the exit for the full keep-alive. Not 0:
+        // that disables the timeout.
+        server.keepAliveTimeout = 1;
         // Node 18 leaves idle connections open on close(), which would hold
         // the exit until their keep-alive runs out.
         server.closeIdleConnections();
