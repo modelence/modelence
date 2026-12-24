@@ -5,7 +5,7 @@ import { createServer as createHttpServer, request as httpRequest } from 'node:h
 import type { Server as HttpServer, ServerResponse } from 'node:http';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
 const realpathOverrides = new Map<string, string | Error>();
@@ -203,6 +203,52 @@ describe('sendFile', () => {
     expect(assetRes.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
     expect(assetRes.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
     expect(await assetRes.text()).toBe('console.log(1);');
+  });
+
+  describe('Cache-Control for files in assets/ and static/', () => {
+    async function cacheControlOf(...path: string[]) {
+      const file = join(tempDir, ...path);
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, 'x');
+      const res = makeMockResponse();
+      const stream = new PassThrough();
+      createReadStreamOverride = () => stream;
+      sendFile(res, file);
+      stream.emit('open');
+      return res.writeHead.mock.calls[0][1]['Cache-Control'];
+    }
+
+    it.each([
+      'index-BkX_2-aQ.js', // Vite, Rollup
+      'index-DiwrgTda.css',
+      'index-DiwrgTda.js.map',
+      'logo.3fae1b2c.svg', // Vite 2, Parcel
+      'main.3f2a1b9c.chunk.js', // webpack
+      'main.0a1b2c3d4e5f60718293.js',
+      'chunk-5QK7ZJ2A.js', // esbuild
+    ])('caches %s forever: a content hash names it', async (name) => {
+      expect(await cacheControlOf('assets', name)).toBe('public, max-age=31536000, immutable');
+    });
+
+    it.each([
+      'hero-background.png',
+      'app-styles.css',
+      'app-settings.js',
+      'main.bundle.js',
+      'Team-Portrait.jpg',
+      'Guide-Homepage.pdf',
+      'banner-1200x630.jpg',
+      'photo-2024-06-12.jpg',
+      'logo-20240612.png',
+      'inter-latin-400-normal.woff2',
+    ])('revalidates %s: a deploy can change it under the same name', async (name) => {
+      expect(await cacheControlOf('assets', name)).toBe('no-cache');
+    });
+
+    it('revalidates pages, also when the mounted directory itself is called static', async () => {
+      expect(await cacheControlOf('static', 'getting-started.html')).toBe('no-cache');
+      expect(await cacheControlOf('static', 'post-3f2a1b9c.html')).toBe('no-cache');
+    });
   });
 
   it('destroys the ReadStream when a client aborts mid-transfer', async () => {
