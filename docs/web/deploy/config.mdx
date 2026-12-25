@@ -118,6 +118,7 @@ A database, cache, telemetry endpoint or S3 bucket that a deploy creates in the 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `type` | `"postgres"` \| `"redis"` \| `"telemetry"` \| `"s3"` | required | `"postgres"` is a PostgreSQL database, `"redis"` a Redis cache, `"telemetry"` the environment's OpenTelemetry endpoint, `"s3"` an Amazon S3 bucket. |
+| `publicPaths` | string[] | none | `s3` only. Folders of the bucket whose files anyone can read, such as `["images"]`. Without it every file is private. See [Public files](/cloud/buckets#public-files). |
 
 The file doesn't set the size of a database or cache. It is picked with `--size` on the deploy that
 adds it, so staging can use a free database and production a bigger one from the same file:
@@ -134,8 +135,8 @@ endpoint for the app's traces and metrics, kept for 30 days
 and shown on the environment's **Monitoring** page. Logs need no setup: the app's output is
 collected and shown on the **Logs** page.
 
-An S3 bucket has no size. It needs a paid plan and is billed at what AWS charges for its storage,
-requests and data transfer. See [S3 buckets](/cloud/buckets).
+An S3 bucket has no size. It needs a paid plan and is billed for its storage, requests and data
+transfer. See [S3 buckets](/cloud/buckets).
 
 A deploy creates every managed resource the file declares that the environment doesn't have yet,
 and the new version starts only once they are ready. Resources are matched by name, so the same file
@@ -204,7 +205,7 @@ another service in the same file, and takes only these keys:
 | --- | --- | --- |
 | `type` | `"resource"` | Required. |
 | `resource` | string | The name of a service, `postgres`, `redis`, `telemetry` or `s3` entry in `resources`. |
-| `output` | string | Which value of the resource. A service: `url`, `host`, `port`. PostgreSQL: `url`, `host`, `port`, `user`, `password`, `database`. Redis: `url`, `host`, `port`, `password`. Telemetry: `endpoint`, `headers`. S3: `bucket`, `region`, `endpoint`, `accessKeyId`, `secretAccessKey`, `publicUrl`. |
+| `output` | string | Which value of the resource. A service: `url`, `host`, `port`. PostgreSQL: `url`, `host`, `port`, `user`, `password`, `database`. Redis: `url`, `host`, `port`, `password`. Telemetry: `endpoint`, `headers`. S3: `bucket`, `region`, `endpoint`, `accessKeyId`, `secretAccessKey`, and `publicUrl` when it has `publicPaths`. |
 
 The `url` output is a full connection string: `postgresql://...?sslmode=require` for PostgreSQL and
 `rediss://...` (TLS) for Redis. The other outputs are its parts, for clients that read them

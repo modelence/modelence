@@ -12,7 +12,7 @@ Containers have no persistent disk: each deploy replaces them, and files written
 Keep uploads and other files the app needs in a bucket.
 
 <Note>
-  Buckets are available on paid plans. They are billed at what AWS charges for them; see
+  Buckets are available on paid plans and billed for what they store and transfer; see
   [Pricing](#pricing).
 </Note>
 
@@ -36,8 +36,7 @@ the app. Pick any variable names: the ones below are an example.
     "S3_REGION": { "type": "resource", "resource": "uploads", "output": "region" },
     "S3_ENDPOINT": { "type": "resource", "resource": "uploads", "output": "endpoint" },
     "S3_ACCESS_KEY_ID": { "type": "resource", "resource": "uploads", "output": "accessKeyId" },
-    "S3_SECRET_ACCESS_KEY": { "type": "resource", "resource": "uploads", "output": "secretAccessKey" },
-    "S3_PUBLIC_URL": { "type": "resource", "resource": "uploads", "output": "publicUrl" }
+    "S3_SECRET_ACCESS_KEY": { "type": "resource", "resource": "uploads", "output": "secretAccessKey" }
   }
 }
 ```
@@ -53,7 +52,7 @@ share files.
 | `endpoint` | The S3 endpoint of that region, such as `https://s3.us-west-2.amazonaws.com`. Always pass it to the S3 client, including the AWS SDKs. |
 | `accessKeyId` | The bucket's access key. |
 | `secretAccessKey` | The secret of that key. |
-| `publicUrl` | Where files under `public/` are read without a key, such as `https://<bucket>.s3.us-west-2.amazonaws.com/public`. |
+| `publicUrl` | The address public files are read at, such as `https://<bucket>.s3.us-west-2.amazonaws.com`. Only for a bucket with [`publicPaths`](#public-files). |
 
 An app can declare several buckets, each with its own name, outputs and key. They count toward the
 {{maxResources}} managed resources an environment can have. Names starting with `MODELENCE_` are
@@ -117,12 +116,29 @@ its CORS rules or its policy, or delete the bucket.
 
 ## Public files
 
-Files under `public/` can be read by anyone at `publicUrl`, without a key: a file stored as
-`public/avatars/42.png` is at `<publicUrl>/avatars/42.png`. Use it for images and other assets the
-app links to.
+A bucket is private: every file needs the key or a presigned URL. To let anyone read some of them,
+such as images the app links to, list their folders in `publicPaths`:
 
-Everything else is private. To let someone download a private file, give them a presigned URL,
-which works for a limited time:
+```json modelence.config.json
+{
+  "resources": {
+    "uploads": { "type": "s3", "publicPaths": ["images", "users/avatars"] }
+  },
+  "env": {
+    "S3_PUBLIC_URL": { "type": "resource", "resource": "uploads", "output": "publicUrl" }
+  }
+}
+```
+
+A public file is at `<publicUrl>/<key>`: one stored as `images/logo.png` is at
+`<publicUrl>/images/logo.png`. Each path is a folder and covers everything in it, so `images` doesn't
+include `images-private/`. A bucket can have up to 10 paths, with letters, digits, `.`, `_` and `-`
+in their names, and no wildcards.
+
+Public paths change when a deploy rolls out. Removing a path from the file makes its files private
+again with the next deploy.
+
+To let someone download a private file, give them a presigned URL, which works for a limited time:
 
 ```ts
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -170,43 +186,75 @@ S3 refuses a file over the maximum size. A presigned `PUT` URL has no such limit
 URL can upload a file of any size S3 accepts, and you pay for storing it. Check the type on the
 server before signing: S3 only compares the `Content-Type` field, not what is in the file.
 
-## In the dashboard
+## Manage buckets
+
+The [CLI](/cloud/cli#s3-buckets) works on an environment's buckets, by their names in
+`modelence.config.json`. Add `--json` to any of these for JSON output:
+
+```bash
+# Status and cost of every bucket
+npx modelence@latest buckets --env production
+
+# One bucket: public folders, cost, and when its keys were last used
+npx modelence@latest buckets show uploads --env production
+```
+
+The dashboard shows the same, and the files:
 
 - **Resources** on the environment's overview lists each bucket with its estimated monthly cost and
-  what it has cost this month so far. The estimate is the last 7 days AWS has fully reported, at a
-  monthly rate, so a new bucket gets one a few days after it is created. Its details show the
-  bucket's name, region and public URL.
+  what it has cost this month so far. The estimate is the last 7 fully reported days at a monthly
+  rate, so a new bucket gets one a few days after it is created.
 - **Files** shows a bucket's files: pick the bucket at the top of the page to browse, upload, rename,
-  download or delete them. A file is shown as public when it is under `public/`. An upload never
-  replaces a file the bucket already has: rename or delete that file first.
+  download or delete them. A file is shown as public when it is in one of the bucket's public paths.
+  An upload never replaces a file the bucket already has: rename or delete that file first.
 - **Environment variables** lists the variables `env` ties to the bucket, and reveals their values,
   for example to copy them into a local `.env`.
 
 ## Replacing the key
 
-To replace a bucket's access key, for example after it leaked, open the bucket's details under
-**Resources** and click **Replace key**. A new key is created and the environment restarts, so the
-app gets it.
+To replace a bucket's access key, for example after it leaked:
 
-The old key keeps working until every container runs with the new one, so the app keeps working
-during the restart. If the restart can't run (the environment is stopped, or a deploy is in
-progress) or fails, the old key keeps working until the next deploy or restart. The key can be
-replaced again once the old one has stopped working.
+```bash
+npx modelence@latest buckets replace-key uploads --env production
+```
 
-If the old key leaked, click **Delete old key now** in the bucket's details to stop it right away.
-Containers still running with it lose access to the bucket until the next deploy or restart.
+This creates a new key and restarts the environment, so the app gets it. The old key keeps working
+until you delete it, so nothing breaks during the restart. If the restart can't run (the environment
+is stopped, or a deploy is in progress), the app gets the new key with the next deploy or restart.
+
+`buckets show` says when the old key was last used; a use can take a few hours to show. Once nothing
+uses the old key, delete it:
+
+```bash
+npx modelence@latest buckets delete-old-key uploads --env production
+```
+
+If the old key leaked, delete it as soon as the restart finishes. Anything still using it loses access
+to the bucket. The key can only be replaced again once the old one is deleted.
+
+The bucket's details under **Resources** in the dashboard have the same actions.
 
 ## Pricing
 
-A bucket costs what AWS charges for it: AWS's public
-[S3 prices](https://aws.amazon.com/s3/pricing/) for the bucket's region, for its storage, its
-requests, and the data it sends out to the internet or another region. Reading and writing from the
-app's own containers costs nothing extra for data transfer, since they are in the same region.
+A bucket is billed for its storage, its requests, and the data it sends out. Prices depend on the
+region:
 
-Costs come from AWS's daily report and are usually a day behind. Each day is billed on the usage
-invoice two days after it ends, and counts toward the plan's included cloud usage like containers
-and databases. The organization's **Usage** page lists each bucket with what it stored, its
-requests and its data transfer.
+| | US West (Oregon) | Canada (Central) | Europe (Frankfurt) |
+| --- | --- | --- | --- |
+| Storage, per GB a month | $0.0253 | $0.0275 | $0.02695 |
+| Uploads, copies and listings, per 1,000 requests | $0.0055 | $0.00605 | $0.00594 |
+| Downloads and other reads, per 10,000 requests | $0.0044 | $0.00484 | $0.00473 |
+| Data sent to the internet, per GB | $0.099 | $0.099 | $0.099 |
+
+Data sent to another region starts at $0.022 per GB, depending on the region. Storage above 50 TB and
+data transfer above 10 TB a month cost less per GB. Uploading data costs nothing beyond the request,
+and neither does transfer between a bucket and the app's own containers, which are in the same region.
+Files stored in a class other than S3 Standard are priced differently.
+
+Usage is usually reported a day behind. Each day is billed on the usage invoice two days after it
+ends, and counts toward the plan's included cloud usage like containers and databases. The
+organization's **Usage** page lists each bucket with what it stored, its requests and its data
+transfer.
 
 There is no limit on file size or on a bucket's total size beyond S3's own: one upload can be up to
 5 GB, and a multipart upload up to 5 TB.
@@ -218,6 +266,28 @@ can't be recovered. Keep a copy elsewhere of files the app can't lose.
 
 ## Deleting a bucket
 
-A bucket removed from `modelence.config.json` is not deleted, and keeps its files and its cost.
-Delete it in the dashboard under **Resources**. Its key stops working right away, and the bucket
-and all of its files are permanently deleted.
+A bucket removed from `modelence.config.json` is not deleted, and keeps its files and its cost. Once
+the file no longer declares it and that version is deployed, delete it:
+
+```bash
+npx modelence@latest buckets delete uploads --env production
+```
+
+The command deletes nothing itself. It prints a link to the dashboard, where a person confirms, so a
+coding agent can't delete files on its own. You can also delete the bucket in the dashboard under
+**Resources**.
+
+From then on nobody can reach the bucket or its files, and it isn't billed after that day. The files
+are kept for 30 days and then permanently deleted. Deleting the app does the same with its buckets.
+
+To get a bucket back within the 30 days, or to have its files deleted sooner, contact
+[support@modelence.com](mailto:support@modelence.com). A file you delete inside a bucket is gone right
+away and can't be restored.
+
+## When a paid plan ends
+
+Buckets need a paid plan. After you cancel it, they keep working for 7 days, so you can copy the files
+elsewhere or subscribe again. After that nobody can reach their files: neither the app, nor anyone
+with a public or presigned URL. If the plan ends because it wasn't paid, this happens right away.
+
+Subscribing again restores access.

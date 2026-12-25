@@ -107,6 +107,8 @@ export function isDockerfileService(
 // A database, cache, telemetry ingest or S3 bucket the deploy creates in the environment.
 export interface ManagedResource {
   type: ManagedResourceType;
+  // s3 only: folders whose files anyone can read.
+  publicPaths?: string[];
 }
 
 /*
@@ -270,7 +272,9 @@ export function formatAppSpec(spec: AppSpec): string[] {
     if (resource.type === 'telemetry') {
       lines.push(`  telemetry: ${name}`);
     } else if (resource.type === 's3') {
-      lines.push(`  bucket:  ${name} (s3)`);
+      const { publicPaths = [] } = resource as ManagedResource;
+      const access = publicPaths.length > 0 ? `, public: ${publicPaths.join(', ')}` : '';
+      lines.push(`  bucket:  ${name} (s3${access})`);
     } else if (isPlatformResource(resource)) {
       const label = resource.type === 'mongodb' ? 'db:' : 'metrics:';
       lines.push(`  ${label.padEnd(8)} ${name} (${resource.type})`);

@@ -44,8 +44,9 @@ URL:
   It needs a plan with monitoring (Pro and up). Logs need no setup.
 - **Optional S3 buckets**, `resources` entries of type `"s3"`, for uploads and other files: real
   Amazon S3 buckets, each with its own access key, that any S3 client uses. The app gets the bucket's
-  name, region, endpoint and key through the variables `env` ties to it. Buckets need a paid plan and
-  are billed at what AWS charges for them. A deploy creates a bucket without asking for approval, so
+  name, region, endpoint and key through the variables `env` ties to it. Files are private unless
+  their folder is in the bucket's `publicPaths`. Buckets need a paid plan and are billed for their
+  storage, requests and data transfer. A deploy creates a bucket without asking for approval, so
   tell the user it is billed before you add one. See [S3 buckets](/cloud/buckets).
 - **Environment variables injected at start**, in every service:
   - `MONGODB_URI` and `MONGO_URL`: a MongoDB Atlas database, when the file declares a `mongodb`
