@@ -373,6 +373,52 @@ describe('verify', () => {
     expect(output()).toMatch(/Could not start ".*does-not-exist": spawn .* ENOENT/);
   }, 20_000);
 
+  // Serves `/` as the given HTML and the listed paths, each as [type, body].
+  const site = (html: string, files: Record<string, [string, string]>, fallback = false) => `
+    const files = ${JSON.stringify(files)};
+    require('http').createServer((q, s) => {
+      const file = files[q.url];
+      if (file) return s.writeHead(200, { 'content-type': file[0] }).end(file[1]);
+      const found = q.url === '/' || ${fallback};
+      s.writeHead(found ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' });
+      s.end(${JSON.stringify(html)});
+    }).listen(Number(process.env.PORT));`;
+  const page =
+    '<link rel="stylesheet" href="/app.css"><script src="/app.js"></script>' +
+    '<script src="https://cdn.example.com/lib.js"></script>';
+  const css: [string, string] = ['text/css', 'body {}'];
+  const js: [string, string] = ['text/javascript', '1'];
+  const startOnly = { build: { commands: [] }, start: { commands: ['node server.js'] } };
+
+  it('passes a page whose scripts and stylesheets load', async () => {
+    await project({ 'server.js': site(page, { '/app.css': css, '/app.js': js }) }, startOnly);
+    expect(await run()).toBe(true);
+    expect(output()).toContain('Scripts and stylesheets of / that load: 2 of 2');
+  }, 20_000);
+
+  it('fails a page that answers without its scripts and stylesheets', async () => {
+    await project({ 'server.js': site(page, { '/app.js': js }) }, startOnly);
+    expect(await run()).toBe(false);
+    expect(output()).toContain('GET / -> 200');
+    expect(output()).toContain('1 of its 2 scripts and stylesheets did not load');
+    expect(output()).toContain('/app.css (404)');
+    expect(output()).not.toContain('modelence.config.json verified');
+  }, 20_000);
+
+  it('fails when a catch-all route answers a missing script with the page', async () => {
+    await project({ 'server.js': site(page, { '/app.css': css }, true) }, startOnly);
+    expect(await run()).toBe(false);
+    expect(output()).toContain('/app.js (answered with an HTML page)');
+  }, 20_000);
+
+  it('lists only the first few of many missing scripts', async () => {
+    const many = Array.from({ length: 7 }, (_, i) => `<script src="/${i}.js"></script>`).join('');
+    await project({ 'server.js': site(many, {}) }, startOnly);
+    expect(await run()).toBe(false);
+    expect(output()).toContain('/4.js (404)\n  and 2 more');
+    expect(output()).not.toContain('/5.js');
+  }, 20_000);
+
   it('stops the runtime and the app when interrupted', async () => {
     const pidFile = join(runtimeDir, 'app.pid');
     await project(
