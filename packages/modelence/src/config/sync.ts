@@ -18,34 +18,37 @@ export function startConfigSync() {
 
     isSyncing = true;
 
-    // TODO: move this sync outside of config
     try {
-      const sync = await syncStatus();
-      // Another instance took over this environment. The dev-runtime guard
-      // makes sure a Studio bug can never take down cloud containers.
-      if (sync?.status === 'detached' && isDevRuntime()) {
-        console.error(
-          `Detached from Modelence Cloud: ${sync.message ?? 'this environment is now connected from another instance.'}`
-        );
-        process.exit(1);
+      // TODO: move this sync outside of config
+      try {
+        const sync = await syncStatus();
+        // Another instance took over this environment. The dev-runtime guard
+        // makes sure a Studio bug can never take down cloud containers.
+        if (sync?.status === 'detached' && isDevRuntime()) {
+          console.error(
+            `Detached from Modelence Cloud: ${sync.message ?? 'this environment is now connected from another instance.'}`
+          );
+          process.exit(1);
+        }
+      } catch (error) {
+        logError('Error syncing status', { error });
       }
-    } catch (error) {
-      logError('Error syncing status', { error });
-    }
 
-    try {
-      await syncConfig();
-    } catch (error) {
-      logError('Error syncing config', { error });
+      try {
+        await syncConfig();
+      } catch (error) {
+        logError('Error syncing config', { error });
+      }
+    } finally {
+      isSyncing = false;
     }
-
-    isSyncing = false;
   }, SYNC_INTERVAL);
 }
 
 export function loadRemoteConfigs(configs: AppConfig[]) {
-  loadConfigs(configs);
-  loadConfigs(getLocalConfigs(getSchema(), 'withRemoteServer'));
+  loadConfigs([...configs, ...getLocalConfigs(getSchema(), 'withRemoteServer')], {
+    replace: true,
+  });
 }
 
 async function syncConfig() {
