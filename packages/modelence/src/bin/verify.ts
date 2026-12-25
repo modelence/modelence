@@ -680,12 +680,15 @@ async function probeAsset(origin: string, path: string): Promise<AssetResult> {
       redirect: 'manual',
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
-    await response.body?.cancel();
+    // Read to the end: an aborted download is an error to some apps.
+    const body = await response.text();
     if (response.status >= 400) {
       return { path, problem: String(response.status) };
     }
     // A catch-all route answers a missing file with the home page and a 200.
-    return { path, problem: response.ok && isHtml(response) ? 'answered with an HTML page' : null };
+    // The type alone does not tell: Express sends generated scripts as HTML.
+    const isPage = response.ok && isHtml(response) && /^\s*</.test(body);
+    return { path, problem: isPage ? 'answered with an HTML page' : null };
   } catch {
     return { path, problem: 'no answer' };
   }

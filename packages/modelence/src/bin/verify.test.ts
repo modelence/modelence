@@ -419,6 +419,67 @@ describe('verify', () => {
     expect(output()).not.toContain('/5.js');
   }, 20_000);
 
+  // Runs `routes` for each request, with `q`, `s` and an `html(body)` helper.
+  const routes = (code: string) => `
+    require('http').createServer((q, s) => {
+      const html = (body) => s.writeHead(200, { 'content-type': 'text/html' }).end(body);
+      ${code}
+    }).listen(Number(process.env.PORT));`;
+
+  it('accepts a script served as text/html', async () => {
+    // What Express does for res.send('window.ENV = ...').
+    const code = `html(q.url === '/' ? '<script src="/env.js"></script>' : 'window.ENV = {}');`;
+    await project({ 'server.js': routes(code) }, startOnly);
+    expect(await run()).toBe(true);
+    expect(output()).toContain('that load: 1 of 1');
+  }, 20_000);
+
+  it('reads assets to the end, so the app sees no aborted download', async () => {
+    const code = `
+      if (q.url === '/') return html('<script src="/big.js"></script><script src="/slow.js"></script>');
+      if (q.url === '/slow.js') return setTimeout(() => s.end('1'), 500);
+      s.on('close', () => { if (!s.writableFinished) console.error('aborted'), process.exit(1); });
+      s.writeHead(200, { 'content-type': 'text/javascript' });
+      s.end(Buffer.alloc(20_000_000, 32));`;
+    await project({ 'server.js': routes(code) }, startOnly);
+    expect(await run()).toBe(true);
+  }, 20_000);
+
+  it('fails when a script gets no answer', async () => {
+    const code = `
+      if (q.url === '/') return html('<script src="/gone.js"></script>');
+      q.socket.destroy();`;
+    await project({ 'server.js': routes(code) }, startOnly);
+    expect(await run()).toBe(false);
+    expect(output()).toContain('/gone.js (no answer)');
+  }, 20_000);
+
+  it('accepts a script that redirects', async () => {
+    const code = `
+      if (q.url === '/') return html('<script src="/latest.js"></script>');
+      s.writeHead(302, { location: 'https://cdn.example.com/1.js', 'content-type': 'text/html' });
+      s.end('<p>Moved</p>');`;
+    await project({ 'server.js': routes(code) }, startOnly);
+    expect(await run()).toBe(true);
+    expect(output()).toContain('that load: 1 of 1');
+  }, 20_000);
+
+  it('checks the scripts of a loaded HTML page only', async () => {
+    const tag = '<script src="/missing.js"></script>';
+    for (const [status, type] of [
+      [302, 'text/html'],
+      [404, 'text/html'],
+      [200, 'application/json'],
+    ]) {
+      const code = `
+        s.writeHead(q.url === '/' ? ${status} : 404, { 'content-type': '${type}', location: '/x' });
+        s.end(${JSON.stringify(tag)});`;
+      await project({ 'server.js': routes(code) }, startOnly);
+      expect(await run()).toBe(true);
+      expect(output()).toContain(`GET / -> ${status}`);
+    }
+  }, 20_000);
+
   it('stops the runtime and the app when interrupted', async () => {
     const pidFile = join(runtimeDir, 'app.pid');
     await project(

@@ -50,4 +50,24 @@ describe('pageAssets', () => {
       <script src="/real.js"></script>`;
     expect(pageAssets(html, ORIGINS)).toEqual(['/real.js']);
   });
+
+  it('decodes numeric character references, as template engines write them', () => {
+    const html =
+      '<script src="&#x2F;app.js?a=1&#38;b=2"></script><script src="&#47;b.js?c=&amp;#47;"></script>';
+    expect(pageAssets(html, ORIGINS)).toEqual(['/app.js?a=1&b=2', '/b.js?c=&']);
+  });
+
+  it('does not take custom elements for scripts, links or <base>', () => {
+    const html = `
+      <base-button href="/pricing/"></base-button>
+      <script-loader src="/not-a-script.js"></script-loader>
+      <link-card rel="stylesheet" href="/not-a-style.css"></link-card>
+      <script src="./a.js"></script>`;
+    expect(pageAssets(html, ORIGINS)).toEqual(['/a.js']);
+  });
+
+  it('uses only the first <base>', () => {
+    const html = '<base href="/one/"><base href="/two/"><script src="a.js"></script>';
+    expect(pageAssets(html, ORIGINS)).toEqual(['/one/a.js']);
+  });
 });
