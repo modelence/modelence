@@ -25,6 +25,7 @@ const localStorageMock = (() => {
 Object.defineProperty(global, 'localStorage', {
   value: localStorageMock,
   writable: true,
+  configurable: true,
 });
 
 describe('client/localStorage', () => {
@@ -107,6 +108,30 @@ describe('client/localStorage', () => {
       clearLocalStorageSession();
 
       expect(getLocalStorageSession()).toBeNull();
+    });
+  });
+
+  describe('when the browser blocks storage', () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')!;
+
+    afterEach(() => {
+      Object.defineProperty(globalThis, 'localStorage', original);
+    });
+
+    test.each([
+      [
+        'reading it throws',
+        () => {
+          throw new DOMException('Access is denied for this document.', 'SecurityError');
+        },
+      ],
+      ['it is null', () => null],
+    ])('should act as if nothing is stored when %s', (_name, get) => {
+      Object.defineProperty(globalThis, 'localStorage', { get, configurable: true });
+
+      expect(getLocalStorageSession()).toBeNull();
+      expect(() => setLocalStorageSession({ authToken: 'token' })).not.toThrow();
+      expect(() => clearLocalStorageSession()).not.toThrow();
     });
   });
 });

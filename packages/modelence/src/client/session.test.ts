@@ -213,6 +213,30 @@ describe('client/session', () => {
     }
   });
 
+  test('useSession reads a resolver installed from a separate module instance', async () => {
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    let ssrRuntime: SessionModule | undefined;
+    delete (globalThis as { window?: unknown }).window;
+    try {
+      vi.resetModules();
+      ssrRuntime = await import('./session');
+      vi.resetModules();
+      const userModule = await import('./session');
+
+      ssrRuntime._setSsrSessionResolver(() =>
+        ssrRuntime!._parseSessionUser({ id: 'shared-ssr', handle: 'shared-ssr-user', roles: [] })
+      );
+
+      // The user module graph never calls _setSsrSessionResolver itself.
+      expect(userModule.useSession().user?.id).toBe('shared-ssr');
+    } finally {
+      ssrRuntime?._setSsrSessionResolver(null);
+      if (originalWindow !== undefined) {
+        (globalThis as { window?: unknown }).window = originalWindow;
+      }
+    }
+  });
+
   test('hydrateSession is a no-op when session was already initialized', async () => {
     const fresh = await import('./session');
     const payload = {
