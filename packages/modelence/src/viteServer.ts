@@ -161,6 +161,10 @@ class ViteServer implements AppServer {
   }
 
   private async handleSsr(req: express.Request, res: express.Response) {
+    // `pipe()` handles disconnects once it starts; this covers the wait before it.
+    const disconnect = new AbortController();
+    res.once('close', () => disconnect.abort());
+
     const template = await this.getTemplate(req.originalUrl);
     const snapshot = await this.captureSsrSnapshot();
     if (!snapshot) {
@@ -191,9 +195,10 @@ class ViteServer implements AppServer {
       routesElement: snapshot.routesElement,
       router: snapshot.router,
       location: req.originalUrl,
-      // Bots read the whole response anyway: wait for every Suspense boundary
-      // so head tags rendered from loaded data reach <head> too.
+      // Bots read the whole response anyway: wait (up to a limit) for every
+      // Suspense boundary so head tags rendered from loaded data reach <head>.
       waitForAll: isbot(req.get('user-agent')),
+      signal: disconnect.signal,
     });
 
     const {

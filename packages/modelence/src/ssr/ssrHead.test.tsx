@@ -1,6 +1,7 @@
-import { describe, test, expect, vi, beforeAll, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { Writable } from 'node:stream';
 import React from 'react';
+import { QueryClient } from '@tanstack/react-query';
 import type { Request, Response } from 'express';
 
 // End-to-end through ViteServer.handler (production mode): routing, bot
@@ -24,6 +25,7 @@ vi.doMock('../config/client', () => ({ _setSsrConfigResolver: vi.fn() }));
 
 const { viteServer } = await import('../viteServer');
 const { renderApp } = await import('../client/renderApp');
+const { WAIT_FOR_ALL_TIMEOUT_MS } = await import('./render');
 
 const TEMPLATE =
   '<!doctype html><html><head><meta charset="UTF-8" /><title>My App</title>' +
@@ -69,6 +71,12 @@ function Page({ title, ogTitle, path }: { title: string; ogTitle: string; path: 
   );
 }
 
+// Never resolves on the server, like a modelenceLiveQuery.
+const never = new Promise<never>(() => undefined);
+function LiveData(): React.ReactNode {
+  throw never;
+}
+
 const LocationContext = React.createContext('/');
 function Routes() {
   const location = React.useContext(LocationContext);
@@ -77,6 +85,16 @@ function Routes() {
   }
   if (location === '/about') {
     return <Page title="About | Ember & Oak" ogTitle="About" path="/about" />;
+  }
+  if (location === '/live') {
+    return (
+      <main>
+        <title>Live scores</title>
+        <React.Suspense fallback={<span>loading</span>}>
+          <LiveData />
+        </React.Suspense>
+      </main>
+    );
   }
   return (
     <main>
@@ -91,6 +109,7 @@ function Routes() {
 type TestServer = {
   enableSsr(): void;
   handler(req: Request, res: Response): Promise<void>;
+  getTemplate(url: string): Promise<string>;
 };
 const server = new (viteServer.constructor as new () => TestServer)();
 server.enableSsr();
@@ -136,6 +155,13 @@ function get(path: string, userAgent: string) {
   return { ...response, done };
 }
 
+// Not vi.waitFor(): it advances fake timers while polling.
+async function waitTimerStarted() {
+  while (vi.getTimerCount() === 0) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
 const headOf = (html: string) => html.slice(0, html.indexOf('</head>'));
 const rootOf = (html: string) => html.slice(html.indexOf('<div id="root">'));
 
@@ -154,6 +180,11 @@ describe('SSR head tags (through the request handler)', () => {
   beforeEach(() => {
     postData = null;
     postPromise = null;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   test.each([
@@ -191,6 +222,63 @@ describe('SSR head tags (through the request handler)', () => {
     expect(head).not.toContain('My App');
     expect(rootOf(html())).toContain('<p>post body</p>');
     expect(rootOf(html())).not.toContain('loading');
+  });
+
+  test('a bot gets what is ready when a boundary never resolves', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { res, html, done } = get('/live', BOT_UA);
+
+    // The limit starts counting once the shell is ready.
+    await waitTimerStarted();
+    await vi.advanceTimersByTimeAsync(WAIT_FOR_ALL_TIMEOUT_MS - 1);
+    expect(html()).toBe('');
+
+    await vi.advanceTimersByTimeAsync(1);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(rootOf(html())).toContain('<span>loading</span>'));
+    expect(headOf(html())).toContain('<title>Live scores</title>');
+
+    res.destroy();
+    await done;
+  });
+
+  test('stops rendering when a bot disconnects during the wait', async () => {
+    const clearQueryClient = vi.spyOn(QueryClient.prototype, 'clear');
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { res, html, done } = get('/live', BOT_UA);
+
+    await waitTimerStarted();
+    expect(clearQueryClient).not.toHaveBeenCalled();
+    res.destroy();
+    // Settles without the time limit being reached.
+    await done;
+
+    expect(html()).toBe('');
+    expect(clearQueryClient).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    // A disconnect is not logged as a render error, nor answered.
+    expect(logError).not.toHaveBeenCalled();
+    expect(res.sendFile).not.toHaveBeenCalled();
+  });
+
+  test('does not render when the client disconnects while the app is loading', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let finishLoading: (template: string) => void = () => undefined;
+    vi.spyOn(server, 'getTemplate').mockReturnValueOnce(
+      new Promise((resolve) => (finishLoading = resolve))
+    );
+    const { res, html, done } = get('/live', BOT_UA);
+
+    const closed = new Promise<void>((resolve) => res.once('close', () => resolve()));
+    res.destroy();
+    await closed;
+    finishLoading(TEMPLATE);
+    // Would hang on the faked time limit if the disconnect were missed.
+    await done;
+
+    expect(html()).toBe('');
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   test('a browser still gets a streamed response', async () => {

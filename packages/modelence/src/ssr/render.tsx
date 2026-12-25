@@ -81,7 +81,16 @@ export type SsrStreamOptions = SsrRenderOptions & {
   /** Non-fatal SSR errors (Suspense fallbacks, etc.). */
   onError?: (error: unknown) => void;
   waitForAll?: boolean;
+  /** Aborts the render when the client disconnects before `pipe()` is called. */
+  signal?: AbortSignal;
 };
+
+/**
+ * Some boundaries never resolve on the server (live queries stay pending by
+ * design), and link preview bots give up quickly.
+ * @internal Exported for testing.
+ */
+export const WAIT_FOR_ALL_TIMEOUT_MS = 3000;
 
 const SHELL_MARKER_BYTES = Buffer.from(`<template id="${SSR_SHELL_MARKER_ID}"></template>`, 'utf8');
 
@@ -95,6 +104,7 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
     onShellReady,
     onError,
     waitForAll = false,
+    signal,
   } = options;
 
   ensureSsrResolversInstalled();
@@ -104,6 +114,10 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
     {},
     callContext
   );
+
+  if (signal?.aborted) {
+    throw new SsrClientDisconnectedError('SSR client disconnected before rendering started');
+  }
 
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -125,9 +139,12 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
   );
 
   let streamRef: PipeableStream | null = null;
+  let waitForAllTimer: ReturnType<typeof setTimeout> | undefined;
+  let onSignalAbort: (() => void) | undefined;
   // Resolves once React renders above-fallback content (with `waitForAll`,
-  // once every boundary has resolved); rejects on shell errors so the caller
-  // can fall back to a static response.
+  // once every boundary has resolved or the wait times out); rejects on shell
+  // errors so the caller can fall back to a static response, and when the
+  // client disconnects.
   const shellReady = new Promise<PipeableStream>((resolve, reject) => {
     // Run the render inside the SSR context so components can resolve
     // session/config/query state from the per-request scope.
@@ -141,18 +158,22 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
         },
       },
       () => {
+        const ready = () => {
+          streamRef = stream;
+          resolve(stream);
+        };
         const stream = renderToPipeableStream(tree, {
           onShellReady() {
             onShellReady?.();
-            if (!waitForAll) {
-              streamRef = stream;
-              resolve(stream);
+            if (waitForAll) {
+              waitForAllTimer = setTimeout(ready, WAIT_FOR_ALL_TIMEOUT_MS);
+            } else {
+              ready();
             }
           },
           onAllReady() {
             if (waitForAll) {
-              streamRef = stream;
-              resolve(stream);
+              ready();
             }
           },
           onShellError(error) {
@@ -162,7 +183,15 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
             onError?.(error);
           },
         });
-        return stream;
+        onSignalAbort = () => {
+          const error = new SsrClientDisconnectedError(
+            'SSR client disconnected before piping started'
+          );
+          // Reject first: aborting also reports shell errors and readiness.
+          reject(error);
+          stream.abort(error);
+        };
+        signal?.addEventListener('abort', onSignalAbort);
       }
     );
   });
@@ -181,6 +210,12 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
   } catch (error) {
     clearQueryClient();
     throw error;
+  } finally {
+    clearTimeout(waitForAllTimer);
+    // From here on, `pipe()` handles disconnects.
+    if (onSignalAbort) {
+      signal?.removeEventListener('abort', onSignalAbort);
+    }
   }
 
   let queryStateJson: string | null = null;
