@@ -296,8 +296,9 @@ Follow these steps in order. Do not skip the verification step.
      `modelence.config.json`. It copies the files a deploy uploads to a temporary directory, without
      `node_modules` or uncommitted `.env` files, runs the build there, starts the result through the
      Modelence runtime on a random `PORT`, and exits non-zero with the reason if the app doesn't
-     answer. For a static site, also confirm that it prints `GET / -> 200`: a 404 there passes, but
-     usually means the `dir` has no `index.html`.
+     answer or its home page loads without its scripts or stylesheets. For a static site, also
+     confirm that it prints `GET / -> 200`: a 404 there passes, but usually means the `dir` has no
+     `index.html`.
      - Set the variables declared without a `value`, and `MONGODB_URI` if the app uses MongoDB, in
        the shell. Those that aren't set there come from the connected environment, if the project
        has one (`modelence setup`).
