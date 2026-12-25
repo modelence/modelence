@@ -6,21 +6,35 @@ const SENSITIVE_KEYS = ['token', 'password', 'secret', 'nonce', 'code'];
 
 /**
  * Deep-copies `value`, replacing any {@link SENSITIVE_KEYS} match with
- * `'[redacted]'`. Non-object values pass through unchanged.
+ * `'[redacted]'`. Cycles become `'[Circular]'`. Non-object values pass through unchanged.
  */
 export function redactSensitive(value: unknown): unknown {
-  if (!value || typeof value !== 'object') {
-    return value;
+  const ancestors = new WeakSet<object>();
+
+  function copy(input: unknown): unknown {
+    if (!input || typeof input !== 'object') {
+      return input;
+    }
+    if (ancestors.has(input)) {
+      return '[Circular]';
+    }
+
+    ancestors.add(input);
+    const result = Array.isArray(input)
+      ? input.map(copy)
+      : Object.fromEntries(
+          Object.keys(input).map((key) => {
+            const lower = key.toLowerCase();
+            const sensitive = SENSITIVE_KEYS.some((k) => lower.includes(k));
+            return [key, sensitive ? '[redacted]' : copy((input as Record<string, unknown>)[key])];
+          })
+        );
+    // A shared object in another branch is not a cycle.
+    ancestors.delete(input);
+    return result;
   }
-  if (Array.isArray(value)) {
-    return value.map(redactSensitive);
-  }
-  const result: Record<string, unknown> = {};
-  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-    const isSensitive = SENSITIVE_KEYS.some((k) => key.toLowerCase().includes(k));
-    result[key] = isSensitive ? '[redacted]' : redactSensitive(val);
-  }
-  return result;
+
+  return copy(value);
 }
 
 /**

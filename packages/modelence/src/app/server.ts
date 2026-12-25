@@ -264,7 +264,7 @@ export async function startServer(
 
   const websocketProvider = getWebsocketConfig()?.provider;
   if (websocketProvider) {
-    void websocketProvider.init({
+    await websocketProvider.init({
       httpServer,
       channels,
     });

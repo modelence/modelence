@@ -257,7 +257,8 @@ Follow these steps in order. Do not skip the verification step.
    `CMD`: every container runs them on every start, multiple at once during a rollout, and a slow one
    is killed by the health check partway through. Leave them out and tell the user to run them against
    the environment's database before deploying. A step may run before the server only if it is fast
-   and safe to run in parallel, such as `prisma generate`.
+   and safe to run in parallel, such as `prisma generate`. Never set `"rollout": "recreate"` to make a
+   start step safe: it causes downtime on every deploy and every restart.
 
 6. **Use the provided databases.** If the project needs MongoDB, declare a `mongodb` resource in
    step 7 and read the connection string from the `MONGODB_URI` (or `MONGO_URL`) variable instead of
@@ -279,6 +280,15 @@ Follow these steps in order. Do not skip the verification step.
    - With multiple services, put the one that serves the site first in `resources`: the first deploy
      attaches the environment's URL to it. Give each service that calls another a `"type": "resource"` variable with the other's `url`. See
      [Multiple services](/deploy/services).
+   - Leave `rollout` out. **WARNING: `"rollout": "recreate"` causes downtime on every deploy and every
+     restart**, because it stops all of the service's containers before it starts new ones. It is not
+     recommended. Never set it on a service that takes web traffic. Set it on another service only if
+     two copies running at the same moment would break something and it can't be made safe another
+     way, and only after you told the user about the downtime and they agreed. See
+     [Rollout](/deploy/config#rollout).
+   - If the web process also polls or runs jobs on a timer, have each run take a lock in the database,
+     or move that work to a service of its own. Cron jobs of the Modelence framework already take a
+     lock, so they can stay in the web process.
    - Add a `telemetry` resource only when the user asks for traces or metrics, or the project already
      uses OpenTelemetry: a deploy fails on a plan without monitoring. Tie
      `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` to its outputs instead of a
@@ -287,11 +297,24 @@ Follow these steps in order. Do not skip the verification step.
      file already exists with `?version=1`, change it to `?version=2` and give every `env` entry a
      `type`.
 
-8. **Verify locally**, each service on its own:
-   - A Node.js service: run its build commands, then its start commands with `PORT=3000` set, in
-     order and exactly as written in the file, and confirm the app answers on
-     `http://localhost:3000`. For a static site, confirm the `dir` exists after the build and holds
+8. **Verify locally.** How depends on the services in the file:
+   - Exactly one service, built with Node.js: run `npx modelence@latest verify` in the directory of
+     `modelence.config.json`. It copies the files a deploy uploads to a temporary directory, without
+     `node_modules` or uncommitted `.env` files, runs the build there, starts the result through the
+     Modelence runtime on a random `PORT`, and exits non-zero with the reason if the app doesn't
+     answer or its home page loads without its scripts or stylesheets. For a static site, also
+     confirm that it prints `GET / -> 200`: a 404 there passes, but usually means the `dir` has no
      `index.html`.
+     - Set the variables declared without a `value`, and `MONGODB_URI` if the app uses MongoDB, in
+       the shell. Those that aren't set there come from the connected environment, if the project
+       has one (`modelence setup`).
+     - The connected environment's database URLs point to its real databases. If the build changes
+       data, or the app does as it starts, set local URLs in the shell or ask the user first. A
+       Modelence framework app does: it creates indexes and runs migrations and cron jobs.
+   - Several services, or Windows outside WSL, where `verify` doesn't run: check each Node.js service
+     on its own. Run its build commands, then its start commands with `PORT=3000` set, in order and
+     exactly as written in the file, and confirm the app answers on `http://localhost:3000`. For a
+     static site, confirm the `dir` exists after the build and holds `index.html`.
    - A Dockerfile service: build and run its image as described in
      [Verifying the build](/deploy/dockerfile#verifying-the-build).
 

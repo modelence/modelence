@@ -379,6 +379,119 @@ describe('lock/helpers', () => {
     }
   });
 
+  test('acquireLock succeeds when the owner re-acquires within the same millisecond', async () => {
+    mockUpsertOne
+      .mockResolvedValueOnce({ matchedCount: 0, modifiedCount: 0, upsertedCount: 1 } as never)
+      .mockResolvedValueOnce({ matchedCount: 1, modifiedCount: 0, upsertedCount: 0 } as never);
+
+    expect(await acquireLock('same-ms', { bypassCache: true })).toBe(true);
+    expect(await acquireLock('same-ms', { bypassCache: true })).toBe(true);
+
+    // The cached result must also stay successful.
+    expect(await acquireLock('same-ms')).toBe(true);
+    expect(mockUpsertOne).toHaveBeenCalledTimes(2);
+  });
+
+  describe('when releaseLock runs while the acquireLock upsert is in flight', () => {
+    type LockDoc = { _id: string; instanceId: string; acquiredAt: Date };
+    let storedLock: LockDoc | null;
+    let commitUpsert: () => void;
+
+    beforeEach(() => {
+      storedLock = null;
+
+      const applyUpsert = (update: { $set: Omit<LockDoc, '_id'> }, _id: string) => {
+        const matchedCount = storedLock ? 1 : 0;
+        storedLock = { _id, ...update.$set };
+        return { matchedCount, modifiedCount: matchedCount, upsertedCount: 1 - matchedCount };
+      };
+
+      // The first upsert reaches the DB only when commitUpsert is called.
+      mockUpsertOne
+        .mockImplementationOnce(
+          (selector, update) =>
+            new Promise((resolve) => {
+              commitUpsert = () => resolve(applyUpsert(update, selector._id));
+            })
+        )
+        .mockImplementationOnce(async (selector, update) => applyUpsert(update, selector._id));
+
+      mockDeleteOne.mockImplementation(async (selector: Partial<LockDoc>) => {
+        const isMatch =
+          storedLock?._id === selector._id &&
+          storedLock?.instanceId === selector.instanceId &&
+          (!selector.acquiredAt ||
+            storedLock?.acquiredAt.getTime() === selector.acquiredAt.getTime());
+        if (isMatch) {
+          storedLock = null;
+        }
+        return { deletedCount: isMatch ? 1 : 0 };
+      });
+    });
+
+    afterEach(() => {
+      mockUpsertOne.mockReset();
+      mockDeleteOne.mockReset();
+    });
+
+    test('acquireLock deletes the lock it just wrote', async () => {
+      const pending = acquireLock('orphan');
+      await releaseLock('orphan');
+      commitUpsert();
+
+      expect(await pending).toBe(false);
+      expect(mockDeleteOne).toHaveBeenLastCalledWith({
+        _id: 'orphan',
+        instanceId: 'instance-1',
+        acquiredAt: new Date(1_000_000),
+      });
+      expect(storedLock).toBeNull();
+    });
+
+    test('rollback does not match a newer lock with the same instanceId', async () => {
+      const pending = acquireLock('newer-doc');
+      await releaseLock('newer-doc');
+      commitUpsert();
+      const newerLock = {
+        _id: 'newer-doc',
+        instanceId: 'instance-1',
+        acquiredAt: new Date(1_000_005),
+      };
+      storedLock = newerLock;
+
+      expect(await pending).toBe(false);
+      expect(mockDeleteOne).toHaveBeenLastCalledWith({
+        _id: 'newer-doc',
+        instanceId: 'instance-1',
+        acquiredAt: new Date(1_000_000),
+      });
+      expect(storedLock).toEqual(newerLock);
+    });
+
+    test('acquireLock keeps the lock when a later acquireLock already took it', async () => {
+      const pending = acquireLock('retaken');
+      await releaseLock('retaken');
+      expect(await acquireLock('retaken')).toBe(true);
+      commitUpsert();
+
+      expect(await pending).toBe(false);
+      expect(storedLock).toMatchObject({ _id: 'retaken', instanceId: 'instance-1' });
+    });
+
+    test('acquireLock still returns false when the rollback fails', async () => {
+      const pending = acquireLock('rollback-error');
+      await releaseLock('rollback-error');
+      mockDeleteOne.mockRejectedValueOnce(new Error('delete failed') as never);
+      commitUpsert();
+
+      await expect(pending).resolves.toBe(false);
+      expect(mockLogDebug).toHaveBeenCalledWith(
+        'Failed to roll back released lock: rollback-error',
+        expect.objectContaining({ resource: 'rollback-error' })
+      );
+    });
+  });
+
   test('releaseLock falls back to legacy deletion for pre-upgrade lock documents', async () => {
     mockDeleteOne
       .mockResolvedValueOnce({ deletedCount: 0 } as never)

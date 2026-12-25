@@ -20,6 +20,7 @@ export const APP_SPEC_VERSION = 2;
 // The file is written by the user's coding agent from the hosted setup
 // guide; Mintlify serves the same page raw at the .md URL for agents.
 export const SETUP_DOCS_URL = 'https://docs.modelence.com/deploy/setup';
+export const ROLLOUT_DOCS_URL = 'https://docs.modelence.com/deploy/config#rollout';
 export const AGENT_SETUP_PROMPT = `Use ${SETUP_DOCS_URL}.md to set up Modelence deployment for this project`;
 
 export type EnvDeclarationType = 'text' | 'secret';

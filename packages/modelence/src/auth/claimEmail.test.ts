@@ -35,6 +35,7 @@ describe('auth/claimEmail', () => {
     expect(mockUsersFindOneAndUpdate).toHaveBeenCalledWith(
       {
         _id: userId,
+        status: { $nin: ['deleted', 'disabled'] },
         emails: { $elemMatch: { address: 'user@example.com', verified: { $ne: true } } },
       },
       { $set: { 'emails.$.verified': true, authMethods: {} } },

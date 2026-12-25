@@ -773,7 +773,11 @@ describe('auth/magicLink', () => {
         // is lowercased, and without the collation the positional update
         // would silently match nothing.
         expect(mockUsersFindOneAndUpdate).toHaveBeenCalledWith(
-          { _id: userId, emails: { $elemMatch: { address: email, verified: { $ne: true } } } },
+          {
+            _id: userId,
+            status: { $nin: ['deleted', 'disabled'] },
+            emails: { $elemMatch: { address: email, verified: { $ne: true } } },
+          },
           { $set: { 'emails.$.verified': true, authMethods: {} } },
           { collation: { locale: 'en', strength: 2 }, returnDocument: 'after' }
         );
@@ -861,7 +865,11 @@ describe('auth/magicLink', () => {
           // write that marks the email verified.
           expect(mockUsersFindOneAndUpdate).toHaveBeenCalledTimes(1);
           expect(mockUsersFindOneAndUpdate).toHaveBeenCalledWith(
-            { _id: userId, emails: { $elemMatch: { address: email, verified: { $ne: true } } } },
+            {
+              _id: userId,
+              status: { $nin: ['deleted', 'disabled'] },
+              emails: { $elemMatch: { address: email, verified: { $ne: true } } },
+            },
             { $set: { 'emails.$.verified': true, authMethods: {} } },
             { collation: { locale: 'en', strength: 2 }, returnDocument: 'after' }
           );
@@ -911,7 +919,11 @@ describe('auth/magicLink', () => {
           await handleLoginWithOneTimeCode({ email, code: '482193' }, createContext({ session }));
 
           expect(mockUsersFindOneAndUpdate).toHaveBeenCalledWith(
-            { _id: userId, emails: { $elemMatch: { address: email, verified: { $ne: true } } } },
+            {
+              _id: userId,
+              status: { $nin: ['deleted', 'disabled'] },
+              emails: { $elemMatch: { address: email, verified: { $ne: true } } },
+            },
             { $set: { 'emails.$.verified': true, authMethods: {} } },
             { collation: { locale: 'en', strength: 2 }, returnDocument: 'after' }
           );
@@ -1608,7 +1620,11 @@ describe('auth/magicLink', () => {
 
         // The magic link proves ownership → the email is marked verified...
         expect(mockUsersFindOneAndUpdate).toHaveBeenCalledWith(
-          { _id: userId, emails: { $elemMatch: { address: email, verified: { $ne: true } } } },
+          {
+            _id: userId,
+            status: { $nin: ['deleted', 'disabled'] },
+            emails: { $elemMatch: { address: email, verified: { $ne: true } } },
+          },
           { $set: { 'emails.$.verified': true, authMethods: {} } },
           { collation: { locale: 'en', strength: 2 }, returnDocument: 'after' }
         );

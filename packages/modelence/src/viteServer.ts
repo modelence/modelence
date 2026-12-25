@@ -19,12 +19,37 @@ const CLIENT_BUILD_DIR = './.modelence/build/client'.replace(/\\/g, '/');
 const SSR_BUILD_DIR = './.modelence/build/ssr'.replace(/\\/g, '/');
 // Resolved relative to Vite's `root` (./src/client).
 const SSR_ENTRY_VIRTUAL_PATH = '/index.tsx';
-// Match the empty root container regardless of attribute order/quoting/extra
-// attributes (e.g. `<div id='root' class="app">`) and whitespace variants Vite
-// may emit. Capture group 1 is the opening tag so its attributes are preserved
-// when we stream our own content into it.
-const ROOT_PLACEHOLDER_REGEX = /(<div\b[^>]*\bid\s*=\s*["']root["'][^>]*>)\s*<\/div>/i;
 const HEAD_CLOSE_TAG = '</head>';
+// Quoted values may contain ">" or text that looks like another attribute.
+// Keep the opening tag intact for hydration and inspect its attributes separately.
+const EMPTY_DIV = /(<div(?=\s)(?:[^"'<>]|"[^"]*"|'[^']*')*>)\s*<\/div\s*>/gi;
+const ATTRIBUTE = /\s([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+
+function hasRootId(openTag: string): boolean {
+  for (const [, name, doubleQuoted, singleQuoted, unquoted] of openTag.matchAll(ATTRIBUTE)) {
+    // HTML attribute names are case insensitive. The id value is case sensitive.
+    if (name.toLowerCase() === 'id') {
+      return (doubleQuoted ?? singleQuoted ?? unquoted) === 'root';
+    }
+  }
+  return false;
+}
+
+// Configuring `server.fs.deny` overrides Vite's built-in defaults instead of
+// appending to them, so keep Vite's defaults alongside Modelence's sensitive paths.
+const VITE_DEFAULT_FS_DENY = ['.env', '.env.*', '*.{crt,pem}', '**/.git/**'];
+
+function getModelenceFsDeny(appDir: string): string[] {
+  const serverDir = path.resolve(appDir, 'src/server').replace(/\\/g, '/');
+  return [
+    ...VITE_DEFAULT_FS_DENY,
+    '.modelence.env',
+    '.modelence.*.env',
+    '.modelence.env.*',
+    '**/.modelence/**',
+    `${serverDir}/**`,
+  ];
+}
 
 class ViteServer implements AppServer {
   private viteServer?: ViteDevServer;
@@ -99,6 +124,14 @@ class ViteServer implements AppServer {
       try {
         await this.handleSsr(req, res);
       } catch (error) {
+        // Client closed the connection mid-stream (or before pipe finished);
+        // settling pipe() cleanly should not flood production logs with render errors.
+        if (error instanceof Error && error.name === 'SsrClientDisconnectedError') {
+          if (res.headersSent && !res.writableEnded) {
+            res.end();
+          }
+          return;
+        }
         if (this.isDev() && this.viteServer && error instanceof Error) {
           this.viteServer.ssrFixStacktrace(error);
         }
@@ -276,11 +309,8 @@ function isDocumentRequest(req: express.Request): boolean {
     return false;
   }
 
-  // Treat as a document unless the client explicitly asked for something
-  // other than HTML. `*/*` and missing Accept (curl, health checks) count
-  // as document-ok; path-based filters below catch the genuinely non-doc cases.
-  const accept = req.get('accept') ?? '';
-  if (accept && !accept.includes('text/html') && !accept.includes('*/*')) {
+  // A more specific exclusion (text/html;q=0) wins over a wildcard.
+  if (!req.accepts('text/html')) {
     return false;
   }
 
@@ -309,15 +339,17 @@ export function splitTemplateAtRoot(template: string): {
   rootOpenTag: string;
   epilogue: string;
 } {
-  const match = template.match(ROOT_PLACEHOLDER_REGEX);
-  if (!match || match.index === undefined) {
-    throw new Error('SSR template is missing the expected `<div id="root"></div>` placeholder.');
+  for (const match of template.matchAll(EMPTY_DIV)) {
+    const rootOpenTag = match[1];
+    if (hasRootId(rootOpenTag)) {
+      return {
+        prelude: template.slice(0, match.index),
+        rootOpenTag,
+        epilogue: template.slice(match.index + match[0].length),
+      };
+    }
   }
-  const prelude = template.slice(0, match.index);
-  const epilogue = template.slice(match.index + match[0].length);
-  // Preserve the template's own opening tag (with any attributes) so the
-  // streamed root matches what the client hydrates against.
-  return { prelude, rootOpenTag: match[1], epilogue };
+  throw new Error('SSR template is missing the expected `<div id="root"></div>` placeholder.');
 }
 
 // Insert CSS <link>s before </head> so styles ship with the first chunk.
@@ -401,6 +433,18 @@ function safelyMergeConfig(baseConfig: UserConfig, userConfig: UserConfig) {
       .reverse(); // Back to the original order
   }
 
+  const baseDeny = baseConfig.server?.fs?.deny ?? [];
+  if (baseDeny.length > 0) {
+    const existingDeny = mergedConfig.server?.fs?.deny ?? [];
+    mergedConfig.server = {
+      ...mergedConfig.server,
+      fs: {
+        ...mergedConfig.server?.fs,
+        deny: Array.from(new Set([...baseDeny, ...existingDeny])),
+      },
+    };
+  }
+
   return mergedConfig;
 }
 
@@ -440,6 +484,9 @@ async function getConfig(httpServer?: import('http').Server, options: { ssr?: bo
     server: {
       middlewareMode: true,
       hmr: httpServer ? { server: httpServer } : undefined,
+      fs: {
+        deny: getModelenceFsDeny(appDir),
+      },
     },
     appType: options.ssr ? 'custom' : 'spa',
     root: './src/client',

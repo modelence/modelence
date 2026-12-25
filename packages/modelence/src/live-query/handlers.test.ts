@@ -94,6 +94,36 @@ describe('live-query/handlers', () => {
     });
   });
 
+  test('sends the next update after a failed fetch on the same subscription', async () => {
+    const socket = createMockSocket('socket-fetch-recovers');
+    const cleanup = vi.fn();
+    let publish: () => void = () => {};
+    mockRunLiveMethod.mockResolvedValue({
+      fetch: vi
+        .fn()
+        .mockResolvedValueOnce('first')
+        .mockRejectedValueOnce(new Error('fetch failed'))
+        .mockResolvedValue('third'),
+      watch: (context: { publish: () => void }) => {
+        publish = context.publish;
+        return cleanup;
+      },
+    });
+    const emitted = (event: string, payload: object) =>
+      vi.waitFor(() =>
+        expect(socket.emit).toHaveBeenCalledWith(event, expect.objectContaining(payload))
+      );
+
+    await handleSubscribeLiveQuery(socket, { subscriptionId: 'sub', method: 'todos.list' });
+    await emitted('liveQueryData', { data: 'first' });
+    publish();
+    await emitted('liveQueryError', { error: 'fetch failed' });
+    publish();
+    await emitted('liveQueryData', { data: 'third' });
+
+    expect(cleanup).not.toHaveBeenCalled();
+  });
+
   test('logs structured error when runLiveMethod throws', async () => {
     const socket = createMockSocket('socket-method-err');
     const methodError = new Error('method failed');

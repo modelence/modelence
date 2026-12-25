@@ -10,14 +10,14 @@
   <img alt="Y Combinator S25" src="https://img.shields.io/badge/Combinator-S25-orange?logo=ycombinator&labelColor=white" />
   </h1>
   
-  [Website](https://modelence.com) | [Documentation](https://docs.modelence.com) | [API Reference](https://docs.modelence.com/api-reference) | [Modelence Cloud](https://cloud.modelence.com)
+  [Website](https://modelence.com) | [Documentation](https://docs.modelence.com) | [API Reference](https://docs.modelence.com/api-reference) | [Dashboard](https://cloud.modelence.com)
 
   ![Build Status](https://github.com/modelence/modelence/actions/workflows/build.yml/badge.svg)
   <a href="https://www.npmjs.com/package/modelence"><img alt="NPM version" src="https://img.shields.io/npm/v/modelence.svg" /></a>
   [![Discord](https://img.shields.io/discord/1386659657535455253?label=Discord&logo=discord&logoColor=white&labelColor=5865F2&cacheSeconds=30)](https://discord.gg/ghxu5PDnkZ)
 </div>
 
-Modelence is a full-stack framework for building and running production web applications, with built-in authentication, database setup, scheduled jobs, monitoring and more.
+Modelence is a production cloud on autopilot. Your agent deploys your existing app as it is, and Modelence runs the backend, databases and scheduled jobs on AWS and keeps watching them. Deploy using [modelence.com/skill.md](https://modelence.com/skill.md).
 
 ## Example Projects
 
@@ -25,14 +25,13 @@ Visit https://cloud.modelence.com/showcase to see examples of what users have bu
 
 ## Getting Started
 
-The fastest way to create an application is through the App Builder:
-1. Go to https://cloud.modelence.com
-1. Describe the app you want to build
-1. Submit your prompt - the App Builder will generate and deploy your app
+Ask your coding agent (Claude Code, Cursor or Codex) to deploy your app:
 
-That’s it. No setup, no CLI, no configuration required.
+```
+Deploy using modelence.com/skill.md
+```
 
-For a more detailed guide, check out the [Quick Start](https://docs.modelence.com/quickstart) section in our documentation.
+See https://modelence.com for what's included and pricing.
 
 ---
 

@@ -894,7 +894,7 @@ describe('app/server startServer', () => {
     );
   });
 
-  test('preserves the legacy trust-all proxy behavior by default', async () => {
+  test('trusts loopback, linklocal, and uniquelocal proxies by default', async () => {
     const mockServer = createMockServer();
 
     await startServer(mockServer, {
@@ -902,7 +902,11 @@ describe('app/server startServer', () => {
       channels: [],
     });
 
-    expect(mockApp.set).toHaveBeenCalledWith('trust proxy', true);
+    expect(mockApp.set).toHaveBeenCalledWith('trust proxy', [
+      'loopback',
+      'linklocal',
+      'uniquelocal',
+    ]);
   });
 
   test('configures only the explicitly trusted proxy addresses', async () => {
@@ -988,7 +992,11 @@ describe('app/server startServer', () => {
         channels: [],
       });
 
-      expect(mockApp.set).toHaveBeenCalledWith('trust proxy', true);
+      expect(mockApp.set).toHaveBeenCalledWith('trust proxy', [
+        'loopback',
+        'linklocal',
+        'uniquelocal',
+      ]);
       expect(warnSpy).not.toHaveBeenCalled();
     } finally {
       warnSpy.mockRestore();
@@ -1788,6 +1796,43 @@ describe('app/server startServer', () => {
       httpServer: mockHttpServer,
       channels,
     });
+  });
+
+  test('awaits websocket provider init before listening and surfaces init errors', async () => {
+    let resolveInit!: () => void;
+    const initPromise = new Promise<void>((resolve) => {
+      resolveInit = resolve;
+    });
+    const mockWebsocketProvider = {
+      init: vi.fn(() => initPromise),
+      broadcast: vi.fn(),
+    };
+    mockGetWebsocketConfig.mockReturnValue({ provider: mockWebsocketProvider });
+
+    const mockServer = createMockServer();
+    const startPromise = startServer(mockServer, {
+      combinedModules: [],
+      channels: [],
+    });
+
+    await vi.waitFor(() => expect(mockWebsocketProvider.init).toHaveBeenCalledTimes(1));
+    expect(mockHttpServer.listen).not.toHaveBeenCalled();
+
+    resolveInit();
+    await startPromise;
+    expect(mockHttpServer.listen).toHaveBeenCalledTimes(1);
+
+    mockHttpServer.listen.mockClear();
+    const initError = new Error('websocket init boom');
+    mockWebsocketProvider.init.mockRejectedValueOnce(initError);
+
+    await expect(
+      startServer(mockServer, {
+        combinedModules: [],
+        channels: [],
+      })
+    ).rejects.toThrow('websocket init boom');
+    expect(mockHttpServer.listen).not.toHaveBeenCalled();
   });
 
   test('skips websocket initialization when not configured', async () => {

@@ -32,9 +32,31 @@ const MIME_TYPES: Record<string, string> = {
   '.pdf': 'application/pdf',
 };
 
-// Vite/CRA emit content-hashed files under assets/ or static/; everything
-// else (index.html above all) must revalidate so deploys show up.
-const IMMUTABLE_ASSET = /[\\/](assets|static)[\\/][^\\/]*[.-][0-9a-zA-Z_-]{6,}\./;
+// Bundlers emit content-hashed files under assets/ or static/, named
+// `index-BkX_2-aQ.js` (8 base64url or base32 characters) or
+// `main.3f2a1b9c.js` (8 or more hex digits).
+const HASHED_ASSET =
+  /[\\/](?:assets|static)[\\/][^\\/]*[.-]([0-9a-f]{8,}|[0-9a-zA-Z_-]{8})(?:\.[0-9a-zA-Z]+)+$/;
+
+/*
+  Whether a file can be cached forever because its name changes with its
+  content. Everything else (index.html above all) must revalidate so deploys
+  show up. Files copied as they are also land in assets/ and static/, so words,
+  dates and sizes (`hero-background.png`, `banner-1200x630.jpg`) must not pass
+  for a hash: browsers would keep the old file for a year. When in doubt this
+  says no, which only costs a repeated download.
+*/
+function isImmutableAsset(filePath: string): boolean {
+  const hash = HASHED_ASSET.exec(filePath)?.[1];
+  if (!hash || extname(filePath).toLowerCase() === '.html') {
+    return false;
+  }
+  if (/^[0-9a-f]+$/.test(hash)) {
+    return /[0-9]/.test(hash) && /[a-f]/.test(hash);
+  }
+  const isCapitalizedWord = /^[A-Z][a-z]+$/.test(hash);
+  return /[A-Z]/.test(hash) && !isCapitalizedWord;
+}
 
 /*
   Maps a request path to a file inside the site root, or null when it is not
@@ -89,7 +111,7 @@ export function sendFile(response: ServerResponse, filePath: string, status = 20
     return;
   }
   const type = MIME_TYPES[extname(filePath).toLowerCase()] || 'application/octet-stream';
-  const immutable = IMMUTABLE_ASSET.test(filePath);
+  const immutable = isImmutableAsset(filePath);
   const stream = createReadStream(filePath);
 
   const onResponseClose = () => {

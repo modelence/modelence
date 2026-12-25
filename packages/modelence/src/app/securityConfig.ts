@@ -134,10 +134,11 @@ export type SecurityConfig = {
    * Metro serves on a different port from the API — a different port is a
    * different origin, so every method call is blocked without this.
    *
-   * Scope: this covers your module routes and the framework's own API routes
-   * (method calls and the OAuth endpoints). SSR pages and static assets are
-   * excluded, so a listed origin can call your API but cannot read your rendered
-   * pages with credentials.
+   * Scope: this covers your module routes, the framework's own API routes
+   * (method calls and the OAuth endpoints), and WebSocket connections. SSR
+   * pages and static assets are excluded, so a listed origin can call your
+   * API and open WebSockets, but cannot read your rendered pages with
+   * credentials.
    *
    * The scope is derived from the routes actually registered, not matched by
    * path prefix: module routes carry no framework-imposed prefix (the docs'
@@ -159,17 +160,20 @@ export type SecurityConfig = {
    * `localhost:8081` and `localhost:3000` differ only by port, and port is not
    * part of a site.
    *
-   * Listed origins are also the only foreign origins allowed to call methods
-   * and the OAuth linking endpoints from a browser. Those routes act as the
-   * signed-in user, so a browser request to them from any other origin —
-   * including a sibling subdomain of the same site — is rejected with 403.
-   * List only origins you trust to act on behalf of your users.
+   * Listed origins are also the only foreign origins allowed to call methods,
+   * invoke the OAuth linking endpoints, or connect over WebSocket from a
+   * browser. Those paths act as the signed-in user, so a browser request (with
+   * 403) or WebSocket handshake from any other origin — including a sibling
+   * subdomain of the same site — is rejected. List only origins you trust to act
+   * on behalf of your users.
    *
    * Opt-in by design: when unset, no CORS headers are sent at all. Deployments
    * that already add CORS at a proxy or router therefore stay untouched — a
    * duplicated `Access-Control-Allow-Origin` is invalid and would break them.
    *
-   * Native iOS/Android do not enforce CORS and never need this.
+   * Same-origin browser clients and native iOS/Android clients that send no
+   * `Origin` header need no configuration (and native clients do not enforce
+   * CORS).
    */
   allowedOrigins?: string[];
 
@@ -179,10 +183,13 @@ export type SecurityConfig = {
    * address syntax, which also supports the named ranges `loopback`,
    * `linklocal`, and `uniquelocal`.
    *
-   * For backward compatibility, all proxy addresses are trusted when neither
-   * this option nor `MODELENCE_TRUSTED_PROXIES` is set. Configure one of them in
-   * production so only addresses that cannot be reached directly by untrusted
-   * clients are trusted. Once configured,
+   * When neither this option nor `MODELENCE_TRUSTED_PROXIES` is set, only
+   * private-network proxies (`['loopback', 'linklocal', 'uniquelocal']`) are
+   * trusted by default, so direct public callers cannot forge forwarding
+   * headers. Apps behind a proxy with a public IP (such as Cloudflare) must
+   * configure this option or `MODELENCE_TRUSTED_PROXIES` with the proxy's
+   * addresses, and apps exposed directly without any proxy can set `[]`. Once
+   * configured,
    * `connectionInfo.ip` is resolved by walking the proxy chain from the app
    * toward the client and stopping at the first untrusted address. This keeps a
    * caller from choosing its rate-limit identity by prepending a forged

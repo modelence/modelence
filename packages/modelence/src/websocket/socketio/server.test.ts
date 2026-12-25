@@ -75,8 +75,11 @@ const serverInstance = {
   serverSideEmit: vi.fn(),
 };
 
+const MockSocketServer = vi.fn(
+  (_httpServer: Server, _opts?: Record<string, unknown>) => serverInstance
+);
 vi.doMock('socket.io', () => ({
-  Server: vi.fn(() => serverInstance),
+  Server: MockSocketServer,
 }));
 
 const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -587,5 +590,100 @@ describe('websocket/socketio/server', () => {
       ['private', 1],
       ['private', 2],
     ]);
+  });
+
+  describe('handshake origin enforcement', () => {
+    function getAllowRequest() {
+      const opts = MockSocketServer.mock.calls[0]?.[1] as
+        | {
+            cors?: unknown;
+            allowRequest?: (
+              req: { headers: Record<string, string | undefined> },
+              cb: (err: string | null | undefined, ok: boolean) => void
+            ) => void;
+          }
+        | undefined;
+      expect(opts?.cors).toBeUndefined();
+      expect(opts?.allowRequest).toBeTypeOf('function');
+      return opts!.allowRequest!;
+    }
+
+    function checkOrigin(
+      allowRequest: ReturnType<typeof getAllowRequest>,
+      headers: Record<string, string | undefined>
+    ) {
+      return new Promise<{ err: string | null | undefined; ok: boolean }>((resolve) => {
+        allowRequest({ headers }, (err, ok) => resolve({ err, ok }));
+      });
+    }
+
+    test('allows same-host, allowedOrigins, site URL, and headerless native clients while rejecting foreign browser origins', async () => {
+      setSecurityConfig({ allowedOrigins: ['https://expo.example.com'] });
+      mockGetConfig.mockImplementation((key: string) =>
+        key === '_system.site.url' ? 'https://site.example.com/app' : false
+      );
+
+      await websocketProvider.init({ httpServer: {} as Server, channels: [] });
+      const allowRequest = getAllowRequest();
+
+      // Unlisted foreign origin -> blocked
+      await expect(
+        checkOrigin(allowRequest, { origin: 'https://evil.example', host: 'api.example.com' })
+      ).resolves.toEqual({ err: 'Origin not allowed', ok: false });
+
+      // Sandboxed iframe null origin -> blocked
+      await expect(
+        checkOrigin(allowRequest, { origin: 'null', host: 'api.example.com' })
+      ).resolves.toEqual({ err: 'Origin not allowed', ok: false });
+
+      // Cross-site Fetch Metadata without trusted origin -> blocked
+      await expect(
+        checkOrigin(allowRequest, {
+          'sec-fetch-site': 'cross-site',
+          origin: 'https://evil.example',
+          host: 'api.example.com',
+        })
+      ).resolves.toEqual({ err: 'Origin not allowed', ok: false });
+
+      // Listed in security.allowedOrigins -> allowed
+      await expect(
+        checkOrigin(allowRequest, {
+          'sec-fetch-site': 'cross-site',
+          origin: 'https://expo.example.com',
+          host: 'api.example.com',
+        })
+      ).resolves.toEqual({ err: null, ok: true });
+
+      // Matches _system.site.url -> allowed
+      await expect(
+        checkOrigin(allowRequest, {
+          origin: 'https://site.example.com',
+          host: 'internal:3000',
+        })
+      ).resolves.toEqual({ err: null, ok: true });
+
+      // Matches own Host header -> allowed
+      await expect(
+        checkOrigin(allowRequest, {
+          origin: 'https://api.example.com',
+          host: 'api.example.com',
+        })
+      ).resolves.toEqual({ err: null, ok: true });
+
+      // Fetch Metadata same-origin -> allowed
+      await expect(
+        checkOrigin(allowRequest, {
+          'sec-fetch-site': 'same-origin',
+          origin: 'https://api.example.com',
+          host: 'internal:3000',
+        })
+      ).resolves.toEqual({ err: null, ok: true });
+
+      // Native / Node client without Origin or Sec-Fetch-Site -> allowed
+      await expect(checkOrigin(allowRequest, { host: 'api.example.com' })).resolves.toEqual({
+        err: null,
+        ok: true,
+      });
+    });
   });
 });
