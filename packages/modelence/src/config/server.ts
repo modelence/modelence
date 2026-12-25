@@ -1,8 +1,12 @@
 import { AppConfig, ConfigKey, ConfigSchema } from './types';
 
-let configSchema: ConfigSchema = {};
-let config: Record<ConfigKey, AppConfig> = {};
+let configSchema: ConfigSchema = Object.create(null);
+let config: Record<ConfigKey, AppConfig> = Object.create(null);
 let isInitialized = false;
+
+function hasOwn(obj: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
 
 /**
  * @sidebarTitle getConfig (server)
@@ -41,7 +45,9 @@ let isInitialized = false;
  * ```
  */
 export function getConfig(key: ConfigKey): string | number | boolean | undefined {
-  return config[key]?.value ?? configSchema[key]?.default;
+  const entry = hasOwn(config, key) ? config[key] : undefined;
+  const schemaEntry = hasOwn(configSchema, key) ? configSchema[key] : undefined;
+  return entry?.value ?? schemaEntry?.default;
 }
 
 export function getPublicConfigs() {
@@ -67,22 +73,25 @@ export function getPublicConfigs() {
   );
 }
 
-export function loadConfigs(configs: AppConfig[]) {
+export function loadConfigs(configs: AppConfig[], { replace = false }: { replace?: boolean } = {}) {
+  const target: Record<ConfigKey, AppConfig> = replace ? Object.create(null) : config;
+
   configs.forEach(({ key, type, value }) => {
     const isSystemConfig = key.toLowerCase().startsWith('_system.');
 
-    if (!isSystemConfig && !configSchema[key]) {
+    if (!isSystemConfig && !hasOwn(configSchema, key)) {
       // Ignore unknown configs
       return;
     }
 
-    config[key] = {
+    target[key] = {
       key,
       type,
       value,
     };
   });
 
+  config = target;
   isInitialized = true;
 }
 
@@ -91,6 +100,8 @@ export function getSchema() {
 }
 
 export function setSchema(schema: ConfigSchema) {
+  const nextSchema: ConfigSchema = Object.create(null);
+
   // TODO: more validation on the schema structure
   Object.entries(schema).forEach(([key, value]) => {
     const { type, isPublic } = value;
@@ -98,7 +109,9 @@ export function setSchema(schema: ConfigSchema) {
     if (type === 'secret' && isPublic) {
       throw new Error(`Config ${key} with type "secret" cannot be public`);
     }
+
+    nextSchema[key] = value;
   });
 
-  configSchema = schema;
+  configSchema = nextSchema;
 }
