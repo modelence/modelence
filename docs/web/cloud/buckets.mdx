@@ -50,7 +50,7 @@ share files.
 | --- | --- |
 | `bucket` | The bucket's name, such as `modelence-prod-6750f1c2a7d34e0012ab34cd`. |
 | `region` | The bucket's AWS region, such as `us-west-2`: the environment's region. |
-| `endpoint` | The S3 endpoint of that region, such as `https://s3.us-west-2.amazonaws.com`. AWS SDKs don't need it; tools that ask for an endpoint do. |
+| `endpoint` | The S3 endpoint of that region, such as `https://s3.us-west-2.amazonaws.com`. Always pass it to the S3 client, including the AWS SDKs. |
 | `accessKeyId` | The bucket's access key. |
 | `secretAccessKey` | The secret of that key. |
 | `publicUrl` | Where files under `public/` are read without a key, such as `https://<bucket>.s3.us-west-2.amazonaws.com/public`. |
@@ -68,6 +68,7 @@ import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3
 
 const s3 = new S3Client({
   region: process.env.S3_REGION,
+  endpoint: process.env.S3_ENDPOINT,
   credentials: {
     accessKeyId: process.env.S3_ACCESS_KEY_ID!,
     secretAccessKey: process.env.S3_SECRET_ACCESS_KEY!,
@@ -93,11 +94,15 @@ import boto3
 s3 = boto3.client(
     "s3",
     region_name=os.environ["S3_REGION"],
+    endpoint_url=os.environ["S3_ENDPOINT"],
     aws_access_key_id=os.environ["S3_ACCESS_KEY_ID"],
     aws_secret_access_key=os.environ["S3_SECRET_ACCESS_KEY"],
 )
 s3.upload_file("report.csv", os.environ["S3_BUCKET"], "reports/2026-12.csv")
 ```
+
+Always set the endpoint, even though the AWS SDKs can work it out from the region: if a bucket's
+endpoint ever changes, the app then only needs a restart to use the new one.
 
 Pass the credentials to the client explicitly, as above. If the app also uses AWS with keys of its
 own, those stay in effect for everything else.
@@ -132,26 +137,38 @@ const url = await getSignedUrl(
 ## Uploads from the browser
 
 A browser can upload straight to the bucket, so large files don't pass through the app. The app
-signs an upload URL and the browser sends the file to it:
+signs an upload form with a maximum size, and the browser posts the file with it:
 
 ```ts
-import { PutObjectCommand } from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 
-// On the server: a URL the browser can PUT one file to for 5 minutes.
-const uploadUrl = await getSignedUrl(
-  s3,
-  new PutObjectCommand({ Bucket: process.env.S3_BUCKET, Key: `uploads/${fileId}`, ContentType: type }),
-  { expiresIn: 300 },
-);
+// On the server: lets the browser upload one file of up to 10 MB in the next 5 minutes.
+const { url, fields } = await createPresignedPost(s3, {
+  Bucket: process.env.S3_BUCKET!,
+  Key: `uploads/${fileId}`,
+  Fields: { 'Content-Type': type },
+  Conditions: [['content-length-range', 0, 10 * 1024 * 1024]],
+  Expires: 300,
+});
 
-// In the browser:
-await fetch(uploadUrl, { method: 'PUT', body: file, headers: { 'Content-Type': type } });
+// In the browser, with the `url` and `fields` from the server:
+const form = new FormData();
+for (const [name, value] of Object.entries(fields)) {
+  form.append(name, value);
+}
+form.append('file', file); // must be the last field
+const response = await fetch(url, { method: 'POST', body: form });
+if (!response.ok) {
+  throw new Error(`Upload failed: ${response.status}`);
+}
 ```
 
 The bucket accepts requests from any origin (CORS), so this works from the app's own domain and from
-local development. Check the file's size and type on the server before signing, since the bucket
-takes whatever a valid URL sends.
+local development.
+
+S3 refuses a file over the maximum size. A presigned `PUT` URL has no such limit: anyone who has the
+URL can upload a file of any size S3 accepts, and you pay for storing it. Check the type on the
+server before signing: S3 only compares the `Content-Type` field, not what is in the file.
 
 ## In the dashboard
 
@@ -193,6 +210,11 @@ requests and its data transfer.
 
 There is no limit on file size or on a bucket's total size beyond S3's own: one upload can be up to
 5 GB, and a multipart upload up to 5 TB.
+
+## Backups
+
+Files in a bucket aren't backed up, and earlier versions aren't kept: a deleted or overwritten file
+can't be recovered. Keep a copy elsewhere of files the app can't lose.
 
 ## Deleting a bucket
 
