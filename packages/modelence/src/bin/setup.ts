@@ -74,9 +74,17 @@ async function confirmOverwrite(): Promise<boolean> {
   return answer.toLowerCase() === 'y';
 }
 
-function escapeEnvValue(value: string | number): string {
-  // Convert to string and escape quotes
-  return String(value).replace(/"/g, '\\"');
+/*
+  dotenv never unescapes a quote and expands \n only between double quotes, so
+  a value is written in the first form that reads back unchanged. The line after
+  it matters too: dotenv can read a value ending in \" on into the next line.
+*/
+function formatEnvLine(key: string, value: string | number): string {
+  const text = String(value);
+  const nextLine = '_="#\'#`#';
+  const forms = [`"${text}"`, `'${text}'`, `\`${text}\``, text];
+  const form = forms.find((form) => parseEnv(`${key}=${form}\n${nextLine}`)[key] === text);
+  return `${key}=${form ?? `"${text.replace(/"/g, '\\"')}"`}`;
 }
 
 /*
@@ -293,9 +301,9 @@ export async function setup(rawOptions: { token?: string; host: string; new?: bo
       MODELENCE_RUNTIME: process.env.MODELENCE_RUNTIME || 'local',
     };
 
-    // Convert to .env format with escaped values
+    // Convert to .env format
     const envContent = Object.entries(newEnv)
-      .map(([key, value]) => `${key}="${escapeEnvValue(value)}"`)
+      .map(([key, value]) => formatEnvLine(key, value))
       .join('\n');
 
     // Write the file
