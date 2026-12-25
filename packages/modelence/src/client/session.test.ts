@@ -213,6 +213,32 @@ describe('client/session', () => {
     }
   });
 
+  test('useSession reads SSR resolver registered in a separate module graph via globalThis', async () => {
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    delete (globalThis as { window?: unknown }).window;
+    const firstGraph = await import('./session');
+    try {
+      firstGraph._setSsrSessionResolver(() =>
+        firstGraph._parseSessionUser({ id: 'ssr-cross', handle: 'alice', roles: ['user'] })
+      );
+
+      vi.resetModules();
+      const secondGraph = await import('./session');
+
+      expect(secondGraph.useSession().user).toMatchObject({
+        id: 'ssr-cross',
+        handle: 'alice',
+        roles: ['user'],
+      });
+      expect(secondGraph.useSession().user?.hasRole('user')).toBe(true);
+    } finally {
+      firstGraph._setSsrSessionResolver(null);
+      if (originalWindow !== undefined) {
+        (globalThis as { window?: unknown }).window = originalWindow;
+      }
+    }
+  });
+
   test('hydrateSession is a no-op when session was already initialized', async () => {
     const fresh = await import('./session');
     const payload = {
