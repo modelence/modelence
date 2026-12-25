@@ -1,3 +1,4 @@
+import { vi } from 'vitest';
 import { getConfig, _setConfig, _setSsrConfigResolver } from './client';
 import type { Configs } from './types';
 
@@ -45,6 +46,24 @@ describe('config/client', () => {
       try {
         expect(getConfig('ssrKey')).toBe('ssrValue');
         expect(getConfig('missing')).toBeUndefined();
+      } finally {
+        _setSsrConfigResolver(null);
+        if (originalWindow !== undefined) {
+          (globalThis as { window?: unknown }).window = originalWindow;
+        }
+      }
+    });
+
+    it('shares injected SSR resolver across separate module graphs via globalThis', async () => {
+      const originalWindow = (globalThis as { window?: unknown }).window;
+      delete (globalThis as { window?: unknown }).window;
+      _setSsrConfigResolver((key) => (key === 'ssrKey' ? 'crossGraphValue' : undefined));
+      try {
+        vi.resetModules();
+        const fresh = await import('./client');
+        fresh._setConfig({});
+        expect(fresh.getConfig('ssrKey')).toBe('crossGraphValue');
+        expect(fresh.getConfig('missing')).toBeUndefined();
       } finally {
         _setSsrConfigResolver(null);
         if (originalWindow !== undefined) {
