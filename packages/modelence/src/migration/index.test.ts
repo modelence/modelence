@@ -51,7 +51,7 @@ describe('migration/index', () => {
 
     await runMigrations([{ version: 1, description: 'one', handler: async () => undefined }]);
 
-    expect(mockAcquireLock).toHaveBeenCalledWith('migrations');
+    expect(mockAcquireLock).toHaveBeenCalledWith('migrations', { heartbeat: true });
     expect(mockLogInfo).toHaveBeenCalledWith(
       'Another instance is running migrations. Skipping migration run.',
       { source: 'migrations' }
@@ -91,6 +91,47 @@ describe('migration/index', () => {
       source: 'migrations',
     });
     expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
+  });
+
+  test('executes out-of-order pending migrations in ascending version order', async () => {
+    const order: number[] = [];
+    const handlerThree = vi.fn(async () => {
+      order.push(3);
+      return 'ran-three';
+    });
+    const handlerOne = vi.fn(async () => {
+      order.push(1);
+      return 'ran-one';
+    });
+
+    await runMigrations([
+      { version: 3, description: 'third', handler: handlerThree },
+      { version: 1, description: 'first', handler: handlerOne },
+    ]);
+
+    expect(order).toEqual([1, 3]);
+    expect(mockAcquireLock).toHaveBeenCalledWith('migrations', { heartbeat: true });
+    expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
+  });
+
+  test('stops before a higher version when a lower out-of-order migration fails', async () => {
+    const handlerThree = vi.fn(async () => 'ran-three');
+    const handlerOne = vi.fn(async () => {
+      throw new Error('v1 failed');
+    });
+
+    await runMigrations([
+      { version: 3, description: 'third', handler: handlerThree },
+      { version: 1, description: 'first', handler: handlerOne },
+    ]);
+
+    expect(handlerOne).toHaveBeenCalledTimes(1);
+    expect(handlerThree).not.toHaveBeenCalled();
+    expect(mockUpsertOne).toHaveBeenCalledTimes(1);
+    expect(mockUpsertOne).toHaveBeenCalledWith(
+      { version: 1 },
+      { $set: expect.objectContaining({ version: 1, status: 'failed', output: 'v1 failed' }) }
+    );
   });
 
   test('blocks a higher version on restart without retrying the failed migration', async () => {
@@ -323,7 +364,7 @@ describe('migration/index', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(mockAcquireLock).toHaveBeenCalledWith('migrations');
+    expect(mockAcquireLock).toHaveBeenCalledWith('migrations', { heartbeat: true });
     expect(mockLogError).toHaveBeenCalledWith('Error running migrations:', {
       error: expect.any(Error),
     });
