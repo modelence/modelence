@@ -147,6 +147,14 @@ describe('listSourceFiles', () => {
 
   it('recognizes literal and placeholder registry authentication values', () => {
     expect(hasRegistryCredentials('npmAuthToken: "${NPM_TOKEN}"')).toBe(false);
+    expect(hasRegistryCredentials('npmAuthToken: "${NPM_TOKEN:-}"')).toBe(false);
+    expect(hasRegistryCredentials("npmAuthToken: '${NPM_TOKEN-}'")).toBe(false);
+    expect(hasRegistryCredentials('//registry.npmjs.org/:_authToken=${NPM_TOKEN?}')).toBe(false);
+    expect(hasRegistryCredentials('registry=https://${USER:-}:${PASS:-}@registry.example/')).toBe(
+      false
+    );
+    expect(hasRegistryCredentials('npmAuthToken: "${NPM_TOKEN-secret}"')).toBe(true);
+    expect(hasRegistryCredentials('_authToken=${NPM_TOKEN:-}secret')).toBe(true);
     expect(hasRegistryCredentials('_password=base64secret')).toBe(true);
     expect(hasRegistryCredentials('# _authToken=example')).toBe(false);
     expect(hasRegistryCredentials('_authToken=${NPM_TOKEN:-literal-secret}')).toBe(true);
