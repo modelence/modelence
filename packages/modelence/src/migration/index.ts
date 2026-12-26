@@ -67,7 +67,9 @@ export async function runMigrations(
         firstFailedVersion = Math.min(firstFailedVersion, version);
       }
     }
-    const pendingMigrations = migrations.filter(({ version }) => !existingVersionSet.has(version));
+    const pendingMigrations = migrations
+      .filter(({ version }) => !existingVersionSet.has(version))
+      .sort((a, b) => a.version - b.version);
 
     if (pendingMigrations.length === 0) {
       return;
