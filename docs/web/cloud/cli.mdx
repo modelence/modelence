@@ -146,7 +146,7 @@ that shows when the values are set, and exits. `--wait` waits there too.
 | `buckets show <name>` | Shows one bucket, with its access keys and when each was last used. |
 | `buckets replace-key <name>` | Creates a new access key and restarts the environment, so the app gets it. The old key keeps working. |
 | `buckets delete-old-key <name>` | Deletes the old key. Anything still using it loses access. |
-| `buckets delete <name>` | Prints a link where a person confirms deleting the bucket. It deletes nothing itself. |
+| `buckets delete <name>` | Prints a link where a person confirms deleting the bucket. It deletes nothing itself, so it exits with code 2. |
 
 ```bash
 npx modelence@latest buckets show uploads --env production

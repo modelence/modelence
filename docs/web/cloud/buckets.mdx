@@ -274,7 +274,8 @@ npx modelence@latest buckets delete uploads --env production
 ```
 
 The command deletes nothing itself. It prints a link to the dashboard, where a person confirms, so a
-coding agent can't delete files on its own. You can also delete the bucket in the dashboard under
+coding agent can't delete files on its own, and exits with code 2, which means a person has to act.
+You can also delete the bucket in the dashboard under
 **Resources**.
 
 From then on nobody can reach the bucket or its files, and it isn't billed after that day. The files
