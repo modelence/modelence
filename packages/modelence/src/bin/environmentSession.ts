@@ -14,7 +14,7 @@ import { isCI } from './terminal';
 
 /*
   What the commands that work on a deployed environment share (`status`,
-  `logs`, `builds`, `env`, `buckets`, `restart`): which environment, and a login to use
+  `logs`, `builds`, `env`, `restart`): which environment, and a login to use
   it with. The environment is always named with --env, never picked for the
   user; the app can come from .modelence/project.json. The login is the
   app's, shared with `modelence deploy`, asked for in the browser when there

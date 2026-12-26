@@ -1,12 +1,5 @@
 import type { Command } from 'commander';
 import { exitWithError } from './actionRequired';
-import {
-  bucketsDelete,
-  bucketsDeleteOldKey,
-  bucketsList,
-  bucketsReplaceKey,
-  bucketsShow,
-} from './buckets';
 import { buildLogs, listBuilds } from './builds';
 import { envList, envPush, envRemove, envRequest, envSet } from './env';
 import { logs } from './logs';
@@ -45,7 +38,6 @@ export function registerEnvironmentCommands(program: Command): void {
     );
 
   registerEnvCommands(program);
-  registerBucketCommands(program);
 
   withTarget(program.command('restart'))
     .description('Restart an environment on its deployed version, applying changed variables')
@@ -85,41 +77,6 @@ function registerEnvCommands(program: Command): void {
     .description('Remove variables')
     .argument('<names...>', 'Variable names')
     .action((names: string[], options) => run('Env remove', () => envRemove(names, options)));
-}
-
-function registerBucketCommands(program: Command): void {
-  const buckets = program
-    .command('buckets')
-    .description("An environment's S3 buckets, by their names in modelence.config.json");
-
-  withTarget(buckets.command('list', { isDefault: true }))
-    .description('List buckets with their status and cost')
-    .option('--json', 'Print JSON')
-    .action((options) => run('Buckets', () => bucketsList(options)));
-  withTarget(buckets.command('show'))
-    .description('Show one bucket: status, public folders, cost, and when its keys were last used')
-    .argument('<name>', 'Bucket name')
-    .option('--json', 'Print JSON')
-    .action((name: string, options) => run('Bucket', () => bucketsShow(name, options)));
-  withTarget(buckets.command('replace-key'))
-    .description('Create a new access key and restart the environment; the old key keeps working')
-    .argument('<name>', 'Bucket name')
-    .option('--json', 'Print JSON')
-    .action((name: string, options) =>
-      run('Bucket key replacement', () => bucketsReplaceKey(name, options))
-    );
-  withTarget(buckets.command('delete-old-key'))
-    .description('Delete the key the last replacement left working')
-    .argument('<name>', 'Bucket name')
-    .option('--json', 'Print JSON')
-    .action((name: string, options) =>
-      run('Bucket key deletion', () => bucketsDeleteOldKey(name, options))
-    );
-  withTarget(buckets.command('delete'))
-    .description('Get a link where a person confirms deleting the bucket')
-    .argument('<name>', 'Bucket name')
-    .option('--json', 'Print JSON')
-    .action((name: string, options) => run('Bucket deletion', () => bucketsDelete(name, options)));
 }
 
 function withTarget(command: Command): Command {
