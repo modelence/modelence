@@ -61,6 +61,7 @@ vi.doMock('../client', () => ({
 }));
 
 const { renderApp } = await import('./renderApp');
+const { SsrShellMarker } = await import('./ssrShellMarker');
 
 describe('client/renderApp', () => {
   const originalDocument = globalThis.document;
@@ -254,6 +255,42 @@ describe('client/renderApp', () => {
     });
 
     expect(treeContainsType(getRenderedTree(), mockQueryProvider)).toBe(false);
+  });
+
+  function rootChildren(tree: React.ReactElement): unknown[] {
+    // Not React.Children.toArray: it drops null/false, which React still
+    // counts when deriving useId() values.
+    const children = (tree.props as { children?: React.ReactNode }).children;
+    return Array.isArray(children) ? children : [children];
+  }
+
+  test('hydrates with the SSR shell marker first, matching the server tree', () => {
+    // The server tree is [SsrShellMarker, AppProvider]. React derives useId()
+    // values from the tree's shape, so the hydrated tree needs the same
+    // sibling in the same position or every id mismatches.
+    ssrStateNode = { textContent: JSON.stringify({ session: { user: null, configs: {} } }) };
+
+    renderApp({
+      loadingElement: null,
+      routesElement: <div>Routes</div>,
+    });
+
+    const tree = (mockHydrateRoot as Mock).mock.calls[0]?.[1] as React.ReactElement;
+    const children = rootChildren(tree);
+    expect(children).toHaveLength(2);
+    expect(React.isValidElement(children[0]) && children[0].type).toBe(SsrShellMarker);
+  });
+
+  test('renders without the SSR shell marker when not hydrating', () => {
+    // Client-only apps keep the exact tree they had before SSR head handling.
+    renderApp({
+      loadingElement: null,
+      routesElement: <div>Routes</div>,
+    });
+
+    const children = rootChildren(getRenderedTree());
+    expect(children).toHaveLength(1);
+    expect(treeContainsType(getRenderedTree(), SsrShellMarker)).toBe(false);
   });
 
   test('calls hydrateRoot when SSR marker exists but JSON is malformed', () => {

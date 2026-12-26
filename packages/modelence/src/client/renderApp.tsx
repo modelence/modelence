@@ -10,6 +10,7 @@ import {
 } from './session';
 import { ModelenceQueryProvider } from './queryProvider';
 import { hasConnectedQueryClient } from './query';
+import { SsrShellMarker } from './ssrShellMarker';
 
 const SSR_STATE_SCRIPT_ID = '__MODELENCE_STATE__';
 
@@ -129,12 +130,20 @@ export function renderApp(options: RenderAppOptions) {
     <ModelenceQueryProvider>{routedTree}</ModelenceQueryProvider>
   );
 
-  const tree = (
+  const app = (
+    <AppProvider loadingElement={loadingElement} setupElement={setupElement}>
+      {appTree}
+    </AppProvider>
+  );
+  // When hydrating SSR HTML, mirror the server tree's shape so useId() values
+  // match. Two separate trees: `{isHydrating && ...}` would still add a child.
+  const tree = isHydrating ? (
     <React.StrictMode>
-      <AppProvider loadingElement={loadingElement} setupElement={setupElement}>
-        {appTree}
-      </AppProvider>
+      <SsrShellMarker />
+      {app}
     </React.StrictMode>
+  ) : (
+    <React.StrictMode>{app}</React.StrictMode>
   );
 
   if (isHydrating) {
