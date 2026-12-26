@@ -235,11 +235,18 @@ export function stopHeartbeatTimer() {
 }
 
 type SsrSessionResolver = () => User | null;
-let ssrSessionResolver: SsrSessionResolver | null = null;
+
+// Shared via globalThis: ssrLoadModule loads the user's entry in a separate
+// module graph from the framework runtime.
+const SSR_SESSION_RESOLVER_KEY = '__modelence_ssr_session_resolver__';
+
+type GlobalWithSsrSessionResolver = typeof globalThis & {
+  [SSR_SESSION_RESOLVER_KEY]?: SsrSessionResolver | null;
+};
 
 /** @internal SSR resolver reads from AsyncLocalStorage (per-request scoped). */
 export function _setSsrSessionResolver(resolver: SsrSessionResolver | null) {
-  ssrSessionResolver = resolver;
+  (globalThis as GlobalWithSsrSessionResolver)[SSR_SESSION_RESOLVER_KEY] = resolver;
 }
 
 /** @internal */
@@ -261,6 +268,7 @@ export function _parseSessionUser(user: unknown): User | null {
  * ```
  */
 export function useSession() {
+  const ssrSessionResolver = (globalThis as GlobalWithSsrSessionResolver)[SSR_SESSION_RESOLVER_KEY];
   if (typeof window === 'undefined' && ssrSessionResolver) {
     return { user: ssrSessionResolver() };
   }

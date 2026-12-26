@@ -147,10 +147,10 @@ Two things are needed, and both are off by default:
 
 When a user signs in with Google, Modelence automatically:
 
-- Creates a user account if one doesn't exist
+- Creates a user account if one doesn't exist. Signup requires an email address that Google has verified. If Google reports the email as unverified, Modelence rejects the signup with the `email_required` [OAuth error code](/authentication/hooks#error-handling). Users whose Google account is already linked can still sign in.
 - Links the Google account to the user profile
 - Retrieves profile information (first name, last name, email, avatar URL)
-- Marks the email as verified (since Google has verified it)
+- Marks the email as verified when Google has verified it
 - **Backfills missing profile fields** — If an existing user is missing `firstName`, `lastName`, or `avatarUrl`, these fields are automatically populated from their Google profile on login
 
 The user object will contain:
@@ -159,7 +159,7 @@ The user object will contain:
 {
   email: string;           // Google account email
   handle: string;          // Generated from email or name
-  emailVerified: true;     // Always true for Google sign-in
+  emailVerified: boolean;  // true if Google has verified the email
   googleId: string;        // Google user ID
   firstName?: string;      // First name from Google
   lastName?: string;       // Last name from Google

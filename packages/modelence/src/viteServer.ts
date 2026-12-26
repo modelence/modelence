@@ -12,14 +12,15 @@ import reactPlugin from '@vitejs/plugin-react';
 import path from 'path';
 import fs from 'fs';
 import express from 'express';
+import { isbot } from 'isbot';
 import type { AppServer, AppServerInitOptions, ExpressMiddleware } from './types';
 import { escapeJsonForScript } from './ssr/escapeJsonForScript';
+import { injectAppHeadTags, injectIntoHead } from './ssr/headTags';
 
 const CLIENT_BUILD_DIR = './.modelence/build/client'.replace(/\\/g, '/');
 const SSR_BUILD_DIR = './.modelence/build/ssr'.replace(/\\/g, '/');
 // Resolved relative to Vite's `root` (./src/client).
 const SSR_ENTRY_VIRTUAL_PATH = '/index.tsx';
-const HEAD_CLOSE_TAG = '</head>';
 // Quoted values may contain ">" or text that looks like another attribute.
 // Keep the opening tag intact for hydration and inspect its attributes separately.
 const EMPTY_DIV = /(<div(?=\s)(?:[^"'<>]|"[^"]*"|'[^']*')*>)\s*<\/div\s*>/gi;
@@ -160,6 +161,10 @@ class ViteServer implements AppServer {
   }
 
   private async handleSsr(req: express.Request, res: express.Response) {
+    // `pipe()` handles disconnects once it starts; this covers the wait before it.
+    const disconnect = new AbortController();
+    res.once('close', () => disconnect.abort());
+
     const template = await this.getTemplate(req.originalUrl);
     const snapshot = await this.captureSsrSnapshot();
     if (!snapshot) {
@@ -190,6 +195,10 @@ class ViteServer implements AppServer {
       routesElement: snapshot.routesElement,
       router: snapshot.router,
       location: req.originalUrl,
+      // Bots read the whole response anyway: wait (up to a limit) for every
+      // Suspense boundary so head tags rendered from loaded data reach <head>.
+      waitForAll: isbot(req.get('user-agent')),
+      signal: disconnect.signal,
     });
 
     const {
@@ -197,22 +206,24 @@ class ViteServer implements AppServer {
       rootOpenTag,
       epilogue: rawEpilogue,
     } = splitTemplateAtRoot(template);
-    const prelude = injectStylesheets(rawPrelude, cssModule.renderStylesheetLinks(cssAssets));
+    const prelude = injectIntoHead(rawPrelude, cssModule.renderStylesheetLinks(cssAssets));
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
     res.status(200);
 
-    // Flush head + session state up front; session is resolved before render.
-    res.write(prelude);
-    res.write(
-      `<script id="__MODELENCE_STATE__" type="application/json">${escapeJsonForScript(
-        sessionState
-      )}</script>`
-    );
-    res.write(rootOpenTag);
-
-    await pipe(res as unknown as import('node:stream').Writable);
+    await pipe(res as unknown as import('node:stream').Writable, {
+      // <head> is held back until React's hoisted tags are known.
+      onPreamble: (preambleHtml) => {
+        res.write(injectAppHeadTags(prelude, preambleHtml));
+        res.write(
+          `<script id="__MODELENCE_STATE__" type="application/json">${escapeJsonForScript(
+            sessionState
+          )}</script>`
+        );
+        res.write(rootOpenTag);
+      },
+    });
 
     res.write('</div>');
     res.write(
@@ -350,18 +361,6 @@ export function splitTemplateAtRoot(template: string): {
     }
   }
   throw new Error('SSR template is missing the expected `<div id="root"></div>` placeholder.');
-}
-
-// Insert CSS <link>s before </head> so styles ship with the first chunk.
-function injectStylesheets(prelude: string, linksHtml: string): string {
-  if (!linksHtml) {
-    return prelude;
-  }
-  const headCloseIndex = prelude.lastIndexOf(HEAD_CLOSE_TAG);
-  if (headCloseIndex === -1) {
-    return linksHtml + prelude;
-  }
-  return prelude.slice(0, headCloseIndex) + linksHtml + prelude.slice(headCloseIndex);
 }
 
 type EarlyHintsCapable = {
