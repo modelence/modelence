@@ -42,6 +42,12 @@ URL:
   plan, and the deploy waits until the user approves them on the build page.
 - **Optional telemetry**, a `resources` entry of type `"telemetry"`, for the app's traces and metrics.
   It needs a plan with monitoring (Pro and up). Logs need no setup.
+- **Optional S3 buckets**, `resources` entries of type `"s3"`, for uploads and other files: real
+  Amazon S3 buckets, each with its own access key, that any S3 client uses. The app gets the bucket's
+  name, region, endpoint and key through the variables `env` ties to it. Files are private unless
+  their folder is in the bucket's `publicPaths`. Buckets need a paid plan and are billed for their
+  storage, requests and data transfer. A deploy creates a bucket without asking for approval, so
+  tell the user it is billed before you add one. See [S3 buckets](/cloud/buckets).
 - **Environment variables injected at start**, in every service:
   - `MONGODB_URI` and `MONGO_URL`: a MongoDB Atlas database, when the file declares a `mongodb`
     resource.
@@ -51,6 +57,8 @@ URL:
   - The variables the user defines in the dashboard, and the ones `env` ties to a resource.
 
 Containers have no persistent disk: each deploy replaces them, and files written to disk are lost.
+An app that keeps uploads or other files needs an S3 bucket for them. Apps built with the Modelence
+framework don't: they have built-in [file storage](/files).
 
 ## Choose how each service is built
 
@@ -66,7 +74,8 @@ Decide this for every process the project runs in production:
   service needs a paid plan: tell the user.
 
 A `docker-compose.yml` is not read, but it shows the processes. Each entry built from the repository
-(`build:`) becomes a service. A `postgres`, `redis` or `mongo` image becomes a provided database. A
+(`build:`) becomes a service. A `postgres`, `redis` or `mongo` image becomes a provided database, and
+a `minio` image an S3 bucket. A
 `Procfile` lists processes the same way: `web` serves the site, so it goes first in `resources`.
 
 ## Node.js examples
@@ -379,9 +388,10 @@ Report the project as not compatible with Modelence Cloud, and say why, when:
 - **It needs a database or another stateful server that isn't provided** and that the user doesn't
   host elsewhere: MySQL, Elasticsearch, RabbitMQ and so on. MongoDB, PostgreSQL and Redis are the only
   ones provisioned, and a service can't run one itself, since containers have no persistent disk.
-- **It keeps data on the local disk**: a SQLite file, or uploads written to a folder. Each deploy
-  replaces the containers and loses those files. Suggest PostgreSQL or MongoDB for the data, and an
-  external storage service for files.
+- **It keeps data on the local disk** and can't move it elsewhere: a SQLite file, for example. Each
+  deploy replaces the containers and loses those files. Suggest PostgreSQL or MongoDB for the data.
+  Uploads and other files are not a reason to report it: when the app can store them in S3 (it has
+  an S3 option or uses an S3 SDK), declare an S3 bucket and tie the app's S3 variables to it.
 - **It needs more than {{maxServices}} services.**
 
 A database hosted elsewhere is not a reason to report the project as not compatible. An app that

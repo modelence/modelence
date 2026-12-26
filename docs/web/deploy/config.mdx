@@ -15,7 +15,7 @@ To set a project up step by step, follow [Deploy Setup](/deploy/setup). This pag
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `$schema` | string | — | Set to `https://cloud.modelence.com/schema/modelence.config.json?version=2` for editor validation and completion. `version` is the format version the file is written for. |
-| `resources` | object | `{}` | Everything the app is made of, keyed by a name you choose (`"api"`, `"main-db"`): its services, and any managed databases, caches and telemetry. |
+| `resources` | object | `{}` | Everything the app is made of, keyed by a name you choose (`"api"`, `"main-db"`): its services, and any managed databases, caches, telemetry and S3 buckets. |
 | `env` | object | `{}` | The variables the app expects, keyed by name. See [Variables](#variables). |
 
 ## Services
@@ -113,11 +113,12 @@ Dockerfile service. An empty command string `""` is invalid and is rejected.
 
 ## Managed resources
 
-A database, cache or telemetry endpoint that a deploy creates in the environment.
+A database, cache, telemetry endpoint or S3 bucket that a deploy creates in the environment.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `type` | `"postgres"` \| `"redis"` \| `"telemetry"` | required | `"postgres"` is a PostgreSQL database, `"redis"` a Redis cache, `"telemetry"` the environment's OpenTelemetry endpoint. |
+| `type` | `"postgres"` \| `"redis"` \| `"telemetry"` \| `"s3"` | required | `"postgres"` is a PostgreSQL database, `"redis"` a Redis cache, `"telemetry"` the environment's OpenTelemetry endpoint, `"s3"` an Amazon S3 bucket. |
+| `publicPaths` | string[] | none | `s3` only. Folders of the bucket whose files anyone can read, such as `["images"]`. Without it every file is private. See [Public files](/cloud/buckets#public-files). |
 
 The file doesn't set the size of a database or cache. It is picked with `--size` on the deploy that
 adds it, so staging can use a free database and production a bigger one from the same file:
@@ -133,6 +134,9 @@ Telemetry needs a plan with monitoring (Pro and up). It gives the environment a 
 endpoint for the app's traces and metrics, kept for 30 days
 and shown on the environment's **Monitoring** page. Logs need no setup: the app's output is
 collected and shown on the **Logs** page.
+
+An S3 bucket has no size. It needs a paid plan and is billed for its storage, requests and data
+transfer. See [S3 buckets](/cloud/buckets).
 
 A deploy creates every managed resource the file declares that the environment doesn't have yet,
 and the new version starts only once they are ready. Resources are matched by name, so the same file
@@ -200,8 +204,8 @@ another service in the same file, and takes only these keys:
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `type` | `"resource"` | Required. |
-| `resource` | string | The name of a service, `postgres`, `redis` or `telemetry` entry in `resources`. |
-| `output` | string | Which value of the resource. A service: `url`, `host`, `port`. PostgreSQL: `url`, `host`, `port`, `user`, `password`, `database`. Redis: `url`, `host`, `port`, `password`. Telemetry: `endpoint`, `headers`. |
+| `resource` | string | The name of a service, `postgres`, `redis`, `telemetry` or `s3` entry in `resources`. |
+| `output` | string | Which value of the resource. A service: `url`, `host`, `port`. PostgreSQL: `url`, `host`, `port`, `user`, `password`, `database`. Redis: `url`, `host`, `port`, `password`. Telemetry: `endpoint`, `headers`. S3: `bucket`, `region`, `endpoint`, `accessKeyId`, `secretAccessKey`, and `publicUrl` when it has `publicPaths`. |
 
 The `url` output is a full connection string: `postgresql://...?sslmode=require` for PostgreSQL and
 `rediss://...` (TLS) for Redis. The other outputs are its parts, for clients that read them
