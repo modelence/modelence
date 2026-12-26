@@ -171,7 +171,8 @@ export async function initSession() {
   const payload = await callMethod<SessionInitPayload>('_system.session.init');
   applySessionPayload(payload);
 
-  await loopSessionHeartbeat();
+  // Not awaited: AppProvider shows the loading element until initSession resolves.
+  void loopSessionHeartbeat();
 }
 
 /** Revalidate session on pageshow when restored from BFCache (`event.persisted === true`). */
