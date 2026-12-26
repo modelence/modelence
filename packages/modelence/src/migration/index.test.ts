@@ -51,7 +51,7 @@ describe('migration/index', () => {
 
     await runMigrations([{ version: 1, description: 'one', handler: async () => undefined }]);
 
-    expect(mockAcquireLock).toHaveBeenCalledWith('migrations', { heartbeat: true });
+    expect(mockAcquireLock).toHaveBeenCalledWith('migrations');
     expect(mockLogInfo).toHaveBeenCalledWith(
       'Another instance is running migrations. Skipping migration run.',
       { source: 'migrations' }
@@ -93,7 +93,7 @@ describe('migration/index', () => {
     expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
   });
 
-  test('executes out-of-order pending migrations in ascending version order', async () => {
+  test('executes out-of-order pending migrations in ascending version order without mutating input array', async () => {
     const order: number[] = [];
     const handlerThree = vi.fn(async () => {
       order.push(3);
@@ -103,14 +103,16 @@ describe('migration/index', () => {
       order.push(1);
       return 'ran-one';
     });
-
-    await runMigrations([
+    const input = [
       { version: 3, description: 'third', handler: handlerThree },
       { version: 1, description: 'first', handler: handlerOne },
-    ]);
+    ];
+
+    await runMigrations(input);
 
     expect(order).toEqual([1, 3]);
-    expect(mockAcquireLock).toHaveBeenCalledWith('migrations', { heartbeat: true });
+    expect(input.map((migration) => migration.version)).toEqual([3, 1]);
+    expect(mockAcquireLock).toHaveBeenCalledWith('migrations');
     expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
   });
 
@@ -364,7 +366,7 @@ describe('migration/index', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(mockAcquireLock).toHaveBeenCalledWith('migrations', { heartbeat: true });
+    expect(mockAcquireLock).toHaveBeenCalledWith('migrations');
     expect(mockLogError).toHaveBeenCalledWith('Error running migrations:', {
       error: expect.any(Error),
     });

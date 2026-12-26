@@ -22,7 +22,7 @@ export async function runMigrations(
   }
 
   if (lockMode === 'acquire') {
-    const hasLock = await acquireLock('migrations', { heartbeat: true });
+    const hasLock = await acquireLock('migrations');
 
     if (!hasLock) {
       logInfo('Another instance is running migrations. Skipping migration run.', {
