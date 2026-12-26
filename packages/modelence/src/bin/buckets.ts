@@ -1,3 +1,4 @@
+import { ACTION_REQUIRED_EXIT_CODE } from './actionRequired';
 import { describeTargetFlags } from './deployTarget';
 import { openEnvironment, type EnvironmentOptions } from './environmentSession';
 import { formatTable, printJson, printLine, printNote } from './output';
@@ -6,18 +7,30 @@ import { formatTable, printJson, printLine, printNote } from './output';
   `modelence buckets`: the S3 buckets of a cloud environment, named as in
   modelence.config.json. Coding agents run these, so a key's secret is never
   printed (the app gets it through its variables), and `delete` only prints a
-  link: a person confirms the deletion in the dashboard.
+  link: a person confirms the deletion in the dashboard, so it exits with the
+  code for that and not with 0.
 */
 
 export interface BucketSummary {
   name: string;
-  status: string;
+  status: 'provisioning' | 'ready' | 'failed' | 'deleting';
+  // Whether the running build's config has it; null when that build is from
+  // before resources were in the config, so nobody can tell.
   declared: boolean | null;
-  bucket: string | null;
-  region: string | null;
-  publicUrl: string | null;
+  // Null until it is created. The status doesn't tell: a bucket can exist
+  // while it is still being set up.
+  bucket: CreatedBucket | null;
+}
+
+type BlockReason = 'plan' | 'suspended' | 'deleted';
+
+export interface CreatedBucket {
+  name: string;
+  region: string;
+  publicUrl: string;
   publicPaths: string[];
-  blockedFor: string | null;
+  blockedFor: BlockReason | null;
+  // In dollars; the estimate is null until a whole day of usage is reported.
   monthCost: number;
   estimatedMonthlyCost: number | null;
   hasOldKey: boolean;
@@ -36,21 +49,22 @@ export interface BucketOptions extends EnvironmentOptions {
   json?: boolean;
 }
 
-const BLOCK_REASONS: Record<string, string> = {
+const BLOCK_REASONS: Record<BlockReason, string> = {
   plan: 'the organization has no paid plan; subscribe again to restore access',
   suspended: 'the app is suspended',
+  deleted: 'it was deleted',
 };
 
 function formatCost(dollars: number): string {
   return dollars > 0 && dollars < 0.01 ? '<$0.01' : `$${dollars.toFixed(2)}`;
 }
 
-function describeEstimate({ estimatedMonthlyCost }: BucketSummary): string {
+function describeEstimate({ estimatedMonthlyCost }: CreatedBucket): string {
   return estimatedMonthlyCost === null ? 'not yet known' : `${formatCost(estimatedMonthlyCost)}/mo`;
 }
 
-function describeStatus({ status, blockedFor, declared }: BucketSummary): string {
-  const state = blockedFor ? 'blocked' : status;
+function describeStatus({ status, bucket, declared }: BucketSummary): string {
+  const state = bucket?.blockedFor ? 'blocked' : status;
   return declared === false ? `${state} (not in config)` : state;
 }
 
@@ -69,6 +83,14 @@ function nextCommand(command: string, options: EnvironmentOptions): string {
     .join(' ');
 }
 
+function describeColumns(bucket: CreatedBucket): string[] {
+  return [
+    describeEstimate(bucket),
+    formatCost(bucket.monthCost),
+    bucket.publicPaths.join(', ') || 'none',
+  ];
+}
+
 export async function bucketsList(options: BucketOptions): Promise<void> {
   const session = await openEnvironment(options);
   const result = await session.get<{ buckets: BucketSummary[] }>('/api/cli/buckets');
@@ -80,26 +102,31 @@ export async function bucketsList(options: BucketOptions): Promise<void> {
     printNote('No S3 buckets. Declare one in modelence.config.json and deploy.');
     return;
   }
-  const rows = result.buckets.map((bucket) => [
-    bucket.name,
-    describeStatus(bucket),
-    describeEstimate(bucket),
-    formatCost(bucket.monthCost),
-    bucket.publicPaths.join(', ') || 'none',
+  const rows = result.buckets.map((summary) => [
+    summary.name,
+    describeStatus(summary),
+    ...(summary.bucket ? describeColumns(summary.bucket) : ['-', '-', '-']),
   ]);
   formatTable([['NAME', 'STATUS', 'ESTIMATE', 'THIS MONTH', 'PUBLIC'], ...rows]).forEach((line) =>
     printLine(line)
   );
 }
 
-export function formatBucket(bucket: BucketSummary, keys: BucketKey[]): string[] {
-  const blocked = bucket.blockedFor && (BLOCK_REASONS[bucket.blockedFor] ?? bucket.blockedFor);
+export function formatBucket(summary: BucketSummary, keys: BucketKey[]): string[] {
+  const title = `${summary.name}: ${describeStatus(summary)}`;
+  const { bucket } = summary;
+  if (!bucket) {
+    return [title, 'Bucket: none yet'];
+  }
+  const { blockedFor, publicPaths } = bucket;
   return [
-    `${bucket.name}: ${describeStatus(bucket)}`,
-    ...(blocked ? [`Nobody can reach its files: ${blocked}.`] : []),
-    ...(bucket.bucket ? [`Bucket: ${bucket.bucket} (${bucket.region})`] : []),
-    ...(bucket.publicPaths.length > 0
-      ? bucket.publicPaths.map((path) => `Public: ${bucket.publicUrl}/${path}`)
+    title,
+    ...(blockedFor
+      ? [`Nobody can reach its files: ${BLOCK_REASONS[blockedFor] ?? blockedFor}.`]
+      : []),
+    `Bucket: ${bucket.name} (${bucket.region})`,
+    ...(publicPaths.length > 0
+      ? publicPaths.map((path) => `Public: ${bucket.publicUrl}/${path}`)
       : ['Public: none']),
     `Cost: ${formatCost(bucket.monthCost)} this month so far, estimate ${describeEstimate(bucket)}`,
     ...keys.map(describeKey),
@@ -109,21 +136,19 @@ export function formatBucket(bucket: BucketSummary, keys: BucketKey[]): string[]
 export async function bucketsShow(name: string, options: BucketOptions): Promise<void> {
   const session = await openEnvironment(options);
   const { buckets } = await session.get<{ buckets: BucketSummary[] }>('/api/cli/buckets');
-  const named = buckets.filter((candidate) => candidate.name === name);
-  // Failed attempts can linger beside the bucket that works.
-  const bucket = named.find(({ status }) => status === 'ready') ?? named.at(-1);
-  if (!bucket) {
+  const summary = buckets.find((candidate) => candidate.name === name);
+  if (!summary) {
     throw new Error(`This environment has no S3 bucket "${name}".`);
   }
   const { keys } =
-    bucket.status === 'ready'
+    summary.status === 'ready'
       ? await session.get<{ keys: BucketKey[] }>('/api/cli/buckets/keys', { name })
       : { keys: [] };
   if (options.json) {
-    printJson({ ...bucket, keys });
+    printJson({ ...summary, keys });
     return;
   }
-  formatBucket(bucket, keys).forEach((line) => printLine(line));
+  formatBucket(summary, keys).forEach((line) => printLine(line));
 }
 
 export async function bucketsReplaceKey(name: string, options: BucketOptions): Promise<void> {
@@ -158,6 +183,8 @@ export async function bucketsDeleteOldKey(name: string, options: BucketOptions):
 export async function bucketsDelete(name: string, options: BucketOptions): Promise<void> {
   const session = await openEnvironment(options);
   const result = await session.post<{ url: string }>('/api/cli/buckets/delete', { name });
+  // Set, not thrown: the link is the command's output, on stdout.
+  process.exitCode = ACTION_REQUIRED_EXIT_CODE;
   if (options.json) {
     printJson(result);
     return;
