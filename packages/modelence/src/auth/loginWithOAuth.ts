@@ -129,6 +129,16 @@ export async function handleLoginWithOAuth(
         user: userDoc,
         connectionInfo,
       });
+
+      // Re-check active status after onBeforeLogin so a concurrent
+      // disableUser/deleteUser cannot receive a fresh session after invalidation.
+      const stillActive = await usersCollection.findOne({
+        _id: userDoc._id,
+        status: { $nin: ['deleted', 'disabled'] },
+      });
+      if (!stillActive) {
+        throw invalidCodeError();
+      }
     }
 
     // Only now, so a rejected login leaves the account as it was.

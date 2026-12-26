@@ -140,7 +140,17 @@ export async function handleLoginWithPassword(
       connectionInfo,
     });
 
-    const userSession = await startUserSession(session.authToken, userDoc._id);
+    // Re-check active status after bcrypt and onBeforeLogin so a concurrent
+    // disableUser/deleteUser cannot mint a fresh session after invalidation.
+    const activeUserDoc = await usersCollection.findOne({
+      _id: userDoc._id,
+      status: { $nin: ['deleted', 'disabled'] },
+    });
+    if (!activeUserDoc) {
+      throw incorrectCredentialsError();
+    }
+
+    const userSession = await startUserSession(session.authToken, activeUserDoc._id);
 
     if (res) {
       setAuthTokenCookie(res, userSession.authToken);
@@ -149,15 +159,15 @@ export async function handleLoginWithPassword(
     fireAuthHook('onAfterLogin', () =>
       getAuthConfig().onAfterLogin?.({
         provider: 'email',
-        user: userDoc,
+        user: activeUserDoc,
         session: userSession,
         connectionInfo,
       })
     );
-    fireAuthHook('login.onSuccess', () => getAuthConfig().login?.onSuccess?.(userDoc));
+    fireAuthHook('login.onSuccess', () => getAuthConfig().login?.onSuccess?.(activeUserDoc));
 
     return {
-      user: serializeUserForClient(userDoc),
+      user: serializeUserForClient(activeUserDoc),
       session: { authToken: userSession.authToken },
     };
   } catch (error) {

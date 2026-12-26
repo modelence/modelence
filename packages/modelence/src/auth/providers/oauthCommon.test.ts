@@ -173,7 +173,9 @@ describe('auth/providers/oauthCommon', () => {
           lastName: 'User',
           avatarUrl: 'https://existing-pic.com',
         };
-        mockUsersFindOne.mockResolvedValueOnce(existingUser as never);
+        mockUsersFindOne
+          .mockResolvedValueOnce(existingUser as never)
+          .mockResolvedValueOnce(existingUser as never);
         const userData = {
           id: 'provider-id',
           email: 'user@example.com',
@@ -245,7 +247,9 @@ describe('auth/providers/oauthCommon', () => {
           lastName: 'User',
           avatarUrl: 'https://existing-pic.com',
         };
-        mockUsersFindOne.mockResolvedValueOnce(existingUser as never);
+        mockUsersFindOne
+          .mockResolvedValueOnce(existingUser as never)
+          .mockResolvedValueOnce(existingUser as never);
         authConfig.onAfterLogin.mockImplementationOnce(() => {
           throw new Error('analytics down');
         });
@@ -279,7 +283,9 @@ describe('auth/providers/oauthCommon', () => {
 
       test('a failing login error hook does not replace the real OAuth login error', async () => {
         const existingUser = { _id: new ObjectId(), handle: 'demo', status: 'active' };
-        mockUsersFindOne.mockResolvedValueOnce(existingUser as never);
+        mockUsersFindOne
+          .mockResolvedValueOnce(existingUser as never)
+          .mockResolvedValueOnce(existingUser as never);
         const updateError = new Error('updateOne failed');
         mockUsersUpdateOne.mockRejectedValueOnce(updateError as never);
         authConfig.login.onError.mockImplementationOnce(() => {
@@ -317,7 +323,9 @@ describe('auth/providers/oauthCommon', () => {
 
       test('backfills all missing profile fields for existing user', async () => {
         const existingUser = { _id: new ObjectId(), handle: 'demo', status: 'active' };
-        mockUsersFindOne.mockResolvedValueOnce(existingUser as never);
+        mockUsersFindOne
+          .mockResolvedValueOnce(existingUser as never)
+          .mockResolvedValueOnce(existingUser as never);
         mockUsersUpdateOne.mockResolvedValueOnce({} as never);
         const userData = {
           id: 'provider-id',
@@ -355,7 +363,9 @@ describe('auth/providers/oauthCommon', () => {
           status: 'active',
           firstName: 'Already',
         };
-        mockUsersFindOne.mockResolvedValueOnce(existingUser as never);
+        mockUsersFindOne
+          .mockResolvedValueOnce(existingUser as never)
+          .mockResolvedValueOnce(existingUser as never);
         mockUsersUpdateOne.mockResolvedValueOnce({} as never);
         const userData = {
           id: 'provider-id',
@@ -439,7 +449,9 @@ describe('auth/providers/oauthCommon', () => {
       test('runs with the linked user before the session is created', async () => {
         const onBeforeLogin = vi.fn().mockResolvedValue(undefined);
         mockGetAuthConfig.mockReturnValue({ ...authConfig, onBeforeLogin });
-        mockUsersFindOne.mockResolvedValueOnce(linkedUser as never);
+        mockUsersFindOne
+          .mockResolvedValueOnce(linkedUser as never)
+          .mockResolvedValueOnce(linkedUser as never);
 
         await moduleExports.handleOAuthUserAuthentication(req, res, userData);
 
@@ -570,6 +582,26 @@ describe('auth/providers/oauthCommon', () => {
         await moduleExports.handleOAuthUserAuthentication(req, res, userData);
 
         expect(onBeforeLogin).not.toHaveBeenCalled();
+      });
+
+      test('rejects web login without backfilling or creating session when disabled during onBeforeLogin', async () => {
+        const onBeforeLogin = vi.fn().mockResolvedValue(undefined);
+        mockGetAuthConfig.mockReturnValue({ ...authConfig, onBeforeLogin });
+        mockUsersFindOne
+          .mockResolvedValueOnce({ ...linkedUser, firstName: undefined } as never)
+          .mockResolvedValueOnce(null as never);
+
+        await moduleExports.handleOAuthUserAuthentication(req, res, {
+          ...userData,
+          firstName: 'Updated',
+        });
+
+        expect(onBeforeLogin).toHaveBeenCalledTimes(1);
+        expect(mockUsersUpdateOne).not.toHaveBeenCalled();
+        expect(mockStartUserSession).not.toHaveBeenCalled();
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith({ error: 'User account is not active.' });
+        expect(authConfig.onAfterLogin).not.toHaveBeenCalled();
       });
     });
 
