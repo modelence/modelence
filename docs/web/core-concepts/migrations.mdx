@@ -58,7 +58,7 @@ startApp({
 
 On application startup, Modelence will:
 
-1. Acquire a distributed `migrations` lock. If another instance already owns it, this instance skips running migrations.
+1. Acquire a distributed `migrations` lock. If another instance already owns it, this instance starts serving and keeps trying in the background, then runs the steps below once the lock is released.
 2. Read existing migration versions from the `_modelenceMigrations` collection.
 3. Run only pending migration versions from your `migrations` array, skipping any version higher than an unresolved failed migration.
 4. Write a record to `_modelenceMigrations` with:
@@ -68,6 +68,16 @@ On application startup, Modelence will:
    - `output` (handler result or error message)
    - `appliedAt`
 5. Release the lock.
+
+<Note>
+During a deploy, a new version can serve requests before its migrations have run
+if the old version still holds the lock. The logs show when an instance is
+waiting for the lock and when its late run starts.
+
+An instance that gets the lock late leaves the store indexes unchanged if an
+instance that started after it has already updated them. It still runs its own
+pending migrations.
+</Note>
 
 <Note>
 Migrations run in the order they appear in your `migrations` array, so keep
