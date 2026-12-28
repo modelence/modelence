@@ -23,9 +23,14 @@ type BaseSerializedSchema =
 type SerializedSchema = BaseSerializedSchema | (BaseSerializedSchema & { optional: true });
 
 /**
- * Serializes a zod 3 or zod 4 schema to a JSON-serializable format
+ * Serializes a zod 3 or zod 4 schema to a JSON-serializable format. `parents` are the
+ * object schemas this one is nested in: a zod 4 object can contain itself through a
+ * getter, and is written there as 'ZodLazy', like z.lazy().
  */
-function serializeZodSchema(zodType: ZodSchemaLike): SerializedSchema {
+function serializeZodSchema(
+  zodType: ZodSchemaLike,
+  parents: readonly ZodSchemaLike[] = []
+): SerializedSchema {
   const node = readZodSchema(zodType);
 
   switch (node.kind) {
@@ -38,26 +43,32 @@ function serializeZodSchema(zodType: ZodSchemaLike): SerializedSchema {
     case 'date':
       return { type: 'date' };
     case 'array':
-      return { type: 'array', items: serializeZodSchema(node.element) };
+      return { type: 'array', items: serializeZodSchema(node.element, parents) };
     case 'object': {
+      if (parents.includes(zodType)) {
+        return { type: 'custom', typeName: 'ZodLazy' };
+      }
       const serializedShape: Record<string, SerializedSchema> = {};
       for (const [key, value] of Object.entries(node.shape)) {
-        serializedShape[key] = serializeZodSchema(value);
+        serializedShape[key] = serializeZodSchema(value, [...parents, zodType]);
       }
       return { type: 'object', items: serializedShape };
     }
     case 'optional':
-      return { ...serializeZodSchema(node.inner), optional: true };
+      return { ...serializeZodSchema(node.inner, parents), optional: true };
     case 'default':
       // Defaults are only applied by Store.create(); documents written via insertOne,
       // insertMany, upserts, or before the field existed may not have the field.
-      return { ...serializeZodSchema(node.inner), optional: true };
+      return { ...serializeZodSchema(node.inner, parents), optional: true };
     case 'enum':
       return { type: 'enum', items: node.values.map(String) };
     case 'union':
-      return { type: 'union', items: node.options.map(serializeZodSchema) };
+      return {
+        type: 'union',
+        items: node.options.map((option) => serializeZodSchema(option, parents)),
+      };
     case 'wrapper':
-      return serializeZodSchema(node.inner);
+      return serializeZodSchema(node.inner, parents);
     case 'custom':
       // ObjectId, ref, userId and other kinds by name.
       return { type: 'custom', typeName: node.typeName };
