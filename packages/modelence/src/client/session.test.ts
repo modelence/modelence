@@ -63,6 +63,7 @@ describe('client/session', () => {
 
   afterEach(() => {
     global.setTimeout = originalSetTimeout;
+    vi.unstubAllGlobals();
     stopHeartbeatTimer();
   });
 
@@ -123,6 +124,31 @@ describe('client/session', () => {
 
     expect(freshStore.getState().user).toBeNull();
     expect(getHeartbeatTimer()).toBeNull();
+  });
+
+  test('initSession does not wait for the first heartbeat', async () => {
+    mockCallMethod.mockResolvedValueOnce({
+      configs: {},
+      session: { authToken: 'token' },
+      user: { id: '1', handle: 'demo', roles: [] },
+    });
+    // The heartbeat only runs in a browser. This one never answers.
+    vi.stubGlobal('window', {});
+    mockCallMethod.mockReturnValueOnce(new Promise(() => {}));
+
+    const fresh = await import('./session');
+    const result = await Promise.race([
+      fresh.initSession().then(() => 'ready'),
+      new Promise((resolve) => originalSetTimeout(() => resolve('still waiting'), 50)),
+    ]);
+
+    expect(result).toBe('ready');
+    expect(fresh.useSessionStore.getState().user?.handle).toBe('demo');
+    expect(mockCallMethod).toHaveBeenLastCalledWith(
+      '_system.session.heartbeat',
+      {},
+      { errorHandler: expect.any(Function) }
+    );
   });
 
   test('initSession clears a custom token when setup has no session', async () => {
