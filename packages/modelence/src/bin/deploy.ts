@@ -38,7 +38,12 @@ import { appRefFor } from './environmentSession';
 import { prepareUpload, runDeploy, type UploadKind } from './deployUpload';
 import { readSourceRevision } from './revision';
 import { followDeploy } from './deployStatus';
-import { withStdoutOnStderr, type DeployOutcome, type DeployReport } from './deployReport';
+import {
+  describeDeployError,
+  withStdoutOnStderr,
+  type DeployOutcome,
+  type DeployReport,
+} from './deployReport';
 import { printJson } from './output';
 import {
   describeMissingAccess,
@@ -121,7 +126,15 @@ export async function deploy(options: DeployOptions): Promise<void> {
     await runDeployCommand(options);
     return;
   }
-  printJson(await withStdoutOnStderr(() => runDeployCommand(options)));
+  let report: DeployReport;
+  try {
+    report = await withStdoutOnStderr(() => runDeployCommand(options));
+  } catch (error) {
+    // Thrown on for the message on stderr and the exit code.
+    printJson(describeDeployError(error));
+    throw error;
+  }
+  printJson(report);
 }
 
 async function runDeployCommand(options: DeployOptions): Promise<DeployReport> {

@@ -1110,6 +1110,27 @@ describe('after the deploy starts', () => {
     expect(process.exitCode).toBe(1);
   });
 
+  // The caller reads stdout; the exit code still comes from the thrown error.
+  it('prints a stop for the user as JSON with --json', async () => {
+    vi.mocked(isAgentShell).mockReturnValue(true);
+    const stopped = deploy({ ...options, json: true });
+    await expect(stopped).rejects.toBeInstanceOf(ActionRequiredError);
+    expect(JSON.parse(stdout())).toEqual({
+      error: expect.stringContaining('run the same command again with --confirm'),
+      actionRequired: true,
+    });
+  });
+
+  it('prints a deploy Studio refuses as JSON with --json', async () => {
+    const route = request.getMockImplementation();
+    request.mockImplementation(async (host, path, args) => {
+      if (path === '/api/deploy') throw new StudioApiError('API_KEY has no value', 400);
+      return route?.(host, path, args);
+    });
+    await expect(deploy({ ...options, json: true })).rejects.toThrow('API_KEY has no value');
+    expect(JSON.parse(stdout())).toEqual({ error: 'API_KEY has no value', actionRequired: false });
+  });
+
   it('returns at once with --no-wait, also with a person at the terminal', async () => {
     await deploy({ ...options, wait: false });
     expect(polled()).toBe(false);
