@@ -52,7 +52,7 @@ describe('formatBucket', () => {
     expect(lines.slice(2)).toEqual([
       'Public: https://modelence-prod-1.s3.us-west-2.amazonaws.com/images/',
       'Cost: <$0.01 this month so far, estimate $0.02/mo',
-      'Key: AK2, created 2026-12-25, never used',
+      'Key: AK2, created 2026-12-25, no use reported yet (AWS can take a few hours)',
       'Old key: AK1, last used 2026-12-24',
     ]);
   });

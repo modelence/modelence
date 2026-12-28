@@ -70,7 +70,7 @@ function describeStatus({ status, bucket, declared }: BucketSummary): string {
 function describeKey({ accessKeyId, isCurrent, createdAt, lastUsedAt }: BucketKey): string {
   const details = [
     createdAt ? `created ${createdAt}` : null,
-    lastUsedAt ? `last used ${lastUsedAt}` : 'never used',
+    lastUsedAt ? `last used ${lastUsedAt}` : 'no use reported yet (AWS can take a few hours)',
   ].filter(Boolean);
   return `${isCurrent ? 'Key' : 'Old key'}: ${accessKeyId}, ${details.join(', ')}`;
 }
