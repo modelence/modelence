@@ -51,7 +51,9 @@ When the `CI` variable is set, the browser never opens and the CLI never signs i
 Results go to stdout, and notes, hints and sign-in links go to stderr, so piping a command's output
 passes on only its result. `status`, `logs`, `builds`, `env list` and every
 `buckets` command take `--json` to print JSON. So does `modelence deploy`: its JSON has the build, its
-status and, when the deploy waits for approval, the link and what it will delete, create or restore.
+status and, when the deploy waits for approval, the link and what it will delete, create or restore. A
+deploy that stops or fails before it starts prints `error` instead, with `actionRequired` set to `true`
+when the user has to act.
 Escape sequences in logs and values are removed before they are printed.
 
 ## Status
