@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   IndexDescription,
   MongoError,
+  MongoNetworkError,
   MongoServerError,
   ObjectId,
   SearchIndexDescription,
@@ -145,7 +146,7 @@ describe('data/store', () => {
     );
   });
 
-  test('createIndexes reconciles conflicting index definitions and retries duplicate search indexes', async () => {
+  test('createIndexes reconciles conflicting index definitions and updates changed search indexes in place', async () => {
     const store = createStore({
       indexes: [{ key: { name: 1 }, name: 'nameIdx', unique: true }],
       searchIndexes: [{ name: 'searchIdx', definition: {} } as SearchIndexDescription],
@@ -164,10 +165,8 @@ describe('data/store', () => {
       }),
       createIndexes: vi.fn().mockResolvedValue(undefined as never),
       dropIndex: vi.fn().mockResolvedValue(undefined as never),
-      createSearchIndexes: vi
-        .fn()
-        .mockRejectedValueOnce(searchError as never)
-        .mockResolvedValueOnce(undefined as never),
+      createSearchIndexes: vi.fn().mockRejectedValueOnce(searchError as never),
+      updateSearchIndex: vi.fn().mockResolvedValue(undefined as never),
       dropSearchIndex: vi.fn().mockResolvedValue(undefined as never),
     };
 
@@ -178,8 +177,9 @@ describe('data/store', () => {
     expect(collectionMock.listIndexes).toHaveBeenCalled();
     expect(collectionMock.createIndexes).toHaveBeenCalledTimes(1);
     expect(collectionMock.dropIndex).toHaveBeenCalledWith('_modelence_nameIdx');
-    expect(collectionMock.createSearchIndexes).toHaveBeenCalledTimes(2);
-    expect(collectionMock.dropSearchIndex).toHaveBeenCalledWith('searchIdx');
+    expect(collectionMock.updateSearchIndex).toHaveBeenCalledWith('searchIdx', {});
+    expect(collectionMock.createSearchIndexes).toHaveBeenCalledTimes(1);
+    expect(collectionMock.dropSearchIndex).not.toHaveBeenCalled();
   });
 
   test('createIndexes logs an actionable report when a unique index build hits duplicates', async () => {
@@ -787,7 +787,7 @@ describe('data/store', () => {
     expect(collectionMock.dropSearchIndex).not.toHaveBeenCalled();
   });
 
-  test('createIndexes create-only mode drops and recreates search indexes on conflict', async () => {
+  test('createIndexes create-only mode recreates a search index the server refuses to update', async () => {
     const store = createStore({
       searchIndexes: [{ name: 'searchIdx', definition: {} } as SearchIndexDescription],
     });
@@ -805,6 +805,9 @@ describe('data/store', () => {
         .fn()
         .mockRejectedValueOnce(searchError as never)
         .mockResolvedValueOnce(undefined as never),
+      updateSearchIndex: vi
+        .fn()
+        .mockRejectedValue(new MongoServerError({ message: '"mappings" is required', code: 2 })),
       dropSearchIndex: vi.fn().mockResolvedValue(undefined as never),
     };
 
@@ -815,6 +818,29 @@ describe('data/store', () => {
     expect(collectionMock.createSearchIndexes).toHaveBeenCalledTimes(2);
     expect(collectionMock.dropSearchIndex).toHaveBeenCalledWith('searchIdx');
     expect(collectionMock.dropIndex).not.toHaveBeenCalled();
+  });
+
+  test('createIndexes keeps the search index when updating it fails without a server answer', async () => {
+    const store = createStore({
+      searchIndexes: [{ name: 'searchIdx', definition: {} } as SearchIndexDescription],
+    });
+
+    const searchError = new MongoError('duplicate search') as MongoError & { code: number };
+    searchError.code = 68;
+    const networkError = new MongoNetworkError('connection closed');
+
+    const collectionMock = {
+      listIndexes: vi.fn().mockReturnValue({ toArray: vi.fn().mockResolvedValue([] as never) }),
+      createSearchIndexes: vi.fn().mockRejectedValueOnce(searchError as never),
+      updateSearchIndex: vi.fn().mockRejectedValue(networkError as never),
+      dropSearchIndex: vi.fn().mockResolvedValue(undefined as never),
+    };
+
+    (store as unknown as { collection: typeof collectionMock }).collection = collectionMock;
+
+    await expect(store.createIndexes()).rejects.toBe(networkError);
+
+    expect(collectionMock.dropSearchIndex).not.toHaveBeenCalled();
   });
 
   test('createIndexes handles non-existent collection (code 26)', async () => {

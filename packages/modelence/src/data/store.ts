@@ -23,6 +23,7 @@ import {
   ClientSession,
   SearchIndexDescription,
   MongoError,
+  MongoServerError,
   FilterOperators,
   SortDirection,
   CollationOptions,
@@ -378,6 +379,26 @@ const listIndexes = async (collection: Collection<any>): Promise<Document[]> => 
  * Generates an auto-generated index name from the index keys
  * Mimics MongoDB's default naming: field1_direction1_field2_direction2
  */
+// Updating in place keeps the old definition serving queries until the new one is
+// built. Dropping the index first makes every search fail until the rebuild ends.
+const replaceSearchIndex = async (
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  collection: Collection<any>,
+  name: string,
+  searchIndex: SearchIndexDescription
+): Promise<void> => {
+  try {
+    await collection.updateSearchIndex(name, searchIndex.definition);
+  } catch (error) {
+    // The server refuses some updates, such as a change of index type.
+    if (!(error instanceof MongoServerError)) {
+      throw error;
+    }
+    await collection.dropSearchIndex(name);
+    await collection.createSearchIndexes([searchIndex]);
+  }
+};
+
 const generateAutoIndexName = (key: Document): string => {
   return Object.entries(key)
     .map(([field, direction]) => `${field}_${direction}`)
@@ -879,8 +900,7 @@ export class Store<
           await collection.createSearchIndexes([searchIndex]);
         } catch (error) {
           if (error instanceof MongoError && error.code === 68 && searchIndex.name) {
-            await collection.dropSearchIndex(searchIndex.name);
-            await collection.createSearchIndexes([searchIndex]);
+            await replaceSearchIndex(collection, searchIndex.name, searchIndex);
           } else {
             throw error;
           }
