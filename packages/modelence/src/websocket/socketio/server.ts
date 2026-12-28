@@ -131,16 +131,19 @@ export async function init({
         socket.emit('joinError', { channel: channelName, error: 'Access denied' });
         return;
       }
-      const [category] = channelName.split(':');
+      const { category, id } = parseChannelName(channelName);
       const channel = channels.find((item) => item.category === category);
-      if (!channel) {
+      if (!channel || !id) {
         socket.emit('joinError', { channel: channelName, error: 'Access denied' });
         return;
       }
       try {
         if (channel.canAccessChannel) {
           const current = await reauthenticate(socket);
-          if (!current || !(await channel.canAccessChannel(current))) {
+          if (
+            !current ||
+            !(await channel.canAccessChannel({ ...current, channel: { category, id } }))
+          ) {
             socket.emit('joinError', { channel: channelName, error: 'Access denied' });
             return;
           }
@@ -166,6 +169,13 @@ export async function init({
   });
 
   console.log('Socket.IO server initialized');
+}
+
+/** Splits on the first colon only, because an id can contain colons itself. */
+function parseChannelName(channelName: string): { category: string; id: string } {
+  const separator = channelName.indexOf(':');
+  if (separator === -1) return { category: channelName, id: '' };
+  return { category: channelName.slice(0, separator), id: channelName.slice(separator + 1) };
 }
 
 /** Returns the socket's fresh auth, or null if its access was revoked. */
@@ -249,10 +259,12 @@ function broadcast<T>({ category, id, data }: { category: string; id: string; da
   // Each instance reauthorizes its own sockets. Do not fetch remote sockets:
   // their data includes bearer session tokens, which would otherwise travel
   // through the MongoDB adapter's request/response collection.
-  queueProtectedBroadcast({ category, id, data });
+  // An untyped caller can pass an ObjectId, but the access check expects a string.
+  const payload = { category, id: String(id), data };
+  queueProtectedBroadcast(payload);
   if (multiInstance) {
     try {
-      socketServer.serverSideEmit('_modelenceSecureBroadcast', { category, id, data });
+      socketServer.serverSideEmit('_modelenceSecureBroadcast', payload);
     } catch (error) {
       logError('Failed to forward channel broadcast:', { error, category });
     }
@@ -287,7 +299,10 @@ async function deliverProtectedBroadcast<T>({
       sockets.map(async (socket) => {
         try {
           const current = await reauthenticate(socket);
-          if (!current || !(await channel.canAccessChannel!(current))) {
+          if (
+            !current ||
+            !(await channel.canAccessChannel!({ ...current, channel: { category, id } }))
+          ) {
             await socket.leave(room);
             socket.emit('leftChannel', room);
             return;

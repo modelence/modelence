@@ -129,6 +129,32 @@ const privateChannel = new ServerChannel(
 export default privateChannel;
 ```
 
+### Per-User Channels
+
+The callback also receives the `channel` being accessed, as `{ category, id }`. The
+client chooses the `id` it joins, so when a channel belongs to one user, compare the
+`id` with the signed-in user. Checking only that the user is signed in lets any
+signed-in user join another user's channel:
+
+```typescript
+// src/server/channels/notificationChannel.ts
+import { ServerChannel } from "modelence/server";
+
+const notificationChannel = new ServerChannel(
+  'notifications',
+  // Users can only join notifications:<their own user id>
+  async ({ user, channel }) => user !== null && channel.id === user.id
+);
+
+export default notificationChannel;
+```
+
+For channels tied to a shared resource, such as a room or a document, use
+`channel.id` to look up whether the user is a member.
+
+The `id` is everything after the first colon in the channel name, so it can contain
+colons. Joining with an empty `id` is refused, including on public channels.
+
 ## Client-Side Setup
 
 ### Creating Client Channels
@@ -529,12 +555,12 @@ const privateChannel = new ServerChannel('user-data');
 // Good: Protected channel with access control
 const privateChannel = new ServerChannel(
   'user-data',
-  async ({ user, session, roles }) => {
+  async ({ user, channel }) => {
     // Verify user is authenticated
     if (!user) return false;
 
-    // Additional checks as needed
-    return roles.includes('verified');
+    // Users can only access their own channel
+    return channel.id === user.id;
   }
 );
 ```
@@ -661,9 +687,12 @@ const chatChannel = new ServerChannel<ChatMessage>('chat');
 
 ```typescript
 // User-specific notification feeds
-const notificationChannel = new ServerChannel<Notification>('notifications');
+const notificationChannel = new ServerChannel<Notification>(
+  'notifications',
+  async ({ user, channel }) => user !== null && channel.id === user.id
+);
 
-// Each user joins their own notification channel
+// Each user can only join their own notification channel
 // Server sends targeted notifications
 ```
 

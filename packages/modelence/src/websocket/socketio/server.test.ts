@@ -405,6 +405,87 @@ describe('websocket/socketio/server', () => {
     expect(remoteSocket.leave).not.toHaveBeenCalled();
   });
 
+  describe('per-user channels', () => {
+    type AccessProps = Parameters<NonNullable<ServerChannelClass['canAccessChannel']>>[0];
+    const ownChannelOnly = vi.fn(
+      async ({ user, channel }: AccessProps) => user !== null && channel?.id === user.id
+    );
+
+    async function connect(channels = [new ServerChannelClass('notifications', ownChannelOnly)]) {
+      await websocketProvider.init({ httpServer: {} as Server, channels });
+      const { socket, socketEvents } = buildSocket();
+      eventHandlers.connection?.(socket);
+      return { socket, socketEvents };
+    }
+
+    test('lets a user join only their own channel', async () => {
+      const { socket, socketEvents } = await connect();
+
+      await socketEvents.joinChannel('notifications:2');
+      expect(socket.join).not.toHaveBeenCalled();
+      expect(socket.emit).toHaveBeenCalledWith('joinError', {
+        channel: 'notifications:2',
+        error: 'Access denied',
+      });
+
+      await socketEvents.joinChannel('notifications:1');
+      expect(socket.join).toHaveBeenCalledWith('notifications:1');
+    });
+
+    test('passes the whole id to the guard when it contains colons', async () => {
+      const { socket, socketEvents } = await connect();
+
+      await socketEvents.joinChannel('notifications:1:2');
+
+      expect(ownChannelOnly).toHaveBeenCalledWith(
+        expect.objectContaining({ channel: { category: 'notifications', id: '1:2' } })
+      );
+      expect(socket.join).not.toHaveBeenCalled();
+    });
+
+    test.each(['notifications', 'notifications:', 'public', 'public:'])(
+      'rejects a join without a channel id: %s',
+      async (channelName) => {
+        const { socket, socketEvents } = await connect([
+          new ServerChannelClass('notifications', async () => true),
+          new ServerChannelClass('public'),
+        ]);
+
+        await socketEvents.joinChannel(channelName);
+
+        expect(socket.join).not.toHaveBeenCalled();
+        expect(socket.emit).toHaveBeenCalledWith('joinError', {
+          channel: channelName,
+          error: 'Access denied',
+        });
+      }
+    );
+
+    test('rechecks the channel id before delivering a broadcast', async () => {
+      await connect();
+
+      websocketProvider.broadcast({ category: 'notifications', id: '2', data: 'secret' });
+      await vi.waitFor(() => expect(remoteSocket.leave).toHaveBeenCalledWith('notifications:2'));
+      expect(remoteSocket.emit).not.toHaveBeenCalledWith('notifications', 'secret');
+
+      websocketProvider.broadcast({ category: 'notifications', id: '1', data: 'mine' });
+      await vi.waitFor(() =>
+        expect(remoteSocket.emit).toHaveBeenCalledWith('notifications', 'mine')
+      );
+    });
+
+    test('gives the guard a string id when broadcasting to an ObjectId', async () => {
+      await connect();
+      const objectId = { toString: () => '1' } as unknown as string;
+
+      websocketProvider.broadcast({ category: 'notifications', id: objectId, data: 'mine' });
+
+      await vi.waitFor(() =>
+        expect(remoteSocket.emit).toHaveBeenCalledWith('notifications', 'mine')
+      );
+    });
+  });
+
   test('asks peer instances to check their own sockets without fetching remote session data', async () => {
     mockGetConfig.mockReturnValue(true);
     const canAccess = vi.fn().mockResolvedValue(true);
