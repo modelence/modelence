@@ -46,9 +46,8 @@ export function startConfigSync() {
 }
 
 export function loadRemoteConfigs(configs: AppConfig[]) {
-  loadConfigs([...configs, ...getLocalConfigs(getSchema(), 'withRemoteServer')], {
-    replace: true,
-  });
+  loadConfigs(configs);
+  loadConfigs(getLocalConfigs(getSchema(), 'withRemoteServer'));
 }
 
 async function syncConfig() {

@@ -145,30 +145,6 @@ describe('config/server', () => {
       expect(getConfig('known.key')).toBe('customValue');
     });
 
-    it('replaces previously loaded keys and reverts to schema default when replace: true', () => {
-      setSchema({
-        'sync.flag': {
-          type: 'boolean',
-          default: false,
-          isPublic: true,
-        },
-      });
-      loadConfigs(
-        [
-          { key: 'sync.flag', value: true, type: 'boolean' },
-          { key: '_system.removedKey', value: 'stale', type: 'string' },
-        ],
-        { replace: true }
-      );
-      expect(getConfig('sync.flag')).toBe(true);
-      expect(getConfig('_system.removedKey')).toBe('stale');
-
-      loadConfigs([], { replace: true });
-      expect(getConfig('sync.flag')).toBe(false);
-      expect(getPublicConfigs()['sync.flag'].value).toBe(false);
-      expect(getConfig('_system.removedKey')).toBeUndefined();
-    });
-
     it('ignores Object.prototype property names in configs and schema lookups', () => {
       setSchema({
         'safe.key': {
@@ -177,14 +153,11 @@ describe('config/server', () => {
           isPublic: false,
         },
       });
-      loadConfigs(
-        [
-          { key: 'constructor', value: 'polluted', type: 'string' },
-          { key: 'toString', value: 'polluted', type: 'string' },
-          { key: '__proto__', value: 'polluted', type: 'string' },
-        ],
-        { replace: true }
-      );
+      loadConfigs([
+        { key: 'constructor', value: 'polluted', type: 'string' },
+        { key: 'toString', value: 'polluted', type: 'string' },
+        { key: '__proto__', value: 'polluted', type: 'string' },
+      ]);
 
       expect(getConfig('constructor')).toBeUndefined();
       expect(getConfig('toString')).toBeUndefined();

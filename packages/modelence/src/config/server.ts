@@ -73,9 +73,7 @@ export function getPublicConfigs() {
   );
 }
 
-export function loadConfigs(configs: AppConfig[], { replace = false }: { replace?: boolean } = {}) {
-  const target: Record<ConfigKey, AppConfig> = replace ? Object.create(null) : config;
-
+export function loadConfigs(configs: AppConfig[]) {
   configs.forEach(({ key, type, value }) => {
     const isSystemConfig = key.toLowerCase().startsWith('_system.');
 
@@ -84,14 +82,13 @@ export function loadConfigs(configs: AppConfig[], { replace = false }: { replace
       return;
     }
 
-    target[key] = {
+    config[key] = {
       key,
       type,
       value,
     };
   });
 
-  config = target;
   isInitialized = true;
 }
 

@@ -72,16 +72,17 @@ describe('config/sync', () => {
 
     expect(mockSyncStatus).toHaveBeenCalled();
     expect(mockFetchConfigs).toHaveBeenCalled();
+    expect(mockLoadConfigs).toHaveBeenNthCalledWith(1, [
+      { key: 'demo', type: 'string', value: 'v' },
+    ]);
+    expect(mockLoadConfigs).toHaveBeenNthCalledWith(2, []);
     expect(mockGetLocalConfigs).toHaveBeenCalledWith(
       expect.objectContaining({}),
       'withRemoteServer'
     );
-    expect(mockLoadConfigs).toHaveBeenCalledWith([{ key: 'demo', type: 'string', value: 'v' }], {
-      replace: true,
-    });
   });
 
-  test('loadRemoteConfigs atomically replaces configs with remote values then local withRemoteServer overrides', async () => {
+  test('loadRemoteConfigs loads remote configs then local withRemoteServer overrides', async () => {
     const remoteConfigs = [
       { key: '_system.site.url', type: 'string', value: 'https://cloud.example.com' },
       { key: '_system.mongodbUri', type: 'string', value: 'mongodb://cloud:27017/app' },
@@ -93,11 +94,9 @@ describe('config/sync', () => {
 
     loadRemoteConfigs(remoteConfigs as never);
 
+    expect(mockLoadConfigs).toHaveBeenNthCalledWith(1, remoteConfigs);
     expect(mockGetLocalConfigs).toHaveBeenCalledWith(expect.anything(), 'withRemoteServer');
-    expect(mockLoadConfigs).toHaveBeenCalledTimes(1);
-    expect(mockLoadConfigs).toHaveBeenCalledWith([...remoteConfigs, ...localOverrides], {
-      replace: true,
-    });
+    expect(mockLoadConfigs).toHaveBeenNthCalledWith(2, localOverrides);
   });
 
   test('resets isSyncing via finally if logError throws during a failed sync', async () => {
