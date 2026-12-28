@@ -215,6 +215,121 @@ describe('auth/providers/google', () => {
     );
   });
 
+  test('callback handler forwards verified_email: false so already-linked users can still sign in', async () => {
+    const route = findRoute('/api/_internal/auth/google/callback');
+    const handler = route.handlers[1];
+
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          access_token: 'access',
+          expires_in: 1000,
+          scope: 'profile email',
+          token_type: 'Bearer',
+          id_token: 'id',
+        }),
+      } as never)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          id: 'google-id',
+          email: 'linked@example.com',
+          verified_email: false,
+          name: 'Linked User',
+        }),
+      } as never);
+
+    const res = {
+      status: vi.fn().mockReturnThis(),
+      json: vi.fn(),
+      clearCookie: vi.fn(),
+    } as unknown as Response;
+
+    await handler(
+      {
+        query: { code: 'code', state: 'valid-state' },
+        cookies: { authStateGoogle: 'valid-state:login' },
+      } as unknown as Request,
+      res
+    );
+
+    expect(mockHandleOAuthUserAuthentication).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      {
+        id: 'google-id',
+        email: 'linked@example.com',
+        emailVerified: false,
+        providerName: 'google',
+        firstName: undefined,
+        lastName: undefined,
+        avatarUrl: undefined,
+      },
+      { platform: 'web' }
+    );
+    expect(mockSendOAuthError).not.toHaveBeenCalled();
+  });
+
+  test('callback handler allows linking when verified_email is false for an already signed-in user', async () => {
+    mockValidateOAuthStateAndGetMode.mockReturnValueOnce({
+      mode: 'link',
+      linkedUserId: 'user-123',
+      platform: 'web',
+    } as never);
+    const route = findRoute('/api/_internal/auth/google/callback');
+    const handler = route.handlers[1];
+
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          access_token: 'access',
+          expires_in: 1000,
+          scope: 'profile email',
+          token_type: 'Bearer',
+          id_token: 'id',
+        }),
+      } as never)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          id: 'google-id',
+          email: 'secondary@example.com',
+          verified_email: false,
+          name: 'Secondary Google',
+        }),
+      } as never);
+
+    const res = {
+      status: vi.fn().mockReturnThis(),
+      json: vi.fn(),
+      clearCookie: vi.fn(),
+    } as unknown as Response;
+
+    await handler(
+      {
+        query: { code: 'code', state: 'valid-state' },
+        cookies: { authStateGoogle: 'valid-state:link' },
+      } as unknown as Request,
+      res
+    );
+
+    expect(mockHandleOAuthProviderLink).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        id: 'google-id',
+        email: 'secondary@example.com',
+        emailVerified: false,
+        providerName: 'google',
+      }),
+      'user-123',
+      { platform: 'web' }
+    );
+    expect(mockSendOAuthError).not.toHaveBeenCalled();
+  });
+
   test('callback handler returns 400 when authorization code missing', async () => {
     mockValidateOAuthCode.mockReturnValueOnce(null);
     const route = findRoute('/api/_internal/auth/google/callback');

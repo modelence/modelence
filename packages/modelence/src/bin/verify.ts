@@ -15,6 +15,7 @@ import { resolveDeployKind } from './deployKind';
 import { prepareSpec } from './deploySpec';
 import { quoteShellArg } from './devScript';
 import { loadLocalEnv, type ProcessEnv } from './localEnv';
+import { pageAssets } from './pageAssets';
 import { listSourceFiles } from './source';
 
 /*
@@ -25,7 +26,8 @@ import { listSourceFiles } from './source';
   It copies the files `modelence deploy` would upload into a temporary
   directory, runs the build commands there, starts the result through the
   latest @modelence/runtime — the container entrypoint — on a random PORT, and
-  checks that the app answers on it. The image itself is not reproduced: the
+  checks that the app answers on it and that the scripts and stylesheets of
+  its home page load. The image itself is not reproduced: the
   local Node.js and tools are used.
 */
 
@@ -39,6 +41,8 @@ const RUNTIME_COMMAND = ['npx', '--yes', '@modelence/runtime@latest'];
 // Includes the first `npx` download of the runtime.
 const DEFAULT_TIMEOUT_SECONDS = 120;
 const STOP_GRACE_MS = 5_000;
+const PROBE_TIMEOUT_MS = 10_000;
+const MAX_LISTED_ASSETS = 5;
 
 export async function verify(options: VerifyOptions = {}): Promise<boolean> {
   const timeoutSeconds = Number(options.timeout ?? DEFAULT_TIMEOUT_SECONDS);
@@ -232,6 +236,7 @@ async function rehearse(
   const stopApp = trackStop(run, app, exited, startCommand ? appGroupFile : undefined);
 
   let status: number | null;
+  let assets: AssetResult[] = [];
   try {
     let hasExited = false;
     const opened = await Promise.race([
@@ -257,7 +262,14 @@ async function rehearse(
       );
     }
 
-    status = await getStatus(port);
+    const home = await getHome(port);
+    status = home.status;
+    if (home.html !== undefined) {
+      const origin = `http://127.0.0.1:${port}`;
+      assets = await Promise.all(
+        pageAssets(home.html, [origin, siteUrl]).map((path) => probeAsset(origin, path))
+      );
+    }
   } finally {
     await stopApp();
     run.stopChildren.delete(stopApp);
@@ -269,6 +281,23 @@ async function rehearse(
     return fail(`GET / answered ${status ?? 'nothing'}. Check the output above.`);
   }
   console.log(`GET / -> ${status}`);
+  const broken = assets.filter(({ problem }) => problem !== null);
+  if (broken.length > 0) {
+    const listed = broken
+      .slice(0, MAX_LISTED_ASSETS)
+      .map(({ path, problem }) => `  ${path} (${problem})`);
+    if (broken.length > listed.length) {
+      listed.push(`  and ${broken.length - listed.length} more`);
+    }
+    return fail(
+      `The home page answers, but ${broken.length} of its ${assets.length} scripts and stylesheets did not load:\n` +
+        `${listed.join('\n')}\n` +
+        'Check where the build writes these files and what serves them.'
+    );
+  }
+  if (assets.length > 0) {
+    console.log(`Scripts and stylesheets of / that load: ${assets.length} of ${assets.length}`);
+  }
   console.log(
     `\n✓ ${APP_SPEC_FILE_NAME} verified: the app builds and answers on PORT through the Modelence runtime.`
   );
@@ -614,18 +643,59 @@ async function waitForPort(
   return true;
 }
 
-async function getStatus(port: number): Promise<number | null> {
+// `html` is set only for a page that loaded, whose assets can be checked.
+async function getHome(port: number): Promise<{ status: number | null; html?: string }> {
+  let response: Response;
   try {
-    const response = await fetch(`http://127.0.0.1:${port}/`, {
+    response = await fetch(`http://127.0.0.1:${port}/`, {
       headers: { Accept: 'text/html' },
       redirect: 'manual',
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
-    await response.body?.cancel();
-    return response.status;
   } catch {
-    return null;
+    return { status: null };
   }
+  const { status } = response;
+  try {
+    if (response.ok && isHtml(response)) {
+      return { status, html: await response.text() };
+    }
+    await response.body?.cancel();
+  } catch {
+    // The app answered, which is what the status is for.
+    console.log('GET / did not finish, so its scripts and stylesheets were not checked.');
+  }
+  return { status };
+}
+
+interface AssetResult {
+  path: string;
+  problem: string | null;
+}
+
+async function probeAsset(origin: string, path: string): Promise<AssetResult> {
+  try {
+    const response = await fetch(origin + path, {
+      headers: { Accept: '*/*' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
+    // Read to the end: an aborted download is an error to some apps.
+    const body = await response.text();
+    if (response.status >= 400) {
+      return { path, problem: String(response.status) };
+    }
+    // A catch-all route answers a missing file with the home page and a 200.
+    // The type alone does not tell: Express sends generated scripts as HTML.
+    const isPage = response.ok && isHtml(response) && /^\s*</.test(body);
+    return { path, problem: isPage ? 'answered with an HTML page' : null };
+  } catch {
+    return { path, problem: 'no answer' };
+  }
+}
+
+function isHtml(response: Response): boolean {
+  return /^text\/html\b/i.test(response.headers.get('content-type') ?? '');
 }
 
 function fail(reason: string): false {

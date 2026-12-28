@@ -640,6 +640,17 @@ async function handleNewUserSignup(
   connectionInfo: ConnectionInfo,
   outcome: OAuthOutcome
 ) {
+  if (!userData.emailVerified) {
+    sendOAuthError(
+      res,
+      400,
+      `A verified email address is required for ${userData.providerName} signup.`,
+      outcome,
+      'email_required'
+    );
+    return;
+  }
+
   const authConfig = getAuthConfig();
 
   if (!(await passesBeforeSignup(res, userData, session, connectionInfo, outcome))) {

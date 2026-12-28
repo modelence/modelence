@@ -93,6 +93,49 @@ describe('migration/index', () => {
     expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
   });
 
+  test('executes out-of-order pending migrations in ascending version order without mutating input array', async () => {
+    const order: number[] = [];
+    const handlerThree = vi.fn(async () => {
+      order.push(3);
+      return 'ran-three';
+    });
+    const handlerOne = vi.fn(async () => {
+      order.push(1);
+      return 'ran-one';
+    });
+    const input = [
+      { version: 3, description: 'third', handler: handlerThree },
+      { version: 1, description: 'first', handler: handlerOne },
+    ];
+
+    await runMigrations(input);
+
+    expect(order).toEqual([1, 3]);
+    expect(input.map((migration) => migration.version)).toEqual([3, 1]);
+    expect(mockAcquireLock).toHaveBeenCalledWith('migrations');
+    expect(mockReleaseLock).toHaveBeenCalledWith('migrations');
+  });
+
+  test('stops before a higher version when a lower out-of-order migration fails', async () => {
+    const handlerThree = vi.fn(async () => 'ran-three');
+    const handlerOne = vi.fn(async () => {
+      throw new Error('v1 failed');
+    });
+
+    await runMigrations([
+      { version: 3, description: 'third', handler: handlerThree },
+      { version: 1, description: 'first', handler: handlerOne },
+    ]);
+
+    expect(handlerOne).toHaveBeenCalledTimes(1);
+    expect(handlerThree).not.toHaveBeenCalled();
+    expect(mockUpsertOne).toHaveBeenCalledTimes(1);
+    expect(mockUpsertOne).toHaveBeenCalledWith(
+      { version: 1 },
+      { $set: expect.objectContaining({ version: 1, status: 'failed', output: 'v1 failed' }) }
+    );
+  });
+
   test('blocks a higher version on restart without retrying the failed migration', async () => {
     mockFetch
       .mockResolvedValueOnce([{ version: 1, status: 'failed' }] as never)
