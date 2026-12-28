@@ -35,6 +35,9 @@ function isLocalEnvFile(name: string): boolean {
   return /^\.env(?:\.|$)/.test(name) && !/\.(example|sample|template)$/.test(name);
 }
 
+// ${TOKEN}, also with an empty fallback: ${TOKEN:-} and ${TOKEN-} (Yarn, pnpm), ${TOKEN?} (newer npm).
+const ENV_REFERENCE = String.raw`\$\{[A-Za-z_][A-Za-z0-9_]*(?::?-|\?)?\}`;
+
 // Preserve registry URLs and ${TOKEN} references, but never upload literal
 // authentication values from a developer's npm or Yarn configuration.
 export function hasRegistryCredentials(content: string): boolean {
@@ -43,7 +46,7 @@ export function hasRegistryCredentials(content: string): boolean {
     const credentialsInUrl = /https?:\/\/([^/\s]+)@/.exec(line)?.[1];
     if (
       credentialsInUrl &&
-      credentialsInUrl.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/g, '').replace(/:/g, '') !== ''
+      credentialsInUrl.replace(new RegExp(ENV_REFERENCE, 'g'), '').replace(/:/g, '') !== ''
     ) {
       return true;
     }
@@ -56,7 +59,7 @@ export function hasRegistryCredentials(content: string): boolean {
       .replace(/\s+#.*$/, '')
       .replace(/^["']|["']$/g, '')
       .trim();
-    return value !== '' && !/^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(value);
+    return value !== '' && !new RegExp(`^${ENV_REFERENCE}$`).test(value);
   });
 }
 
