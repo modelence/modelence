@@ -70,8 +70,8 @@ On application startup, Modelence will:
 5. Release the lock.
 
 <Note>
-Migrations run in the order they appear in your `migrations` array, so keep
-that array intentionally ordered and use unique versions.
+Pending migrations run in ascending `version` order regardless of their position
+in your `migrations` array, so use unique numeric versions.
 </Note>
 
 <Note>

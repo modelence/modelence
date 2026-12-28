@@ -910,6 +910,63 @@ describe('data/schemaSerializer (zod 4 only)', () => {
 
     expect(result).toEqual({ name: { type: 'string', optional: true } });
   });
+
+  test('stops where a recursive object contains itself', () => {
+    const Comment = z4.object({
+      text: z4.string(),
+      get replies() {
+        return z4.array(Comment);
+      },
+    });
+
+    expect(serializeModelSchema({ root: Comment })).toEqual({
+      root: {
+        type: 'object',
+        items: {
+          text: { type: 'string' },
+          replies: { type: 'array', items: { type: 'custom', typeName: 'ZodLazy' } },
+        },
+      },
+    });
+  });
+
+  test('stops where two objects contain each other', () => {
+    const User = z4.object({
+      get posts() {
+        return z4.array(Post).optional();
+      },
+    });
+    const Post = z4.object({
+      get author() {
+        return User.nullable();
+      },
+    });
+
+    expect(serializeModelSchema({ user: User })).toEqual({
+      user: {
+        type: 'object',
+        items: {
+          posts: {
+            type: 'array',
+            items: {
+              type: 'object',
+              items: { author: { type: 'custom', typeName: 'ZodLazy', optional: true } },
+            },
+            optional: true,
+          },
+        },
+      },
+    });
+  });
+
+  test('serializes an object used by two fields in full both times', () => {
+    const Address = z4.object({ city: z4.string() });
+    const address = { type: 'object', items: { city: { type: 'string' } } };
+
+    expect(
+      serializeModelSchema({ order: z4.object({ billing: Address, shipping: Address }) })
+    ).toEqual({ order: { type: 'object', items: { billing: address, shipping: address } } });
+  });
 });
 
 describe('data/schemaSerializer (mixed)', () => {

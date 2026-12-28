@@ -12,19 +12,29 @@ import reactPlugin from '@vitejs/plugin-react';
 import path from 'path';
 import fs from 'fs';
 import express from 'express';
+import { isbot } from 'isbot';
 import type { AppServer, AppServerInitOptions, ExpressMiddleware } from './types';
 import { escapeJsonForScript } from './ssr/escapeJsonForScript';
+import { injectAppHeadTags, injectIntoHead } from './ssr/headTags';
 
 const CLIENT_BUILD_DIR = './.modelence/build/client'.replace(/\\/g, '/');
 const SSR_BUILD_DIR = './.modelence/build/ssr'.replace(/\\/g, '/');
 // Resolved relative to Vite's `root` (./src/client).
 const SSR_ENTRY_VIRTUAL_PATH = '/index.tsx';
-// Match the empty root container regardless of attribute order/quoting/extra
-// attributes (e.g. `<div id='root' class="app">`) and whitespace variants Vite
-// may emit. Capture group 1 is the opening tag so its attributes are preserved
-// when we stream our own content into it.
-const ROOT_PLACEHOLDER_REGEX = /(<div\b[^>]*\bid\s*=\s*["']root["'][^>]*>)\s*<\/div>/i;
-const HEAD_CLOSE_TAG = '</head>';
+// Quoted values may contain ">" or text that looks like another attribute.
+// Keep the opening tag intact for hydration and inspect its attributes separately.
+const EMPTY_DIV = /(<div(?=\s)(?:[^"'<>]|"[^"]*"|'[^']*')*>)\s*<\/div\s*>/gi;
+const ATTRIBUTE = /\s([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+
+function hasRootId(openTag: string): boolean {
+  for (const [, name, doubleQuoted, singleQuoted, unquoted] of openTag.matchAll(ATTRIBUTE)) {
+    // HTML attribute names are case insensitive. The id value is case sensitive.
+    if (name.toLowerCase() === 'id') {
+      return (doubleQuoted ?? singleQuoted ?? unquoted) === 'root';
+    }
+  }
+  return false;
+}
 
 // Configuring `server.fs.deny` overrides Vite's built-in defaults instead of
 // appending to them, so keep Vite's defaults alongside Modelence's sensitive paths.
@@ -143,6 +153,8 @@ class ViteServer implements AppServer {
     }
 
     if (this.ssrEnabled) {
+      // The same URL can be a page for another Accept header (see isDocumentRequest).
+      res.vary('Accept');
       res.status(404).end();
       return;
     }
@@ -151,6 +163,10 @@ class ViteServer implements AppServer {
   }
 
   private async handleSsr(req: express.Request, res: express.Response) {
+    // `pipe()` handles disconnects once it starts; this covers the wait before it.
+    const disconnect = new AbortController();
+    res.once('close', () => disconnect.abort());
+
     const template = await this.getTemplate(req.originalUrl);
     const snapshot = await this.captureSsrSnapshot();
     if (!snapshot) {
@@ -181,6 +197,10 @@ class ViteServer implements AppServer {
       routesElement: snapshot.routesElement,
       router: snapshot.router,
       location: req.originalUrl,
+      // Bots read the whole response anyway: wait (up to a limit) for every
+      // Suspense boundary so head tags rendered from loaded data reach <head>.
+      waitForAll: isbot(req.get('user-agent')),
+      signal: disconnect.signal,
     });
 
     const {
@@ -188,22 +208,24 @@ class ViteServer implements AppServer {
       rootOpenTag,
       epilogue: rawEpilogue,
     } = splitTemplateAtRoot(template);
-    const prelude = injectStylesheets(rawPrelude, cssModule.renderStylesheetLinks(cssAssets));
+    const prelude = injectIntoHead(rawPrelude, cssModule.renderStylesheetLinks(cssAssets));
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
     res.status(200);
 
-    // Flush head + session state up front; session is resolved before render.
-    res.write(prelude);
-    res.write(
-      `<script id="__MODELENCE_STATE__" type="application/json">${escapeJsonForScript(
-        sessionState
-      )}</script>`
-    );
-    res.write(rootOpenTag);
-
-    await pipe(res as unknown as import('node:stream').Writable);
+    await pipe(res as unknown as import('node:stream').Writable, {
+      // <head> is held back until React's hoisted tags are known.
+      onPreamble: (preambleHtml) => {
+        res.write(injectAppHeadTags(prelude, preambleHtml));
+        res.write(
+          `<script id="__MODELENCE_STATE__" type="application/json">${escapeJsonForScript(
+            sessionState
+          )}</script>`
+        );
+        res.write(rootOpenTag);
+      },
+    });
 
     res.write('</div>');
     res.write(
@@ -311,12 +333,14 @@ function isDocumentRequest(req: express.Request): boolean {
     return false;
   }
 
-  // Non-HTML extensions: favicons, sourcemaps, asset probes.
+  // Non-HTML extensions: favicons, sourcemaps, asset probes. A page URL can end like one
+  // (/users/john.doe), but browsers name text/html for a page and not for an asset.
   const lastSegment = pathname.split('/').pop() ?? '';
   const dotIndex = lastSegment.lastIndexOf('.');
   if (dotIndex > 0) {
     const ext = lastSegment.slice(dotIndex).toLowerCase();
-    if (ext !== '.html' && ext !== '.htm') {
+    const namesHtml = /(?:^|,)\s*text\/html\s*(?:[;,]|$)/i.test(req.get('accept') ?? '');
+    if (ext !== '.html' && ext !== '.htm' && !namesHtml) {
       return false;
     }
   }
@@ -330,27 +354,17 @@ export function splitTemplateAtRoot(template: string): {
   rootOpenTag: string;
   epilogue: string;
 } {
-  const match = template.match(ROOT_PLACEHOLDER_REGEX);
-  if (!match || match.index === undefined) {
-    throw new Error('SSR template is missing the expected `<div id="root"></div>` placeholder.');
+  for (const match of template.matchAll(EMPTY_DIV)) {
+    const rootOpenTag = match[1];
+    if (hasRootId(rootOpenTag)) {
+      return {
+        prelude: template.slice(0, match.index),
+        rootOpenTag,
+        epilogue: template.slice(match.index + match[0].length),
+      };
+    }
   }
-  const prelude = template.slice(0, match.index);
-  const epilogue = template.slice(match.index + match[0].length);
-  // Preserve the template's own opening tag (with any attributes) so the
-  // streamed root matches what the client hydrates against.
-  return { prelude, rootOpenTag: match[1], epilogue };
-}
-
-// Insert CSS <link>s before </head> so styles ship with the first chunk.
-function injectStylesheets(prelude: string, linksHtml: string): string {
-  if (!linksHtml) {
-    return prelude;
-  }
-  const headCloseIndex = prelude.lastIndexOf(HEAD_CLOSE_TAG);
-  if (headCloseIndex === -1) {
-    return linksHtml + prelude;
-  }
-  return prelude.slice(0, headCloseIndex) + linksHtml + prelude.slice(headCloseIndex);
+  throw new Error('SSR template is missing the expected `<div id="root"></div>` placeholder.');
 }
 
 type EarlyHintsCapable = {

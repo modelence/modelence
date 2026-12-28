@@ -2,6 +2,7 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { Writable } from 'node:stream';
 import React from 'react';
+import { renderToString } from 'react-dom/server';
 import { QueryClient } from '@tanstack/react-query';
 import type { Context } from '../methods/types';
 import type { SessionInitPayload } from '../client/session';
@@ -35,6 +36,7 @@ vi.doMock('../config/client', () => ({
 
 const { renderSsrTreeStream, SsrClientDisconnectedError } = await import('./render');
 const { getSsrContext } = await import('./context');
+const { SsrShellMarker } = await import('../client/ssrShellMarker');
 
 function makeCallContext(): Context {
   // The stream renderer treats Context as opaque; it's only passed to the
@@ -163,6 +165,193 @@ describe('renderSsrTreeStream', () => {
     expect(() => JSON.parse(state)).not.toThrow();
     const parsed = JSON.parse(state) as { queries?: unknown[]; mutations?: unknown[] };
     expect(Array.isArray(parsed.queries)).toBe(true);
+  });
+
+  test('hands hoisted head tags to onPreamble before the shell is written', async () => {
+    const handle = await renderSsrTreeStream({
+      callContext: makeCallContext(),
+      loadingElement: null,
+      routesElement: (
+        <main>
+          <title>Journal | Ember &amp; Oak</title>
+          <meta name="description" content="Coffee stories" />
+          <meta property="og:title" content="Journal" />
+          <meta property="og:image" content="https://example.com/og.png" />
+          <h1>Journal</h1>
+        </main>
+      ),
+    });
+
+    const { dest, buffer } = collectInto();
+    let preamble: string | null = null;
+    let bodyBeforePreamble: string | null = null;
+
+    await handle.pipe(dest, {
+      onPreamble: (html) => {
+        bodyBeforePreamble = buffer();
+        preamble = html;
+        dest.write('<PRELUDE>');
+      },
+    });
+
+    // Nothing reaches the destination before the preamble is handed over.
+    expect(bodyBeforePreamble).toBe('');
+    expect(preamble).toContain('<title>Journal | Ember &amp; Oak</title>');
+    expect(preamble).toContain('<meta name="description" content="Coffee stories"/>');
+    expect(preamble).toContain('<meta property="og:title" content="Journal"/>');
+    expect(preamble).toContain('<meta property="og:image" content="https://example.com/og.png"/>');
+    expect(preamble).not.toContain('<h1>');
+
+    const html = buffer();
+    expect(html.startsWith('<PRELUDE><main>')).toBe(true);
+    expect(html).toContain('<h1>Journal</h1>');
+    // Head tags appear once (in the preamble), never in the shell.
+    expect(html).not.toContain('<title>');
+    expect(html).not.toContain('og:title');
+    // The internal shell marker never leaks into the response.
+    expect(html).not.toContain('__modelence_shell_start__');
+  });
+
+  test('calls onPreamble with an empty string when the app renders no head tags', async () => {
+    const handle = await renderSsrTreeStream({
+      callContext: makeCallContext(),
+      loadingElement: null,
+      routesElement: <div>plain</div>,
+    });
+
+    const { dest, buffer } = collectInto();
+    const onPreamble = vi.fn<(html: string) => void>();
+    await handle.pipe(dest, { onPreamble });
+
+    expect(onPreamble).toHaveBeenCalledTimes(1);
+    expect(onPreamble).toHaveBeenCalledWith('');
+    expect(buffer()).toBe('<div>plain</div>');
+  });
+
+  test('keeps large and multi-byte output intact across chunk boundaries', async () => {
+    // Well past React's internal chunk size, so the preamble and shell reach
+    // the passthrough over several writes.
+    const description = 'café ☕ '.repeat(2000);
+    const body = 'naïve 🚀 '.repeat(2000);
+    const handle = await renderSsrTreeStream({
+      callContext: makeCallContext(),
+      loadingElement: null,
+      routesElement: (
+        <article>
+          <meta name="description" content={description} />
+          <p>{body}</p>
+        </article>
+      ),
+    });
+
+    const { dest, buffer } = collectInto();
+    let preamble = '';
+    await handle.pipe(dest, { onPreamble: (html) => (preamble = html) });
+
+    expect(preamble).toBe(`<meta name="description" content="${description}"/>`);
+    expect(buffer()).toBe(`<article><p>${body}</p></article>`);
+  });
+
+  test('gives useId() the same values as the browser tree, so hydration matches', async () => {
+    function Field() {
+      const id = React.useId();
+      return <label htmlFor={id}>{id}</label>;
+    }
+    const page = (
+      <form>
+        <Field />
+        <Field />
+      </form>
+    );
+
+    const handle = await renderSsrTreeStream({
+      callContext: makeCallContext(),
+      loadingElement: null,
+      routesElement: page,
+    });
+    const { dest, buffer } = collectInto();
+    await handle.pipe(dest, { onPreamble: () => undefined });
+
+    // Same shape as the tree renderApp() hydrates in the browser, where the
+    // marker renders nothing (AppProvider is a passthrough in these tests).
+    const browserHtml = renderToString(
+      <React.StrictMode>
+        <SsrShellMarker />
+        <>{page}</>
+      </React.StrictMode>
+    );
+
+    const ids = (html: string) => [...html.matchAll(/for="([^"]+)"/g)].map((m) => m[1]);
+    expect(ids(buffer())).toHaveLength(2);
+    expect(ids(buffer())).toEqual(ids(browserHtml));
+  });
+
+  describe('head tags rendered inside a Suspense boundary', () => {
+    function makeSuspendingPage() {
+      let resolved = false;
+      let promise: Promise<void> | null = null;
+      function Post() {
+        if (!resolved) {
+          promise ??= new Promise<void>((resolve) =>
+            setTimeout(() => {
+              resolved = true;
+              resolve();
+            }, 20)
+          );
+          throw promise;
+        }
+        return (
+          <>
+            <title>Post title</title>
+            <meta property="og:title" content="Post" />
+            <p>post body</p>
+          </>
+        );
+      }
+      return (
+        <main>
+          <React.Suspense fallback={<span>loading</span>}>
+            <Post />
+          </React.Suspense>
+        </main>
+      );
+    }
+
+    test('stream after the shell by default', async () => {
+      const handle = await renderSsrTreeStream({
+        callContext: makeCallContext(),
+        loadingElement: null,
+        routesElement: makeSuspendingPage(),
+      });
+
+      const { dest, buffer } = collectInto();
+      let preamble: string | null = null;
+      await handle.pipe(dest, { onPreamble: (html) => (preamble = html) });
+
+      expect(preamble).toBe('');
+      expect(buffer()).toContain('<span>loading</span>');
+      expect(buffer()).toContain('<title>Post title</title>');
+    });
+
+    test('are part of the preamble with waitForAll', async () => {
+      const handle = await renderSsrTreeStream({
+        callContext: makeCallContext(),
+        loadingElement: null,
+        routesElement: makeSuspendingPage(),
+        waitForAll: true,
+      });
+
+      const { dest, buffer } = collectInto();
+      let preamble: string | null = null;
+      await handle.pipe(dest, { onPreamble: (html) => (preamble = html) });
+
+      expect(preamble).toContain('<title>Post title</title>');
+      expect(preamble).toContain('<meta property="og:title" content="Post"/>');
+      // The full page arrives in one piece: no fallback, no head tags in body.
+      expect(buffer()).toContain('<p>post body</p>');
+      expect(buffer()).not.toContain('loading');
+      expect(buffer()).not.toContain('<title>');
+    });
   });
 
   test('invokes onShellReady callback exactly once before pipe() begins writing', async () => {
