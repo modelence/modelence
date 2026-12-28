@@ -153,6 +153,8 @@ class ViteServer implements AppServer {
     }
 
     if (this.ssrEnabled) {
+      // The same URL can be a page for another Accept header (see isDocumentRequest).
+      res.vary('Accept');
       res.status(404).end();
       return;
     }
@@ -331,12 +333,14 @@ function isDocumentRequest(req: express.Request): boolean {
     return false;
   }
 
-  // Non-HTML extensions: favicons, sourcemaps, asset probes.
+  // Non-HTML extensions: favicons, sourcemaps, asset probes. A page URL can end like one
+  // (/users/john.doe), but browsers name text/html for a page and not for an asset.
   const lastSegment = pathname.split('/').pop() ?? '';
   const dotIndex = lastSegment.lastIndexOf('.');
   if (dotIndex > 0) {
     const ext = lastSegment.slice(dotIndex).toLowerCase();
-    if (ext !== '.html' && ext !== '.htm') {
+    const namesHtml = /(?:^|,)\s*text\/html\s*(?:[;,]|$)/i.test(req.get('accept') ?? '');
+    if (ext !== '.html' && ext !== '.htm' && !namesHtml) {
       return false;
     }
   }
