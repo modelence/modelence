@@ -1,12 +1,6 @@
 import type { Command } from 'commander';
 import { exitWithError } from './actionRequired';
-import {
-  bucketsDelete,
-  bucketsDeleteOldKey,
-  bucketsList,
-  bucketsReplaceKey,
-  bucketsShow,
-} from './buckets';
+import { bucketsDeleteOldKey, bucketsList, bucketsReplaceKey, bucketsShow } from './buckets';
 import { buildLogs, listBuilds } from './builds';
 import { envList, envPush, envRemove, envRequest, envSet } from './env';
 import { logs } from './logs';
@@ -115,11 +109,6 @@ function registerBucketCommands(program: Command): void {
     .action((name: string, options) =>
       run('Bucket key deletion', () => bucketsDeleteOldKey(name, options))
     );
-  withTarget(buckets.command('delete'))
-    .description('Get a link where a person confirms deleting the bucket')
-    .argument('<name>', 'Bucket name')
-    .option('--json', 'Print JSON')
-    .action((name: string, options) => run('Bucket deletion', () => bucketsDelete(name, options)));
 }
 
 function withTarget(command: Command): Command {

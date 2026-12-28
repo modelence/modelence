@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  bucketsDelete,
   bucketsList,
   bucketsShow,
   formatBucket,
@@ -72,13 +71,12 @@ describe('formatBucket', () => {
 
 describe('buckets commands', () => {
   const get = vi.fn();
-  const post = vi.fn();
   let output = '';
 
   beforeEach(() => {
     vi.resetAllMocks();
     output = '';
-    vi.mocked(openEnvironment).mockResolvedValue({ get, post } as never);
+    vi.mocked(openEnvironment).mockResolvedValue({ get } as never);
     vi.spyOn(process.stdout, 'write').mockImplementation((text) => {
       output += String(text);
       return true;
@@ -87,7 +85,6 @@ describe('buckets commands', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    process.exitCode = undefined;
   });
 
   it('lists a bucket that was never created without a cost', async () => {
@@ -108,12 +105,5 @@ describe('buckets commands', () => {
     await bucketsShow('uploads', {});
     expect(get).toHaveBeenLastCalledWith('/api/cli/buckets/keys', { name: 'uploads' });
     await expect(bucketsShow('nope', {})).rejects.toThrow('no S3 bucket "nope"');
-  });
-
-  it.each([{ json: true }, {}])('exits with 2 after printing the deletion link (%o)', async (o) => {
-    post.mockResolvedValue({ url: 'https://studio/confirm' });
-    await bucketsDelete('uploads', o);
-    expect(output).toContain('https://studio/confirm');
-    expect(process.exitCode).toBe(2);
   });
 });

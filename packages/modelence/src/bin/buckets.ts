@@ -1,4 +1,3 @@
-import { ACTION_REQUIRED_EXIT_CODE } from './actionRequired';
 import { describeTargetFlags } from './deployTarget';
 import { openEnvironment, type EnvironmentOptions } from './environmentSession';
 import { formatTable, printJson, printLine, printNote } from './output';
@@ -6,9 +5,9 @@ import { formatTable, printJson, printLine, printNote } from './output';
 /*
   `modelence buckets`: the S3 buckets of a cloud environment, named as in
   modelence.config.json. Coding agents run these, so a key's secret is never
-  printed (the app gets it through its variables), and `delete` only prints a
-  link: a person confirms the deletion in the dashboard, so it exits with the
-  code for that and not with 0.
+  printed (the app gets it through its variables). None of them creates or
+  deletes a bucket: modelence.config.json says which exist, and a deploy
+  applies it once a person approves.
 */
 
 export interface BucketSummary {
@@ -178,16 +177,4 @@ export async function bucketsDeleteOldKey(name: string, options: BucketOptions):
     return;
   }
   printLine(`Deleted the old key of ${name}.`);
-}
-
-export async function bucketsDelete(name: string, options: BucketOptions): Promise<void> {
-  const session = await openEnvironment(options);
-  const result = await session.post<{ url: string }>('/api/cli/buckets/delete', { name });
-  // Set, not thrown: the link is the command's output, on stdout.
-  process.exitCode = ACTION_REQUIRED_EXIT_CODE;
-  if (options.json) {
-    printJson(result);
-    return;
-  }
-  printLine(`Nothing is deleted yet. A person confirms deleting ${name} at ${result.url}`);
 }

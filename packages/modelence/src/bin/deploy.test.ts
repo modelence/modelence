@@ -986,6 +986,13 @@ describe('after the deploy starts', () => {
       .mocked(console.log)
       .mock.calls.map(([line]) => String(line))
       .join('\n');
+  const written = (stream: NodeJS.WriteStream) =>
+    vi
+      .mocked(stream.write)
+      .mock.calls.map(([text]) => String(text))
+      .join('');
+  const stdout = () => written(process.stdout);
+  const notes = () => written(process.stderr);
   const polled = () => request.mock.calls.some(([, path]) => path === '/api/deploy/status');
 
   // An agent reads the output only once the command ends.
@@ -1025,10 +1032,82 @@ describe('after the deploy starts', () => {
     });
     await deploy({ ...options, confirm: true });
     expect(polled()).toBe(false);
-    expect(vi.mocked(console.error).mock.calls.map(([line]) => line)).toContain(
+    expect(notes()).toContain(
       'This deploy adds paid databases. It starts once someone approves them at https://approve ' +
         '(within 30 minutes).'
     );
+    expect(printed()).toContain('The deploy starts once it is approved');
+  });
+
+  describe('when Studio says what to approve', () => {
+    const approval = {
+      message:
+        'DELETE  uploads (S3 bucket)\n        All files in it will be deleted.\n' +
+        'Tell the user, and ask them to approve here: https://approve',
+      changes: [
+        { action: 'delete', type: 's3', name: 'uploads' },
+        { action: 'create', type: 's3', name: 'media' },
+      ],
+    };
+
+    beforeEach(() => {
+      const deployRoute = request.getMockImplementation();
+      request.mockImplementation(async (host, path, args) => {
+        const result = (await deployRoute?.(host, path, args)) as Record<string, unknown>;
+        return path === '/api/deploy'
+          ? { ...result, approvalUrl: 'https://approve', approval }
+          : result;
+      });
+    });
+
+    it('prints its message as it is', async () => {
+      await deploy({ ...options, wait: false });
+      expect(notes()).toContain(`${approval.message}\n`);
+      expect(notes()).not.toContain('paid databases');
+    });
+
+    it('passes the changes on with --json, the only thing on stdout', async () => {
+      // console.log writes to stdout, as outside the tests.
+      vi.mocked(console.log).mockImplementation((line) => void process.stdout.write(`${line}\n`));
+      await deploy({ ...options, wait: false, json: true });
+      expect(JSON.parse(stdout())).toEqual({
+        app: 'app',
+        env: 'prod',
+        environmentId: 'env-id',
+        buildId: 'build-id',
+        deploymentUrl: 'https://studio.example/build',
+        approval: { url: 'https://approve', ...approval },
+        status: 'approval-pending',
+        siteUrl: null,
+        errors: [],
+      });
+      expect(notes()).toContain('Uploaded, waiting for approval: https://studio.example/build');
+      expect(notes()).toContain(approval.message);
+    });
+  });
+
+  it('reports how the deploy went with --json once it is live', async () => {
+    await deploy({ ...options, json: true });
+    expect(JSON.parse(stdout())).toMatchObject({
+      approval: null,
+      status: 'deploy-completed',
+      siteUrl: 'https://site.example',
+    });
+  });
+
+  it('reports a failed deploy with --json, and still exits with 1', async () => {
+    const route = request.getMockImplementation();
+    request.mockImplementation(async (host, path, args) =>
+      path === '/api/deploy/status'
+        ? { ...completed, status: 'build-failed', siteUrl: null, errors: ['npm ci failed'] }
+        : route?.(host, path, args)
+    );
+    await deploy({ ...options, json: true });
+    expect(JSON.parse(stdout())).toMatchObject({
+      status: 'build-failed',
+      errors: ['npm ci failed'],
+    });
+    expect(process.exitCode).toBe(1);
   });
 
   it('returns at once with --no-wait, also with a person at the terminal', async () => {
