@@ -35,3 +35,10 @@ export class RateLimitError extends ModelenceError {
     this.name = 'RateLimitError';
   }
 }
+
+export class InactiveUserError extends Error {
+  constructor(message = 'User account is not active') {
+    super(message);
+    this.name = 'InactiveUserError';
+  }
+}

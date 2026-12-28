@@ -27,7 +27,7 @@ import {
   fireAuthHook,
 } from './utils';
 import { Session, User } from './types';
-import { ValidationError } from '../error';
+import { InactiveUserError, ValidationError } from '../error';
 
 // Short-lived httpOnly cookie carrying the magic link token from the landing
 // route to the `loginWithMagicLink` mutation, so it never appears on a
@@ -446,33 +446,20 @@ async function authenticateMagicLinkUser(params: MagicLinkAuthParams) {
         // Either a concurrent verification, reset or link proved ownership
         // first (so its credentials stand), or the account was disabled or
         // deleted in between. Re-read so hooks and the response see it.
-        const latestUserDoc = await usersCollection.findOne({ _id: userDoc._id });
-        if (
-          !latestUserDoc ||
-          latestUserDoc.status === 'disabled' ||
-          latestUserDoc.status === 'deleted'
-        ) {
-          clearCookie();
-          throw new Error('User account is not active');
-        }
-        currentUserDoc = latestUserDoc;
+        currentUserDoc = (await usersCollection.findOne({ _id: userDoc._id })) ?? userDoc;
       }
-    } else if (!isNew) {
-      // Already verified before this step, so claimUnverifiedEmail was skipped.
-      // Re-verify active status after onBeforeLogin so a concurrent disable/delete
-      // cannot receive a fresh session after invalidateAllUserSessions has run.
-      const activeUserDoc = await usersCollection.findOne({
-        _id: userDoc._id,
-        status: { $nin: ['deleted', 'disabled'] },
-      });
-      if (!activeUserDoc) {
+    }
+
+    let userSession;
+    try {
+      userSession = await startUserSession(session.authToken, currentUserDoc._id);
+    } catch (error) {
+      if (error instanceof InactiveUserError) {
         clearCookie();
         throw new Error('User account is not active');
       }
-      currentUserDoc = activeUserDoc;
+      throw error;
     }
-
-    const userSession = await startUserSession(session.authToken, currentUserDoc._id);
 
     if (res) {
       setAuthTokenCookie(res, userSession.authToken);

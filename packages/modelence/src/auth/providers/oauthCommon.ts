@@ -16,7 +16,7 @@ import {
 } from '@/auth/oauthAccountUpdate';
 import { getAuthConfig } from '@/app/authConfig';
 import { getCallContext } from '@/app/server';
-import { ModelenceError } from '@/error';
+import { InactiveUserError, ModelenceError } from '@/error';
 import { getConfig } from '@/config/server';
 import { getLocalSiteUrl } from '@/config/local';
 import { time } from '@/time';
@@ -290,11 +290,19 @@ export async function authenticateUser(
     return null;
   }
 
-  const session = await startUserSession(previousAuthToken, userId);
+  try {
+    const session = await startUserSession(previousAuthToken, userId);
 
-  setAuthTokenCookie(res, session.authToken);
-  res.redirect('/');
-  return session;
+    setAuthTokenCookie(res, session.authToken);
+    res.redirect('/');
+    return session;
+  } catch (error) {
+    if (error instanceof InactiveUserError) {
+      sendOAuthError(res, 400, 'User account is not active.', outcome, 'account_inactive');
+      return null;
+    }
+    throw error;
+  }
 }
 
 /** The provider's profile fields, which a login backfills into an account that lacks them. */
@@ -401,39 +409,27 @@ async function handleExistingProviderLogin(
     return;
   }
 
-  // On web, re-verify active status after onBeforeLogin before writing profile
-  // backfill or calling startUserSession (mobile defers both to code redemption).
-  let currentUser = existingUser;
-  if (outcome.platform !== 'mobile') {
-    const activeUser = await usersCollection.findOne({
-      _id: existingUser._id,
-      status: { $nin: ['deleted', 'disabled'] },
-    });
-    if (!activeUser) {
-      sendOAuthError(res, 400, 'User account is not active.', outcome, 'account_inactive');
-      return;
-    }
-    currentUser = activeUser;
-  }
-
   try {
     const profile = getOAuthProfile(userData);
 
     // On mobile the backfill waits for redemption, after `onBeforeLogin`.
     const user =
       outcome.platform === 'mobile'
-        ? currentUser
-        : await backfillOAuthProfile(currentUser, profile);
+        ? existingUser
+        : await backfillOAuthProfile(existingUser, profile);
 
-    const activeSession =
-      (await authenticateUser(
-        res,
-        currentUser._id,
-        userData.providerName,
-        outcome,
-        { pendingLogin: profile },
-        session?.authToken ?? null
-      )) ?? session;
+    const authenticatedSession = await authenticateUser(
+      res,
+      existingUser._id,
+      userData.providerName,
+      outcome,
+      { pendingLogin: profile },
+      session?.authToken ?? null
+    );
+    if (outcome.platform !== 'mobile' && !authenticatedSession) {
+      return;
+    }
+    const activeSession = authenticatedSession ?? session;
 
     if (shouldFireLoginHooks(outcome)) {
       fireAuthHook('onAfterLogin', () =>
@@ -546,15 +542,18 @@ async function handleExistingEmailLogin(
         return;
       }
 
-      const activeSession =
-        (await authenticateUser(
-          res,
-          existingUserByEmail._id,
-          userData.providerName,
-          outcome,
-          {},
-          session?.authToken ?? null
-        )) ?? session;
+      const authenticatedSession = await authenticateUser(
+        res,
+        existingUserByEmail._id,
+        userData.providerName,
+        outcome,
+        {},
+        session?.authToken ?? null
+      );
+      if (!authenticatedSession) {
+        return;
+      }
+      const activeSession = authenticatedSession;
 
       if (shouldFireLoginHooks(outcome)) {
         fireAuthHook('onAfterLogin', () =>
@@ -711,15 +710,18 @@ async function handleNewUserSignup(
 
     const newUser = await usersCollection.insertOne(userDoc);
 
-    const activeSession =
-      (await authenticateUser(
-        res,
-        newUser.insertedId,
-        userData.providerName,
-        outcome,
-        { isSignup: true },
-        session?.authToken ?? null
-      )) ?? session;
+    const authenticatedSession = await authenticateUser(
+      res,
+      newUser.insertedId,
+      userData.providerName,
+      outcome,
+      { isSignup: true },
+      session?.authToken ?? null
+    );
+    if (outcome.platform !== 'mobile' && !authenticatedSession) {
+      return;
+    }
+    const activeSession = authenticatedSession ?? session;
 
     const userDocument = await usersCollection.findOne(
       { _id: newUser.insertedId },

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import { ObjectId } from 'mongodb';
+import { InactiveUserError } from '../error';
 
 const mockConsumeRateLimit = vi.fn();
 const mockReserveRateLimit = vi.fn();
@@ -246,12 +247,9 @@ describe('auth/login', () => {
       );
     });
 
-    test('rejects login and skips startUserSession when account is disabled during onBeforeLogin', async () => {
-      const onBeforeLogin = vi.fn().mockImplementation(async () => {
-        mockFindOne.mockResolvedValueOnce(null as never);
-      });
-      mockGetAuthConfig.mockReturnValue({ ...authConfig, onBeforeLogin });
+    test('rejects login with incorrect credentials when startUserSession throws InactiveUserError', async () => {
       mockFindOne.mockResolvedValueOnce(userDoc as never);
+      mockStartUserSession.mockRejectedValueOnce(new InactiveUserError());
 
       await expect(
         handleLoginWithPassword(
@@ -260,11 +258,14 @@ describe('auth/login', () => {
         )
       ).rejects.toThrow('Incorrect email/password combination');
 
-      expect(onBeforeLogin).toHaveBeenCalledTimes(1);
-      expect(mockStartUserSession).not.toHaveBeenCalled();
       expect(mockSetAuthTokenCookie).not.toHaveBeenCalled();
       expect(authConfig.onAfterLogin).not.toHaveBeenCalled();
-      expect(authConfig.onLoginError).toHaveBeenCalledTimes(1);
+      expect(authConfig.onLoginError).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: 'email',
+          error: expect.objectContaining({ message: 'Incorrect email/password combination' }),
+        })
+      );
     });
 
     test('a throwing hook blocks the login and fires onLoginError', async () => {

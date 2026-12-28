@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { getAuthConfig } from '@/app/authConfig';
 import { consumeRateLimit } from '@/server';
-import { AuthError, ValidationError } from '../error';
+import { AuthError, InactiveUserError, ValidationError } from '../error';
 import { Args, Context } from '../methods/types';
 import { usersCollection } from './db';
 import { backfillOAuthProfile, linkOAuthProvider } from './oauthAccountUpdate';
@@ -129,16 +129,6 @@ export async function handleLoginWithOAuth(
         user: userDoc,
         connectionInfo,
       });
-
-      // Re-check active status after onBeforeLogin so a concurrent
-      // disableUser/deleteUser cannot receive a fresh session after invalidation.
-      const stillActive = await usersCollection.findOne({
-        _id: userDoc._id,
-        status: { $nin: ['deleted', 'disabled'] },
-      });
-      if (!stillActive) {
-        throw invalidCodeError();
-      }
     }
 
     // Only now, so a rejected login leaves the account as it was.
@@ -146,7 +136,15 @@ export async function handleLoginWithOAuth(
       ? await applyPendingLogin(userDoc, claimed.provider, claimed.pendingLogin)
       : userDoc;
 
-    const userSession = await startUserSession(session.authToken, signedInUser._id);
+    let userSession;
+    try {
+      userSession = await startUserSession(session.authToken, signedInUser._id);
+    } catch (error) {
+      if (error instanceof InactiveUserError) {
+        throw invalidCodeError();
+      }
+      throw error;
+    }
 
     // The pre-login token is gone now. A same-tab web redemption may still
     // carry it as a cookie, which takes precedence over the body token, so

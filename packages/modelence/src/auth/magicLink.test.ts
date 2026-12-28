@@ -5,6 +5,7 @@ import { createHash as actualCreateHash } from 'crypto';
 import type { Context } from '@/methods/types';
 import type { Session } from './types';
 import type { usersCollection, magicLinkTokensCollection } from './db';
+import { InactiveUserError } from '../error';
 
 const sha256 = (value: string) => actualCreateHash('sha256').update(value).digest('hex');
 
@@ -991,54 +992,51 @@ describe('auth/magicLink', () => {
           expect(mockSerializeUserForClient).toHaveBeenCalledWith(ownerDoc);
         });
 
-        test.each(['disabled', 'deleted'] as const)(
-          'rejects when claimUnverifiedEmail returns null because account became %s',
-          async (inactiveStatus) => {
-            const email = 'user@example.com';
-            const userId = new ObjectId();
-            const onAfterEmailVerification = vi.fn();
-            const onAfterLogin = vi.fn();
-            const onLoginError = vi.fn();
-            mockGetAuthConfig.mockReturnValue({
-              magicLink: { enabled: true, allowSignup: true },
-              onAfterEmailVerification,
-              onAfterLogin,
-              onLoginError,
-            });
-            const tokenDoc = createMockToken({ email });
-            mockTokensFindOne.mockResolvedValue(tokenDoc);
-            mockTokensFindOneAndDelete.mockResolvedValue(tokenDoc);
-            const staleDoc = createMockUser({
-              _id: userId,
-              emails: [{ address: email, verified: false }],
-            });
-            const inactiveDoc = createMockUser({
-              _id: userId,
-              status: inactiveStatus,
-              emails: inactiveStatus === 'deleted' ? [] : [{ address: email, verified: false }],
-            });
-            mockUsersFindOne.mockResolvedValueOnce(staleDoc).mockResolvedValueOnce(inactiveDoc);
-            mockUsersFindOneAndUpsert.mockResolvedValue({ doc: staleDoc, isNew: false } as never);
-            mockUsersFindOneAndUpdate.mockResolvedValue(null);
+        test('clears cookie and rejects when startUserSession throws InactiveUserError after claimUnverifiedEmail returns null', async () => {
+          const email = 'user@example.com';
+          const userId = new ObjectId();
+          const onAfterEmailVerification = vi.fn();
+          const onAfterLogin = vi.fn();
+          const onLoginError = vi.fn();
+          mockGetAuthConfig.mockReturnValue({
+            magicLink: { enabled: true, allowSignup: true },
+            onAfterEmailVerification,
+            onAfterLogin,
+            onLoginError,
+          });
+          const tokenDoc = createMockToken({ email });
+          mockTokensFindOne.mockResolvedValue(tokenDoc);
+          mockTokensFindOneAndDelete.mockResolvedValue(tokenDoc);
+          const staleDoc = createMockUser({
+            _id: userId,
+            emails: [{ address: email, verified: false }],
+          });
+          const inactiveDoc = createMockUser({
+            _id: userId,
+            status: 'disabled',
+            emails: [{ address: email, verified: false }],
+          });
+          mockUsersFindOne.mockResolvedValueOnce(staleDoc).mockResolvedValueOnce(inactiveDoc);
+          mockUsersFindOneAndUpsert.mockResolvedValue({ doc: staleDoc, isNew: false } as never);
+          mockUsersFindOneAndUpdate.mockResolvedValue(null);
+          mockStartUserSession.mockRejectedValueOnce(new InactiveUserError());
 
-            const { context, clearCookie } = createLoginContext({ cookieToken: 'raw-token' });
+          const { context, clearCookie } = createLoginContext({ cookieToken: 'raw-token' });
 
-            await expect(handleLoginWithMagicLink({}, context)).rejects.toThrow(
-              'User account is not active'
-            );
+          await expect(handleLoginWithMagicLink({}, context)).rejects.toThrow(
+            'User account is not active'
+          );
 
-            expect(clearCookie).toHaveBeenCalled();
-            expect(mockStartUserSession).not.toHaveBeenCalled();
-            expect(onAfterEmailVerification).not.toHaveBeenCalled();
-            expect(onAfterLogin).not.toHaveBeenCalled();
-            expect(onLoginError).toHaveBeenCalledWith(
-              expect.objectContaining({
-                provider: 'magicLink',
-                error: expect.objectContaining({ message: 'User account is not active' }),
-              })
-            );
-          }
-        );
+          expect(clearCookie).toHaveBeenCalled();
+          expect(onAfterEmailVerification).not.toHaveBeenCalled();
+          expect(onAfterLogin).not.toHaveBeenCalled();
+          expect(onLoginError).toHaveBeenCalledWith(
+            expect.objectContaining({
+              provider: 'magicLink',
+              error: expect.objectContaining({ message: 'User account is not active' }),
+            })
+          );
+        });
       });
 
       test('hooks receive the post-verification doc, not the stale pre-update snapshot', async () => {
@@ -1245,32 +1243,6 @@ describe('auth/magicLink', () => {
           expect(onLoginError).toHaveBeenCalledWith(
             expect.objectContaining({ provider: 'magicLink', error: rejection })
           );
-        });
-
-        test('rejects verified-email login when account is disabled during onBeforeLogin', async () => {
-          const onAfterLogin = vi.fn();
-          const onLoginError = vi.fn();
-          const onBeforeLogin = vi.fn().mockImplementation(async () => {
-            mockUsersFindOne.mockResolvedValue(null as never);
-          });
-          mockGetAuthConfig.mockReturnValue({
-            magicLink: { enabled: true, allowSignup: true },
-            onBeforeLogin,
-            onAfterLogin,
-            onLoginError,
-          });
-          setupExistingLogin(true);
-          const { context, clearCookie } = createLoginContext({ cookieToken: 'raw-token' });
-
-          await expect(handleLoginWithMagicLink({}, context)).rejects.toThrow(
-            'User account is not active'
-          );
-
-          expect(onBeforeLogin).toHaveBeenCalledTimes(1);
-          expect(clearCookie).toHaveBeenCalled();
-          expect(mockStartUserSession).not.toHaveBeenCalled();
-          expect(onAfterLogin).not.toHaveBeenCalled();
-          expect(onLoginError).toHaveBeenCalledTimes(1);
         });
 
         test('is not called for a new account', async () => {

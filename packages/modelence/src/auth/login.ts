@@ -22,7 +22,7 @@ import {
 import { validateEmail } from './validators';
 import { getAuthConfig } from '@/app/authConfig';
 import { getConfig } from '@/config/server';
-import { AuthError, ValidationError } from '../error';
+import { AuthError, InactiveUserError, ValidationError } from '../error';
 
 /**
  * Whether unverified emails should be blocked from logging in.
@@ -140,17 +140,15 @@ export async function handleLoginWithPassword(
       connectionInfo,
     });
 
-    // Re-check active status after bcrypt and onBeforeLogin so a concurrent
-    // disableUser/deleteUser cannot mint a fresh session after invalidation.
-    const activeUserDoc = await usersCollection.findOne({
-      _id: userDoc._id,
-      status: { $nin: ['deleted', 'disabled'] },
-    });
-    if (!activeUserDoc) {
-      throw incorrectCredentialsError();
+    let userSession;
+    try {
+      userSession = await startUserSession(session.authToken, userDoc._id);
+    } catch (error) {
+      if (error instanceof InactiveUserError) {
+        throw incorrectCredentialsError();
+      }
+      throw error;
     }
-
-    const userSession = await startUserSession(session.authToken, activeUserDoc._id);
 
     if (res) {
       setAuthTokenCookie(res, userSession.authToken);
@@ -159,15 +157,15 @@ export async function handleLoginWithPassword(
     fireAuthHook('onAfterLogin', () =>
       getAuthConfig().onAfterLogin?.({
         provider: 'email',
-        user: activeUserDoc,
+        user: userDoc,
         session: userSession,
         connectionInfo,
       })
     );
-    fireAuthHook('login.onSuccess', () => getAuthConfig().login?.onSuccess?.(activeUserDoc));
+    fireAuthHook('login.onSuccess', () => getAuthConfig().login?.onSuccess?.(userDoc));
 
     return {
-      user: serializeUserForClient(activeUserDoc),
+      user: serializeUserForClient(userDoc),
       session: { authToken: userSession.authToken },
     };
   } catch (error) {

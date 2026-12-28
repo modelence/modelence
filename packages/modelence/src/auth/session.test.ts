@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import { ObjectId } from 'mongodb';
-import { RateLimitError } from '../error';
+import { InactiveUserError, RateLimitError } from '../error';
 
 const mockConsumeRateLimit = vi.fn();
 
@@ -50,6 +50,13 @@ vi.doMock('../rate-limit/rules', () => ({
 const mockRevalidateUserConnections = vi.fn();
 vi.doMock('./revocation', () => ({
   revalidateUserConnections: mockRevalidateUserConnections,
+}));
+
+const mockUsersFindOne = vi.fn();
+vi.doMock('./db', () => ({
+  usersCollection: {
+    findOne: mockUsersFindOne,
+  },
 }));
 
 const sessionModule = await import('./session');
@@ -376,6 +383,7 @@ describe('auth/session', () => {
       ).findOneAndDelete = findOneAndDeleteMock;
       insertOneMock.mockResolvedValue({ acknowledged: true } as never);
       findOneAndDeleteMock.mockResolvedValue({ userId: null } as never);
+      mockUsersFindOne.mockResolvedValue({ status: 'active' } as never);
     });
 
     test('issues a fresh token bound to the user instead of reusing the pre-login one', async () => {
@@ -435,6 +443,48 @@ describe('auth/session', () => {
 
         await startUserSession('pre-login-token', new ObjectId());
 
+        expect(mockRevalidateUserConnections).not.toHaveBeenCalled();
+      }
+    );
+
+    test('deletes the new session and keeps the previous session when disabled after session insert', async () => {
+      const userId = new ObjectId();
+      mockUsersFindOne.mockResolvedValue({ _id: userId, status: 'active' } as never);
+      insertOneMock.mockImplementationOnce(async () => {
+        // Simulate concurrent disableUser running right after session insertion.
+        mockUsersFindOne.mockResolvedValueOnce({ _id: userId, status: 'disabled' } as never);
+        return { acknowledged: true } as never;
+      });
+
+      await expect(startUserSession('pre-login-token', userId)).rejects.toBeInstanceOf(
+        InactiveUserError
+      );
+
+      expect(insertOneMock).toHaveBeenCalledTimes(1);
+      expect(mockUsersFindOne).toHaveBeenCalledWith({ _id: userId });
+      expect(insertOneMock.mock.invocationCallOrder[0]).toBeLessThan(
+        mockUsersFindOne.mock.invocationCallOrder[0]
+      );
+      expect(deleteOneMock).toHaveBeenCalledWith({ authToken: 'hashed-auth-token' });
+      expect(findOneAndDeleteMock).not.toHaveBeenCalled();
+      expect(mockRevalidateUserConnections).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['deleted', { _id: new ObjectId(), status: 'deleted' }],
+      ['missing', null],
+    ] as const)(
+      'deletes the new session and keeps the previous session when user is %s',
+      async (_label, userDoc) => {
+        const userId = userDoc?._id ?? new ObjectId();
+        mockUsersFindOne.mockResolvedValueOnce(userDoc as never);
+
+        await expect(startUserSession('pre-login-token', userId)).rejects.toBeInstanceOf(
+          InactiveUserError
+        );
+
+        expect(deleteOneMock).toHaveBeenCalledWith({ authToken: 'hashed-auth-token' });
+        expect(findOneAndDeleteMock).not.toHaveBeenCalled();
         expect(mockRevalidateUserConnections).not.toHaveBeenCalled();
       }
     );

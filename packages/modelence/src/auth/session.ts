@@ -6,12 +6,15 @@ import { isSetupRequired } from '../app/setupStatus';
 import { getPublicConfigs } from '../config/server';
 import { Store } from '../data/store';
 import { schema } from '../data/types';
-import { RateLimitError } from '../error';
+import { InactiveUserError, RateLimitError } from '../error';
 import { consumeRateLimit } from '../rate-limit/rules';
 import { time } from '../time';
+import { usersCollection } from './db';
 import { revalidateUserConnections } from './revocation';
 import { hashToken } from './tokenHash';
 import { OAuthProvider, Session } from './types';
+
+export { InactiveUserError };
 
 export const linkNoncesCollection = new Store('_modelenceLinkNonces', {
   schema: {
@@ -324,6 +327,15 @@ export async function startUserSession(
   userId: ObjectId
 ): Promise<Session> {
   const session = await createSession(userId);
+
+  // Verify active status after inserting so concurrent disableUser/deleteUser
+  // (which update status before deleting sessions) either remove this
+  // session in cleanup or are observed here.
+  const user = await usersCollection.findOne({ _id: userId });
+  if (!user || user.status === 'disabled' || user.status === 'deleted') {
+    await sessionsCollection.deleteOne({ authToken: hashToken(session.authToken) });
+    throw new InactiveUserError();
+  }
 
   if (previousAuthToken) {
     const previousSession = await sessionsCollection.findOneAndDelete({
