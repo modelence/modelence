@@ -136,16 +136,18 @@ and shown on the environment's **Monitoring** page. Logs need no setup: the app'
 collected and shown on the **Logs** page.
 
 An S3 bucket has no size. It needs a paid plan and is billed for its storage, requests and data
-transfer. See [S3 buckets](/cloud/buckets).
+transfer, so a deploy that adds one waits for approval. See [S3 buckets](/cloud/buckets).
 
 A deploy creates every managed resource the file declares that the environment doesn't have yet,
 and the new version starts only once they are ready. Resources are matched by name, so the same file
 works in every environment:
 
 - A resource that already exists is kept as it is, with its data and its size.
-- A resource removed from the file is not deleted. Delete it in the dashboard under **Resources**
-  when it is no longer needed; a database or cache is billed until then.
-- Renaming a resource creates a new, empty one. The old one stays until it is deleted.
+- A database, cache or telemetry endpoint removed from the file is not deleted. Delete it in the
+  dashboard under **Resources** when it is no longer needed; a database or cache is billed until then.
+- An S3 bucket removed from the file is deleted with all its files, once a person approves the deploy.
+  See [Deleting a bucket](/cloud/buckets#deleting-a-bucket).
+- Renaming a resource creates a new, empty one, and the old one counts as removed.
 
 An environment can have up to {{maxResources}} managed resources, telemetry included, and at most one of them can
 be telemetry.

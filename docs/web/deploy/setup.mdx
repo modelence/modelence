@@ -46,8 +46,9 @@ URL:
   Amazon S3 buckets, each with its own access key, that any S3 client uses. The app gets the bucket's
   name, region, endpoint and key through the variables `env` ties to it. Files are private unless
   their folder is in the bucket's `publicPaths`. Buckets need a paid plan and are billed for their
-  storage, requests and data transfer. A deploy creates a bucket without asking for approval, so
-  tell the user it is billed before you add one. See [S3 buckets](/cloud/buckets).
+  storage, requests and data transfer, so a deploy that adds one waits until the user approves it on
+  the build page. Removing or renaming a bucket in the file deletes it with all its files, also only
+  once the user approves. See [S3 buckets](/cloud/buckets).
 - **Environment variables injected at start**, in every service:
   - `MONGODB_URI` and `MONGO_URL`: a MongoDB Atlas database, when the file declares a `mongodb`
     resource.
@@ -356,6 +357,11 @@ Follow these steps in order. Do not skip the verification step.
       build of a project takes several minutes. `npx modelence@latest status --env <environment>`
       then shows the URL the app is live at. Never run the deploy again to check on it: that starts
       another build. Pass `--wait` to have the deploy follow the build itself instead.
+    - A deploy that adds a paid database, a cache or an S3 bucket, or deletes a bucket, waits for
+      approval, and nothing changes until then. The command prints what will be deleted, created or
+      restored, and a link. Tell the user exactly that, including what is lost, and give them the
+      link: only they can approve. Don't run the deploy again while it waits. A deploy nobody
+      approves within 30 minutes fails, and can just be run again.
     - If the deploy is refused because a required variable has no value, the error names the
       variables. Send the values you have from a local file with
       `npx modelence@latest env push -f <file> --env <environment>`, and for the rest run

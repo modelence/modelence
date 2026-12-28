@@ -41,8 +41,9 @@ the app. Pick any variable names: the ones below are an example.
 }
 ```
 
-The next deploy creates the bucket, and the new version starts once it is ready, usually within a
-minute. Each environment gets its own bucket from the same file, so staging and production never
+The next deploy creates the bucket. A bucket is billed, so the deploy first waits until a person
+approves it on its build page: the CLI prints the link. The new version starts once the bucket is
+ready, usually within a minute. Each environment gets its own bucket from the same file, so staging and production never
 share files.
 
 | Output | Value |
@@ -266,22 +267,37 @@ can't be recovered. Keep a copy elsewhere of files the app can't lose.
 
 ## Deleting a bucket
 
-A bucket removed from `modelence.config.json` is not deleted, and keeps its files and its cost. Once
-the file no longer declares it and that version is deployed, delete it:
+`modelence.config.json` decides which buckets an environment has. To delete one, remove it from the
+file, along with the variables `env` ties to it, and deploy. The deploy waits until a person approves
+the deletion on its build page, so a coding agent can't delete files on its own. The CLI prints the
+link, and lists what will be deleted and created.
 
-```bash
-npx modelence@latest buckets delete uploads --env production
-```
+The bucket is deleted only once the new version is live: a deploy that fails, or that nobody
+approves, changes nothing. From then on nobody can reach the bucket or its files, and it isn't billed
+after that day. The files are kept for 30 days and then permanently deleted. Deleting the app does the
+same with its buckets.
 
-The command deletes nothing itself. It prints a link to the dashboard, where a person confirms, so a
-coding agent can't delete files on its own, and exits with code 2, which means a person has to act.
-You can also delete the bucket in the dashboard under
-**Resources**.
+<Warning>
+  Renaming a bucket in the file deletes the old one and creates a new, empty one. Its files are not
+  moved: copy the ones you need before you deploy.
+</Warning>
 
-From then on nobody can reach the bucket or its files, and it isn't billed after that day. The files
-are kept for 30 days and then permanently deleted. Deleting the app does the same with its buckets.
+A deploy from GitHub can't ask for approval, so it keeps a bucket the file no longer declares, with
+its files and its cost. Delete it in the dashboard under **Resources**.
 
-To get a bucket back within the 30 days, or to have its files deleted sooner, contact
+### Restoring a bucket
+
+To get a bucket back within the 30 days, add it to the file again under the same name and deploy. The
+person who approves the deploy chooses on the build page:
+
+- **Restore the old bucket**, with its files, keys and public paths.
+- **Start with a new, empty one**. The old bucket stays deleted, and its files are still permanently
+  deleted on the original date.
+
+Undoing a rename works the same way: the old bucket can be restored, but the one that replaced it is
+deleted, and files uploaded to it since are not moved.
+
+To have a deleted bucket's files removed sooner, contact
 [support@modelence.com](mailto:support@modelence.com). A file you delete inside a bucket is gone right
 away and can't be restored.
 

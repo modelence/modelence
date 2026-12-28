@@ -27,8 +27,8 @@ command's help.
 
 The commands share one login per app with `modelence deploy`. The first command for an app signs in
 in the browser, where you choose the access the CLI gets in each of the app's environments: read, or
-changes as well. `status`, `logs`, `builds`, `env list`, `buckets list`, `buckets show` and
-`buckets delete`, which only prints a link, need read access; `env set`, `env push`, `env remove`,
+changes as well. `status`, `logs`, `builds`, `env list`, `buckets list` and
+`buckets show` need read access; `env set`, `env push`, `env remove`,
 `buckets replace-key`, `buckets delete-old-key` and `restart` need changes allowed. After that the commands, and deploys, run without a
 browser. The CLI saves the login in `~/.modelence/auth.json`, and it stays valid until it goes unused
 for 30 days. `modelence logout` revokes and forgets the saved logins.
@@ -50,7 +50,8 @@ When the `CI` variable is set, the browser never opens and the CLI never signs i
 
 Results go to stdout, and notes, hints and sign-in links go to stderr, so piping a command's output
 passes on only its result. `status`, `logs`, `builds`, `env list` and every
-`buckets` command take `--json` to print JSON.
+`buckets` command take `--json` to print JSON. So does `modelence deploy`: its JSON has the build, its
+status and, when the deploy waits for approval, the link and what it will delete, create or restore.
 Escape sequences in logs and values are removed before they are printed.
 
 ## Status
@@ -146,7 +147,6 @@ that shows when the values are set, and exits. `--wait` waits there too.
 | `buckets show <name>` | Shows one bucket, with its access keys and when each was last used. |
 | `buckets replace-key <name>` | Creates a new access key and restarts the environment, so the app gets it. The old key keeps working. |
 | `buckets delete-old-key <name>` | Deletes the old key. Anything still using it loses access. |
-| `buckets delete <name>` | Prints a link where a person confirms deleting the bucket. It deletes nothing itself, so it exits with code 2. |
 
 ```bash
 npx modelence@latest buckets show uploads --env production
@@ -154,6 +154,9 @@ npx modelence@latest buckets show uploads --env production
 
 The secret of a key is never printed: the app gets it through the variables
 `modelence.config.json` ties to the bucket.
+
+No command creates or deletes a bucket: add it to `modelence.config.json` or remove it there, and
+deploy. See [Deleting a bucket](/cloud/buckets#deleting-a-bucket).
 
 ## Restart
 
