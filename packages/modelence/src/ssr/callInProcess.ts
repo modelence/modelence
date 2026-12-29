@@ -26,6 +26,10 @@ export async function callInProcessMethod<T = unknown>(
   }
   const sanitized = sanitizeResult(result);
   const typeMap = getResponseTypeMap(sanitized);
-  const jsonRoundTripped = JSON.parse(JSON.stringify(sanitized));
+  const serialized = JSON.stringify(sanitized);
+  if (serialized === undefined) {
+    return undefined as T;
+  }
+  const jsonRoundTripped = JSON.parse(serialized);
   return reviveResponseTypes(jsonRoundTripped, typeMap ?? undefined) as T;
 }

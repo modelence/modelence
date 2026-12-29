@@ -26,6 +26,27 @@ describe('ssr/callInProcess', () => {
     expect(mockLogError).not.toHaveBeenCalled();
   });
 
+  test('returns undefined when the method resolves to undefined', async () => {
+    mockRunMethod.mockResolvedValue(undefined);
+
+    await expect(callInProcessMethod('todo.noop', {}, context)).resolves.toBeUndefined();
+    expect(mockLogError).not.toHaveBeenCalled();
+  });
+
+  test('returns undefined when JSON.stringify produces undefined (toJSON returning undefined)', async () => {
+    mockRunMethod.mockResolvedValue({ toJSON: () => undefined });
+
+    await expect(callInProcessMethod('todo.customJson', {}, context)).resolves.toBeUndefined();
+    expect(mockLogError).not.toHaveBeenCalled();
+  });
+
+  test.each([null, false, 0, ''])('preserves falsy JSON primitive %p', async (value) => {
+    mockRunMethod.mockResolvedValue(value);
+
+    await expect(callInProcessMethod('todo.primitive', {}, context)).resolves.toBe(value);
+    expect(mockLogError).not.toHaveBeenCalled();
+  });
+
   // runMethod doesn't log and the SSR onError doesn't print, so nothing else would.
   test('logs a method that throws during a render, and rethrows it', async () => {
     const error = new Error('db down');
