@@ -31,6 +31,7 @@ export const useSessionStore = create<SessionStore>((set) => ({
 }));
 
 let isInitialized = false;
+let initPromise: Promise<void> | null = null;
 // Set when SSR rendered anonymously but localStorage holds a token (no
 // cookie yet). `reconcileSession()` then re-auths via the body and refreshes
 // the cookie for subsequent SSR requests.
@@ -166,13 +167,24 @@ export async function initSession() {
     return;
   }
 
-  isInitialized = true;
+  if (initPromise) {
+    return initPromise;
+  }
 
-  const payload = await callMethod<SessionInitPayload>('_system.session.init');
-  applySessionPayload(payload);
+  initPromise = (async () => {
+    try {
+      const payload = await callMethod<SessionInitPayload>('_system.session.init');
+      applySessionPayload(payload);
+      isInitialized = true;
 
-  // Not awaited: AppProvider shows the loading element until initSession resolves.
-  void loopSessionHeartbeat();
+      // Not awaited: AppProvider shows the loading element until initSession resolves.
+      void loopSessionHeartbeat();
+    } finally {
+      initPromise = null;
+    }
+  })();
+
+  return initPromise;
 }
 
 /** Revalidate session on pageshow when restored from BFCache (`event.persisted === true`). */
