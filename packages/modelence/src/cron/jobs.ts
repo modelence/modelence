@@ -11,7 +11,9 @@ import { getMongodbUri } from '@/db/client';
 
 const cronJobs: Record<string, CronJob> = Object.create(null);
 let cronJobsInterval: NodeJS.Timeout | null = null;
+let cronJobsStarted = false;
 let checkingDueJobs = false;
+let schedulesInitialized = false;
 const CRON_LOCK_CACHE_DURATION = time.seconds(10);
 const CRON_LOCK_DURATION = time.seconds(30);
 
@@ -37,7 +39,7 @@ export function defineCronJob(
     throw new Error(`Duplicate cron job declaration: '${alias}' already exists`);
   }
 
-  if (cronJobsInterval) {
+  if (cronJobsStarted || cronJobsInterval) {
     throw new Error(
       `Unable to add a cron job - cron jobs have already been initialized: [${alias}]`
     );
@@ -62,7 +64,7 @@ export function defineCronJob(
 }
 
 export async function startCronJobs() {
-  if (cronJobsInterval) {
+  if (cronJobsStarted || cronJobsInterval) {
     throw new Error('Cron jobs already started');
   }
 
@@ -73,8 +75,15 @@ export async function startCronJobs() {
       return;
     }
 
-    await refreshCronJobSchedules(jobs);
-    cronJobsInterval = setInterval(tickCronJobs, time.seconds(1));
+    cronJobsStarted = true;
+    try {
+      await refreshCronJobSchedules(jobs);
+      schedulesInitialized = true;
+    } catch (error) {
+      logError('Error initializing cron job schedules:', { error });
+    } finally {
+      cronJobsInterval = setInterval(tickCronJobs, time.seconds(1));
+    }
   }
 }
 
@@ -101,70 +110,81 @@ function isDue({ state }: CronJob, now: number) {
 }
 
 async function tickCronJobs() {
-  // Let a standby take over if this instance is stuck reading schedules.
+  // Prevent overlapping ticks while acquiring the lock or refreshing schedules.
   if (checkingDueJobs) {
-    return;
-  }
-
-  const now = Date.now();
-
-  const ownsLock = await acquireLock('cron', {
-    lockDuration: CRON_LOCK_DURATION,
-    successfulLockCacheDuration: CRON_LOCK_CACHE_DURATION,
-    failedLockCacheDuration: time.seconds(30),
-  });
-
-  if (!ownsLock || checkingDueJobs) {
-    return;
-  }
-
-  const dueJobs: CronJob[] = [];
-  for (const job of Object.values(cronJobs)) {
-    const { alias, params, state } = job;
-    if (state.isRunning) {
-      // Nothing aborts the handler on timeout, so the run keeps its slot until it settles.
-      // Restarting it here would stack a new copy on top of a hung one. A handler that never
-      // settles blocks its job until the process restarts, so keep reporting it every timeout.
-      const { startTs, lastTimeoutReportTs } = state;
-      if (startTs && (lastTimeoutReportTs ?? startTs) + params.timeout < now) {
-        state.lastTimeoutReportTs = now;
-        logError('Cron job timed out and is still running:', {
-          alias,
-          timeoutMs: params.timeout,
-          elapsedMs: now - startTs,
-        });
-      }
-      continue;
-    }
-
-    if (isDue(job, now)) {
-      dueJobs.push(job);
-    }
-  }
-
-  if (!dueJobs.length) {
     return;
   }
 
   checkingDueJobs = true;
   try {
-    // Another lock owner may have run these jobs since we last read their schedules.
-    await refreshCronJobSchedules(dueJobs);
-    const dispatchTs = Date.now();
-    // A cached lock can already be 10s old. Allow at most another 10s for this
-    // tick so dispatch stays within the 30s lock duration.
-    if (dispatchTs - now >= CRON_LOCK_CACHE_DURATION) {
+    const now = Date.now();
+
+    let ownsLock: boolean;
+    try {
+      ownsLock = await acquireLock('cron', {
+        lockDuration: CRON_LOCK_DURATION,
+        successfulLockCacheDuration: CRON_LOCK_CACHE_DURATION,
+        failedLockCacheDuration: time.seconds(30),
+      });
+    } catch (error) {
+      logError('Error acquiring cron lock:', { error });
       return;
     }
 
-    // TODO: limit the number of jobs running concurrently
-    for (const job of dueJobs) {
-      if (isDue(job, dispatchTs)) {
-        void runCronJob(job);
+    if (!ownsLock) {
+      return;
+    }
+
+    const allJobs = Object.values(cronJobs);
+    const dueJobs: CronJob[] = [];
+    for (const job of allJobs) {
+      const { alias, params, state } = job;
+      if (state.isRunning) {
+        // Nothing aborts the handler on timeout, so the run keeps its slot until it settles.
+        // Restarting it here would stack a new copy on top of a hung one. A handler that never
+        // settles blocks its job until the process restarts, so keep reporting it every timeout.
+        const { startTs, lastTimeoutReportTs } = state;
+        if (startTs && (lastTimeoutReportTs ?? startTs) + params.timeout < now) {
+          state.lastTimeoutReportTs = now;
+          logError('Cron job timed out and is still running:', {
+            alias,
+            timeoutMs: params.timeout,
+            elapsedMs: now - startTs,
+          });
+        }
+        continue;
+      }
+
+      if (schedulesInitialized && isDue(job, now)) {
+        dueJobs.push(job);
       }
     }
-  } catch (error) {
-    logError('Error refreshing cron job schedules:', { error });
+
+    const jobsToRefresh = schedulesInitialized ? dueJobs : allJobs;
+    if (!jobsToRefresh.length) {
+      return;
+    }
+
+    try {
+      // Another lock owner may have run these jobs since we last read their schedules.
+      await refreshCronJobSchedules(jobsToRefresh);
+      schedulesInitialized = true;
+      const dispatchTs = Date.now();
+      // A cached lock can already be 10s old. Allow at most another 10s for this
+      // tick so dispatch stays within the 30s lock duration.
+      if (dispatchTs - now >= CRON_LOCK_CACHE_DURATION) {
+        return;
+      }
+
+      // TODO: limit the number of jobs running concurrently
+      for (const job of jobsToRefresh) {
+        if (isDue(job, dispatchTs)) {
+          void runCronJob(job);
+        }
+      }
+    } catch (error) {
+      logError('Error refreshing cron job schedules:', { error });
+    }
   } finally {
     checkingDueJobs = false;
   }
