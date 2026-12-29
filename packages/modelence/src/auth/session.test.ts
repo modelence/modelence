@@ -461,7 +461,7 @@ describe('auth/session', () => {
       );
 
       expect(insertOneMock).toHaveBeenCalledTimes(1);
-      expect(mockUsersFindOne).toHaveBeenCalledWith({ _id: userId });
+      expect(mockUsersFindOne).toHaveBeenCalledWith({ _id: userId }, { readPreference: 'primary' });
       expect(insertOneMock.mock.invocationCallOrder[0]).toBeLessThan(
         mockUsersFindOne.mock.invocationCallOrder[0]
       );
@@ -483,6 +483,10 @@ describe('auth/session', () => {
           InactiveUserError
         );
 
+        expect(mockUsersFindOne).toHaveBeenCalledWith(
+          { _id: userId },
+          { readPreference: 'primary' }
+        );
         expect(deleteOneMock).toHaveBeenCalledWith({ authToken: 'hashed-auth-token' });
         expect(findOneAndDeleteMock).not.toHaveBeenCalled();
         expect(mockRevalidateUserConnections).not.toHaveBeenCalled();

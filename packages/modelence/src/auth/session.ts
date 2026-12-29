@@ -14,8 +14,6 @@ import { revalidateUserConnections } from './revocation';
 import { hashToken } from './tokenHash';
 import { OAuthProvider, Session } from './types';
 
-export { InactiveUserError };
-
 export const linkNoncesCollection = new Store('_modelenceLinkNonces', {
   schema: {
     nonce: schema.string(),
@@ -331,7 +329,7 @@ export async function startUserSession(
   // Verify active status after inserting so concurrent disableUser/deleteUser
   // (which update status before deleting sessions) either remove this
   // session in cleanup or are observed here.
-  const user = await usersCollection.findOne({ _id: userId });
+  const user = await usersCollection.findOne({ _id: userId }, { readPreference: 'primary' });
   if (!user || user.status === 'disabled' || user.status === 'deleted') {
     await sessionsCollection.deleteOne({ authToken: hashToken(session.authToken) });
     throw new InactiveUserError();
