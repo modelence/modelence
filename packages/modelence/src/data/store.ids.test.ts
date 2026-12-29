@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import { DBRef, ObjectId } from 'mongodb';
 
-import { ValidationError } from '../error';
+import { ModelenceError, ValidationError } from '../error';
 import { Store } from './store';
 import { schema } from './types';
 
@@ -255,7 +255,9 @@ describe.each([
 
     const error = await call(store, filter as never).catch((e: unknown) => e);
 
-    expect(error).toBeInstanceOf(ValidationError);
+    expect(error).toBeInstanceOf(Error);
+    // A method would answer a ModelenceError such as ValidationError with a 4xx and not log it.
+    expect(error).not.toBeInstanceOf(ModelenceError);
     expect((error as Error).message).toContain(path);
     expect(collection[collectionMethod]).not.toHaveBeenCalled();
   });

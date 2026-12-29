@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { MongoClient } from 'mongodb';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 
-import { ValidationError } from '../error';
 import { Store } from './store';
 import { schema } from './types';
 
@@ -71,7 +70,7 @@ describe.skipIf(!uri)('Store filters with undefined values on a real MongoDB', (
   test.each(cases)('%s throws and changes nothing', async (_name, run) => {
     const before = await readAll();
 
-    await expect(run()).rejects.toThrow(ValidationError);
+    await expect(run()).rejects.toThrow('without undefined values');
 
     expect(await readAll()).toEqual(before);
   });

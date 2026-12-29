@@ -231,9 +231,10 @@ filter. An object sent by the client in place of an id would be used as the filt
 
 ### Undefined Values in Filters
 
-Store methods that take a filter throw a `ValidationError` if any value in it is `undefined`,
-including in nested conditions such as `$or` and `$in`. Otherwise MongoDB would ignore the condition,
-and `deleteMany({ userId: undefined })` would delete every document.
+Store methods that take a filter throw an error if any value in it is `undefined`, including in
+nested conditions such as `$or` and `$in`. Otherwise MongoDB would ignore the condition, and
+`deleteMany({ userId: undefined })` would delete every document. In a query or mutation, the error is
+logged on the server and the client gets a 500 response.
 
 Add an optional condition only when it has a value:
 
@@ -246,6 +247,12 @@ await dbTodos.fetch({
 
 To match documents without a field, use `null` or `{ $exists: false }`. This check doesn't cover
 `aggregate` pipelines or `rawCollection()`.
+
+<Warning>
+Conditions inside an update aren't checked either. `$pull: { items: { id: undefined } }` is sent as
+`$pull: { items: {} }`, which removes every object from the array. Check that the value is defined
+first.
+</Warning>
 
 ### Advanced Operations
 
