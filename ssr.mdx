@@ -81,6 +81,40 @@ URL.
 See [Queries](/core-concepts/queries) and [Live Queries](/live-queries) for how to
 call methods from the client.
 
+## Page titles and meta tags
+
+With SSR enabled, you can render `<title>`, `<meta>` and `<link>` tags from any
+component, using React 19's built-in support for document metadata. Modelence
+places them in the `<head>` of the server response, so link previews (Slack,
+LinkedIn, WhatsApp) and crawlers that don't run JavaScript see them:
+
+```tsx title="src/client/pages/JournalPage.tsx"
+export default function JournalPage() {
+  return (
+    <main>
+      <title>Journal | My App</title>
+      <meta name="description" content="Stories from the team" />
+      <meta property="og:title" content="Journal" />
+      <meta property="og:image" content="https://example.com/og.png" />
+      <h1>Journal</h1>
+    </main>
+  );
+}
+```
+
+When a page renders a `<title>`, Modelence drops the `<title>` from your
+`index.html` template, so the response has only one.
+
+Tags rendered inside a `<Suspense>` boundary (for example, a title built from
+loaded data) depend on who makes the request:
+
+- **Bots**, detected from the `User-Agent` header, get a response that waits for
+  every Suspense boundary to resolve, so those tags are in `<head>` too. The wait
+  is capped at 3 seconds. After that, Modelence sends what is ready and streams
+  the rest.
+- **Browsers** get a streamed response. A tag whose boundary is still pending
+  arrives later in the body, and React moves it into `<head>` on the client.
+
 ## Related
 
 - [Queries](/core-concepts/queries)
