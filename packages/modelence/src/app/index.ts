@@ -16,10 +16,11 @@ import { ConfigSchema } from '../config/types';
 import cronModule, { defineCronJob, getCronJobsMetadata, startCronJobs } from '../cron/jobs';
 import { type IndexReconcileMode, Store } from '../data/store';
 import { resolveStores } from '../data/resolveStores';
-import { connect, getClient, getMongodbUri } from '../db/client';
+import { connect, getClient, getDatabaseTime, getMongodbUri } from '../db/client';
 import { _createSystemMutation, _createSystemQuery, createMutation, createQuery } from '../methods';
 import {
   MigrationScript,
+  claimIndexUpdate,
   default as migrationModule,
   runMigrations,
   startMigrations,
@@ -41,7 +42,7 @@ import { AuthConfig, setAuthConfig } from './authConfig';
 import { SecurityConfig, setSecurityConfig } from './securityConfig';
 import { WebsocketConfig, setWebsocketConfig } from './websocketConfig';
 import { buildAuthRateLimits } from '../auth/user';
-import { logError } from '../telemetry';
+import { logError, logInfo } from '../telemetry';
 
 export type AppOptions = {
   modules?: Module[];
@@ -250,25 +251,79 @@ function warnIndexCreationFailure(storeName: string, error: unknown) {
 }
 
 const MIGRATIONS_LOCK_RESOURCE = 'migrations';
+const MIGRATIONS_LOCK_OPTIONS = { lockDuration: time.seconds(30), heartbeat: true };
+const MIGRATIONS_LOCK_RETRY_INTERVAL = time.seconds(10);
 
 async function createIndexesAndMigrationsWithLock(
   effectiveStores: Store<ModelSchema, never>[],
   migrations: MigrationScript[]
 ) {
-  const hasLock = await acquireLock(MIGRATIONS_LOCK_RESOURCE, {
-    lockDuration: time.seconds(30),
-    heartbeat: true,
-  });
+  const startedAt = await getDatabaseTime();
+  const hasLock = await acquireLock(MIGRATIONS_LOCK_RESOURCE, MIGRATIONS_LOCK_OPTIONS);
   if (!hasLock) {
+    logInfo(
+      'Another instance holds the migrations lock. Indexes and migrations will run once it is released.',
+      { source: 'migrations' }
+    );
+    scheduleLateIndexesAndMigrations(effectiveStores, migrations, startedAt);
     return;
   }
 
+  await createIndexesAndRunMigrations(effectiveStores, migrations, startedAt);
+}
+
+/**
+ * Keeps trying to get the lock in the background, so the app can serve meanwhile.
+ * The lock holder may run an older version that doesn't know our migrations.
+ */
+function scheduleLateIndexesAndMigrations(
+  effectiveStores: Store<ModelSchema, never>[],
+  migrations: MigrationScript[],
+  startedAt: Date
+) {
+  const attempt = async () => {
+    try {
+      const hasLock = await acquireLock(MIGRATIONS_LOCK_RESOURCE, {
+        ...MIGRATIONS_LOCK_OPTIONS,
+        bypassCache: true,
+      });
+      if (hasLock) {
+        logInfo('Acquired the migrations lock. Starting the late index and migration run.', {
+          source: 'migrations',
+        });
+        await createIndexesAndRunMigrations(effectiveStores, migrations, startedAt);
+        return;
+      }
+    } catch (error) {
+      logError('Error in the late index and migration run:', { error });
+    }
+    scheduleLateIndexesAndMigrations(effectiveStores, migrations, startedAt);
+  };
+
+  // unref: waiting for the lock must not keep the process alive on shutdown.
+  setTimeout(() => void attempt(), MIGRATIONS_LOCK_RETRY_INTERVAL).unref();
+}
+
+/** Must be called while holding the migrations lock, which it releases when done. */
+async function createIndexesAndRunMigrations(
+  effectiveStores: Store<ModelSchema, never>[],
+  migrations: MigrationScript[],
+  startedAt: Date
+) {
   let blockingStores: Store<ModelSchema, never>[];
   let backgroundStores: Store<ModelSchema, never>[];
 
   try {
-    blockingStores = effectiveStores.filter((store) => store.getIndexCreationMode() === 'blocking');
-    backgroundStores = effectiveStores.filter(
+    const canUpdateIndexes = await claimIndexUpdate(startedAt);
+    if (!canUpdateIndexes) {
+      logInfo('A newer instance has already updated the indexes. Leaving them unchanged.', {
+        source: 'migrations',
+      });
+    }
+
+    const storesToIndex = canUpdateIndexes ? effectiveStores : [];
+    blockingStores = storesToIndex.filter((store) => store.getIndexCreationMode() === 'blocking');
+    backgroundStores = storesToIndex.filter(
       (store) => store.getIndexCreationMode() === 'background'
     );
 

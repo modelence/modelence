@@ -14,6 +14,7 @@ const mockDotenvConfig = vi.fn();
 const mockConnect = vi.fn();
 const mockGetMongodbUri = vi.fn<() => string>();
 const mockGetClient = vi.fn();
+const mockGetDatabaseTime = vi.fn<() => Promise<Date>>();
 const mockStartServer = vi.fn();
 const mockSetSchema = vi.fn();
 const mockLoadConfigs = vi.fn();
@@ -38,6 +39,7 @@ const mockStartConfigSync = vi.fn();
 const mockLoadRemoteConfigs = vi.fn();
 const mockRunMigrations = vi.fn();
 const mockStartMigrations = vi.fn();
+const mockClaimIndexUpdate = vi.fn<(startedAt: Date) => Promise<boolean>>();
 const mockStartCronJobs = vi.fn<() => Promise<void>>();
 const mockDefineCronJob = vi.fn();
 const mockGetCronJobsMetadata = vi.fn();
@@ -51,10 +53,13 @@ const mockAcquireLock = vi.fn<
     options?: {
       lockDuration?: number;
       heartbeat?: boolean;
+      bypassCache?: boolean;
     }
   ) => Promise<boolean>
 >();
 const mockReleaseLock = vi.fn<(resource: string) => Promise<boolean>>();
+const mockLogInfo = vi.fn();
+const mockLogError = vi.fn();
 const mockSocketioServer = { listen: vi.fn() };
 const expectedMigrationsLockOptions = {
   lockDuration: 30_000,
@@ -80,10 +85,17 @@ vi.doMock('dotenv', () => ({
   default: { config: mockDotenvConfig },
 }));
 
+vi.doMock('../telemetry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../telemetry')>()),
+  logInfo: mockLogInfo,
+  logError: mockLogError,
+}));
+
 vi.doMock('../db/client', () => ({
   connect: mockConnect,
   getMongodbUri: mockGetMongodbUri,
   getClient: mockGetClient,
+  getDatabaseTime: mockGetDatabaseTime,
 }));
 
 vi.doMock('./server', () => ({
@@ -144,6 +156,7 @@ vi.doMock('../migration', () => ({
   },
   runMigrations: mockRunMigrations,
   startMigrations: mockStartMigrations,
+  claimIndexUpdate: mockClaimIndexUpdate,
 }));
 
 vi.doMock('../cron/jobs', () => ({
@@ -279,6 +292,8 @@ describe('app/index', () => {
     mockAcquireLock.mockResolvedValue(true);
     mockReleaseLock.mockResolvedValue(true);
     mockRunMigrations.mockResolvedValue(undefined as never);
+    mockGetDatabaseTime.mockResolvedValue(new Date());
+    mockClaimIndexUpdate.mockResolvedValue(true);
     mockGetMongodbUri.mockReturnValue('');
     mockConnectCloudBackend.mockResolvedValue({
       configs: [],
@@ -466,6 +481,166 @@ describe('app/index', () => {
     expect(mockStore.createIndexes).not.toHaveBeenCalled();
     expect(mockRunMigrations).not.toHaveBeenCalled();
     expect(mockReleaseLock).not.toHaveBeenCalled();
+  });
+
+  describe('when the migrations lock is held at startup', () => {
+    const retryInterval = 10_000;
+    const migration = (version: number): MigrationScript => ({
+      version,
+      description: `v${version}`,
+      handler: async () => {},
+    });
+
+    let lockHeld: boolean;
+    let indexesUpdatedBy: Date | undefined;
+    let appliedVersions: number[];
+
+    const startInstance = async (startedAt: number, versions: number[]) => {
+      const store = createStoreMock(`store-${startedAt}`, 'background');
+      mockGetDatabaseTime.mockResolvedValueOnce(new Date(startedAt));
+      await startApp({
+        migrations: versions.map(migration),
+        modules: [
+          createTestModule({
+            stores: [store as unknown as Store<ModelSchema, Record<string, never>>],
+          }),
+        ],
+      });
+      return store;
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      lockHeld = false;
+      indexesUpdatedBy = undefined;
+      appliedVersions = [];
+
+      mockGetMongodbUri.mockReturnValue('mongodb://localhost:27017/test');
+      mockAcquireLock.mockImplementation(async () => {
+        if (lockHeld) {
+          return false;
+        }
+        lockHeld = true;
+        return true;
+      });
+      mockReleaseLock.mockImplementation(async () => {
+        lockHeld = false;
+        return true;
+      });
+      mockClaimIndexUpdate.mockImplementation(async (startedAt) => {
+        if (indexesUpdatedBy && indexesUpdatedBy > startedAt) {
+          return false;
+        }
+        indexesUpdatedBy = startedAt;
+        return true;
+      });
+      mockRunMigrations.mockImplementation(async (migrations: MigrationScript[]) => {
+        const pending = migrations.filter(({ version }) => !appliedVersions.includes(version));
+        appliedVersions.push(...pending.map(({ version }) => version));
+      });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      for (const mock of [
+        mockAcquireLock,
+        mockReleaseLock,
+        mockClaimIndexUpdate,
+        mockRunMigrations,
+      ]) {
+        mock.mockReset();
+      }
+    });
+
+    test('a newer version serves right away and catches up once the lock is released', async () => {
+      let finishV1: () => void = () => undefined;
+      mockRunMigrations.mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => (finishV1 = resolve));
+        appliedVersions.push(1);
+      });
+      await startInstance(1, [1]);
+
+      const v2Store = await startInstance(2, [1, 2]);
+      expect(mockStartServer).toHaveBeenCalledTimes(2);
+      expect(mockLogInfo).toHaveBeenCalledWith(
+        expect.stringContaining('Another instance holds the migrations lock'),
+        { source: 'migrations' }
+      );
+
+      await vi.advanceTimersByTimeAsync(retryInterval);
+      expect(v2Store.createIndexes).not.toHaveBeenCalled();
+
+      finishV1();
+      await vi.advanceTimersByTimeAsync(retryInterval);
+      expect(v2Store.createIndexes).toHaveBeenCalledWith('drop-only');
+      expect(v2Store.createIndexes).toHaveBeenCalledWith('create-only');
+      expect(appliedVersions).toEqual([1, 2]);
+      expect(mockLogInfo).toHaveBeenCalledWith(
+        expect.stringContaining('Acquired the migrations lock'),
+        { source: 'migrations' }
+      );
+      expect(lockHeld).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test('a restart after a crash catches up once the old lock expires', async () => {
+      lockHeld = true;
+      const store = await startInstance(1, [1]);
+
+      await vi.advanceTimersByTimeAsync(3 * retryInterval);
+      expect(appliedVersions).toEqual([]);
+
+      lockHeld = false; // expired
+      await vi.advanceTimersByTimeAsync(retryInterval);
+      expect(store.createIndexes).toHaveBeenCalledWith('create-only');
+      expect(appliedVersions).toEqual([1]);
+    });
+
+    test('an older instance getting the lock after a newer one only runs its migrations', async () => {
+      lockHeld = true;
+      const olderStore = await startInstance(1, [1]);
+      lockHeld = false;
+      const newerStore = await startInstance(2, [2]);
+      expect(newerStore.createIndexes).toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(retryInterval);
+      expect(olderStore.createIndexes).not.toHaveBeenCalled();
+      expect(appliedVersions).toEqual([2, 1]);
+      expect(lockHeld).toBe(false);
+    });
+
+    test('several instances starting together run each migration once', async () => {
+      await Promise.all([1, 2, 3].map((startedAt) => startInstance(startedAt, [1, 2])));
+      await vi.advanceTimersByTimeAsync(3 * retryInterval);
+
+      expect(mockRunMigrations).toHaveBeenCalledTimes(3);
+      expect(appliedVersions).toEqual([1, 2]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test('tries again when the late run fails', async () => {
+      lockHeld = true;
+      await startInstance(1, [1]);
+      lockHeld = false;
+      mockClaimIndexUpdate.mockRejectedValueOnce(new Error('connection lost'));
+
+      await vi.advanceTimersByTimeAsync(retryInterval);
+      expect(mockLogError).toHaveBeenCalled();
+      expect(appliedVersions).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(retryInterval);
+      expect(appliedVersions).toEqual([1]);
+    });
+
+    test('waiting for the lock does not keep the process alive', async () => {
+      const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+      lockHeld = true;
+      await startInstance(1, [1]);
+
+      const retryTimer = setTimeoutSpy.mock.results.at(-1)?.value as NodeJS.Timeout;
+      expect(retryTimer.hasRef()).toBe(false);
+      setTimeoutSpy.mockRestore();
+    });
   });
 
   test('does not connect to database when mongodb uri is not provided', async () => {
@@ -756,12 +931,10 @@ describe('app/index', () => {
       ],
     });
 
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.waitFor(() => expect(lockStore.createIndexes).toHaveBeenCalledWith('full'));
 
     expect(mockAcquireLock).toHaveBeenCalledTimes(1);
     expect(mockAcquireLock).toHaveBeenCalledWith('migrations', expectedMigrationsLockOptions);
-    expect(lockStore.createIndexes).toHaveBeenCalledWith('full');
     expect(otherStore.createIndexes).not.toHaveBeenCalled();
     expect(mockRunMigrations).not.toHaveBeenCalled();
     expect(mockStartCronJobs).not.toHaveBeenCalled();

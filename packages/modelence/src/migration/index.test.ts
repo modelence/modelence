@@ -22,6 +22,7 @@ vi.doMock('./db', () => ({
     fetch: mockFetch,
     upsertOne: mockUpsertOne,
   },
+  dbIndexUpdates: {},
 }));
 
 const migrationModule = await import('./index');

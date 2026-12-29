@@ -55,6 +55,18 @@ export function getClient() {
   return client;
 }
 
+/**
+ * Current time on the MongoDB server, so instances on different machines can be
+ * compared without relying on their own clocks being in sync.
+ */
+export async function getDatabaseTime(): Promise<Date> {
+  if (!client) {
+    throw new Error('MongoDB is not connected');
+  }
+  const { localTime } = await client.db('admin').command({ hello: 1 });
+  return localTime;
+}
+
 // export async function closeConnection() {
 //   if (client) {
 //     await client.close();
