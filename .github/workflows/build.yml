@@ -26,13 +26,7 @@ jobs:
   build:
     name: Build Check
     runs-on: ubuntu-latest
-
-    services:
-      mongodb:
-        image: mongo:7
-        ports:
-          - 27017:27017
-
+    
     steps:
       - uses: actions/checkout@v4
 
@@ -57,8 +51,6 @@ jobs:
 
       - name: Run tests
         working-directory: ./packages/modelence
-        env:
-          TEST_MONGODB_URI: mongodb://localhost:27017
         run: npm run test
 
       - name: Build modelence
