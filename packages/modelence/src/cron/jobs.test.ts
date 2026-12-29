@@ -277,6 +277,58 @@ describe('cron/jobs', () => {
       await tickAt(startTs + 11_000);
       expect(handler).toHaveBeenCalledTimes(1);
     });
+
+    test('does not stack concurrent acquireLock calls when lock acquisition exceeds 1s', async () => {
+      await startCronJobs();
+      let resolveLock!: (owned: boolean) => void;
+      mockAcquireLock.mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            resolveLock = resolve;
+          })
+      );
+
+      const pendingTick = intervalCallback?.();
+      await Promise.resolve();
+      await tickAt(startTs + 1000);
+      await tickAt(startTs + 2000);
+      expect(mockAcquireLock).toHaveBeenCalledTimes(1);
+      expect(handler).not.toHaveBeenCalled();
+
+      resolveLock(true);
+      await pendingTick;
+      expect(handler).toHaveBeenCalledTimes(1);
+    });
+
+    test('recovers when acquireLock throws on a tick', async () => {
+      await startCronJobs();
+      const lockError = new Error('lock store temporarily unavailable');
+      mockAcquireLock.mockRejectedValueOnce(lockError);
+
+      await tickAt(startTs);
+      expect(handler).not.toHaveBeenCalled();
+      expect(mockLogError).toHaveBeenCalledWith('Error acquiring cron lock:', { error: lockError });
+
+      await tickAt(startTs + 1000);
+      expect(handler).toHaveBeenCalledTimes(1);
+    });
+
+    test('keeps cron interval alive and initializes schedules on next tick if startup fetch fails', async () => {
+      const startupError = new Error('initial mongo timeout');
+      cronStoreMocks.fetch.mockRejectedValueOnce(startupError);
+
+      await startCronJobs();
+
+      expect(intervalDelay).toBe(mockSeconds(1));
+      expect(intervalCallback).toBeTruthy();
+      expect(mockLogError).toHaveBeenCalledWith('Error initializing cron job schedules:', {
+        error: startupError,
+      });
+
+      await tickAt(startTs + 1000);
+      expect(cronStoreMocks.fetch).toHaveBeenCalledTimes(2);
+      expect(handler).toHaveBeenCalledTimes(1);
+    });
   });
 
   test('cron loop executes job handler and records completion using upsertOne', async () => {
