@@ -248,11 +248,9 @@ await dbTodos.fetch({
 To match documents without a field, use `null` or `{ $exists: false }`. This check doesn't cover
 `aggregate` pipelines or `rawCollection()`.
 
-<Warning>
-Conditions inside an update aren't checked either. `$pull: { items: { id: undefined } }` is sent as
-`$pull: { items: {} }`, which removes every object from the array. Check that the value is defined
-first.
-</Warning>
+The conditions inside an update are checked too: `$pull`, `$pullAll` and the `arrayFilters` option.
+Otherwise `$pull: { items: { id: undefined } }` would remove every object from the array. In other
+operators, such as `$set`, undefined fields are still left out.
 
 ### Advanced Operations
 
