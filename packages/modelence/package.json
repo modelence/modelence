@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "modelence",
-  "version": "0.38.3",
+  "version": "0.38.4",
   "description": "Deploy your app to a managed AWS cloud on autopilot, as it is, from Claude Code, Cursor or Codex, with databases, scheduled jobs and monitoring built in. This package is the Modelence CLI and SDK.",
   "keywords": [
     "modelence",
