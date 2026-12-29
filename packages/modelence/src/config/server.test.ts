@@ -144,6 +144,26 @@ describe('config/server', () => {
       loadConfigs([{ key: 'known.key', value: 'customValue', type: 'string' }]);
       expect(getConfig('known.key')).toBe('customValue');
     });
+
+    it('ignores Object.prototype property names in configs and schema lookups', () => {
+      setSchema({
+        'safe.key': {
+          type: 'string',
+          default: 'ok',
+          isPublic: false,
+        },
+      });
+      loadConfigs([
+        { key: 'constructor', value: 'polluted', type: 'string' },
+        { key: 'toString', value: 'polluted', type: 'string' },
+        { key: '__proto__', value: 'polluted', type: 'string' },
+      ]);
+
+      expect(getConfig('constructor')).toBeUndefined();
+      expect(getConfig('toString')).toBeUndefined();
+      expect(getConfig('__proto__')).toBeUndefined();
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    });
   });
 
   describe('getPublicConfigs', () => {
