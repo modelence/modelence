@@ -169,6 +169,58 @@ describe('client/session', () => {
     expect(fresh._isSetupRequired()).toBe(true);
   });
 
+  test('initSession keeps isSessionInitialized() false when _system.session.init rejects and allows retry', async () => {
+    const fresh = await import('./session');
+    const networkError = new Error('network error');
+    mockCallMethod.mockRejectedValueOnce(networkError);
+
+    await expect(fresh.initSession()).rejects.toBe(networkError);
+    expect(fresh.isSessionInitialized()).toBe(false);
+
+    mockCallMethod.mockResolvedValueOnce({
+      configs: { ok: true },
+      session: { authToken: 'retry-token' },
+      user: { id: 'u1', handle: 'recovered', roles: [] },
+    } as never);
+
+    await fresh.initSession();
+
+    expect(mockCallMethod).toHaveBeenCalledTimes(2);
+    expect(fresh.isSessionInitialized()).toBe(true);
+    expect(fresh.useSessionStore.getState().user?.handle).toBe('recovered');
+  });
+
+  test('initSession deduplicates concurrent in-flight calls and recovers after a shared rejection', async () => {
+    const fresh = await import('./session');
+    let rejectInit!: (err: Error) => void;
+    mockCallMethod.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectInit = reject;
+        })
+    );
+
+    const first = fresh.initSession();
+    const second = fresh.initSession();
+    expect(mockCallMethod).toHaveBeenCalledTimes(1);
+
+    const failure = new Error('503 service unavailable');
+    rejectInit(failure);
+    await expect(first).rejects.toBe(failure);
+    await expect(second).rejects.toBe(failure);
+    expect(fresh.isSessionInitialized()).toBe(false);
+
+    mockCallMethod.mockResolvedValueOnce({
+      configs: {},
+      session: { authToken: 'fresh-token' },
+      user: null,
+    } as never);
+    await fresh.initSession();
+
+    expect(mockCallMethod).toHaveBeenCalledTimes(2);
+    expect(fresh.isSessionInitialized()).toBe(true);
+  });
+
   test('setCurrentUser parses and enriches user object', () => {
     const user = {
       id: '2',
