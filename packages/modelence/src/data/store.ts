@@ -375,10 +375,6 @@ const listIndexes = async (collection: Collection<any>): Promise<Document[]> => 
   }
 };
 
-/**
- * Generates an auto-generated index name from the index keys
- * Mimics MongoDB's default naming: field1_direction1_field2_direction2
- */
 // Updating in place keeps the old definition serving queries until the new one is
 // built. Dropping the index first makes every search fail until the rebuild ends.
 const replaceSearchIndex = async (
@@ -399,6 +395,10 @@ const replaceSearchIndex = async (
   }
 };
 
+/**
+ * Generates an auto-generated index name from the index keys
+ * Mimics MongoDB's default naming: field1_direction1_field2_direction2
+ */
 const generateAutoIndexName = (key: Document): string => {
   return Object.entries(key)
     .map(([field, direction]) => `${field}_${direction}`)
