@@ -258,7 +258,7 @@ organization's **Usage** page lists each bucket with what it stored, its request
 transfer.
 
 There is no limit on file size or on a bucket's total size beyond S3's own: one upload can be up to
-5 GB, and a multipart upload up to 5 TB.
+5 GB, and a multipart upload up to 50 TB.
 
 ## Backups
 
@@ -275,7 +275,8 @@ link, and lists what will be deleted and created.
 The bucket is deleted only once the new version is live: a deploy that fails, or that nobody
 approves, changes nothing. From then on nobody can reach the bucket or its files, and it isn't billed
 after that day. The files are kept for 30 days and then permanently deleted. Deleting the app does the
-same with its buckets.
+same with its buckets, but a deleted app can't be deployed to restore them: contact
+[support@modelence.com](mailto:support@modelence.com) within the 30 days to get its files back.
 
 <Warning>
   Renaming a bucket in the file deletes the old one and creates a new, empty one. Its files are not
