@@ -32,8 +32,6 @@ interface AppProviderProps {
   setupElement?: ReactNode;
 }
 
-let isInitialized = false;
-
 // Presence of the state script signals server-rendered markup in the DOM,
 // even if `hydrateSession` failed to parse it. Hiding under a loading shell
 // here would cause a hydration mismatch and a flash-of-spinner.
@@ -51,31 +49,42 @@ export function AppProvider({ children, loadingElement, setupElement }: AppProvi
   );
 
   useEffect(() => {
+    let cancelled = false;
+
     async function initConfig() {
-      if (isInitialized) {
-        return;
-      }
-
-      isInitialized = true;
-
-      if (isSessionInitialized()) {
-        // SSR couldn't authenticate via cookie; reconcile via body token now.
-        if (_isReconciliationPending()) {
-          await reconcileSession();
+      try {
+        if (isSessionInitialized()) {
+          // SSR couldn't authenticate via cookie; reconcile via body token now.
+          if (_isReconciliationPending()) {
+            await reconcileSession();
+          }
+          // The initial useState read already saw the hydrated value, but only
+          // because hydrateSession() runs before the first render — re-read
+          // here so the setup screen doesn't depend on that ordering.
+          if (!cancelled) {
+            setNeedsSetup(_isSetupRequired());
+          }
+          return;
         }
-        // The initial useState read already saw the hydrated value, but only
-        // because hydrateSession() runs before the first render — re-read
-        // here so the setup screen doesn't depend on that ordering.
-        setNeedsSetup(_isSetupRequired());
-        return;
-      }
 
-      await initSession();
-      setNeedsSetup(_isSetupRequired());
-      setIsLoading(false);
+        await initSession();
+        if (!cancelled) {
+          setNeedsSetup(_isSetupRequired());
+        }
+      } catch (error) {
+        console.error('Modelence: session initialization failed', error);
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
     }
 
     void initConfig();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // While the setup screen is up, watch for the project getting connected
