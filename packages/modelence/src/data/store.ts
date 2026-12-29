@@ -39,7 +39,7 @@ import { serializeModelSchema } from './schemaSerializer';
 import { applyDefaultsToModelSchema } from './schemaDefaults';
 import { isUniqueIndexViolation, formatUniqueIndexViolationReport } from './indexErrors';
 import { isObjectId, toObjectId } from './objectId';
-import { assertNoUndefinedValues } from './filterValues';
+import { assertNoUndefinedUpdateConditions, assertNoUndefinedValues } from './filterValues';
 import { ValidationError } from '../error';
 
 /**
@@ -496,8 +496,8 @@ type PreserveMethodsForExtendedSchema<
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyStore = Store<any, any>;
 
-/** What every bulk write operation except `insertOne` has. */
-type FilterModel<T> = { filter: TypedFilter<T> };
+/** What every bulk write operation except `insertOne` has, and the update if there is one. */
+type FilterModel<T> = { filter: TypedFilter<T>; update?: UpdateFilter<T> };
 
 /**
  * The Store class provides a type-safe interface for MongoDB collections with built-in schema validation and helper methods.
@@ -948,6 +948,7 @@ export class Store<
       // Every other operation is a single key with a model that has a filter.
       const [model] = Object.values(operation) as FilterModel<this['_type']>[];
       this.getFilter(model?.filter);
+      assertNoUndefinedUpdateConditions(model.update, model);
     }
   }
 
@@ -1178,6 +1179,7 @@ export class Store<
     update: UpdateFilter<this['_type']>,
     options?: { session?: ClientSession; collation?: CollationOptions }
   ): Promise<UpdateResult> {
+    assertNoUndefinedUpdateConditions(update, options);
     return await this.requireCollection().updateOne(this.getSelector(selector), update, options);
   }
 
@@ -1211,6 +1213,7 @@ export class Store<
     update: UpdateFilter<this['_type']>,
     options?: { session?: ClientSession }
   ): Promise<UpdateResult> {
+    assertNoUndefinedUpdateConditions(update, options);
     return await this.requireCollection().updateOne(this.getSelector(selector), update, {
       upsert: true,
       ...options,
@@ -1231,6 +1234,7 @@ export class Store<
     update: UpdateFilter<this['_type']>,
     options?: { session?: ClientSession }
   ): Promise<UpdateResult> {
+    assertNoUndefinedUpdateConditions(update, options);
     return await this.requireCollection().updateMany(this.getFilter(selector), update, options);
   }
 
@@ -1248,6 +1252,7 @@ export class Store<
     update: UpdateFilter<this['_type']>,
     options?: { session?: ClientSession }
   ): Promise<UpdateResult> {
+    assertNoUndefinedUpdateConditions(update, options);
     return await this.requireCollection().updateMany(this.getFilter(selector), update, {
       upsert: true,
       ...options,
@@ -1314,6 +1319,7 @@ export class Store<
     update: UpdateFilter<this['_type']>,
     options?: Omit<FindOneAndUpdateOptions, 'includeResultMetadata'>
   ): Promise<this['_doc'] | null> {
+    assertNoUndefinedUpdateConditions(update, options);
     const result = await this.requireCollection().findOneAndUpdate(
       this.getSelector(selector),
       update,
@@ -1353,6 +1359,7 @@ export class Store<
     update: UpdateFilter<this['_type']>,
     options?: Omit<FindOneAndUpdateOptions, 'includeResultMetadata' | 'returnDocument'>
   ): Promise<UpsertResult<this['_doc']>> {
+    assertNoUndefinedUpdateConditions(update, options);
     const result = await this.requireCollection().findOneAndUpdate(
       this.getSelector(selector),
       update,

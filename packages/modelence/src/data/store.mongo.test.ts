@@ -17,6 +17,9 @@ describe.skipIf(!uri)('Store filters with undefined values on a real MongoDB', (
     schema: {
       title: schema.string(),
       userId: schema.string().optional(),
+      items: schema
+        .array(schema.object({ id: schema.string(), done: schema.boolean() }))
+        .optional(),
     },
     indexes: [],
   });
@@ -73,6 +76,55 @@ describe.skipIf(!uri)('Store filters with undefined values on a real MongoDB', (
     await expect(run()).rejects.toThrow('without undefined values');
 
     expect(await readAll()).toEqual(before);
+  });
+
+  describe('in the conditions of an update', () => {
+    const items = [
+      { id: 'x', done: false },
+      { id: 'y', done: false },
+    ];
+    const pull = { $pull: { items: { id: missing } } };
+    const setDone = { $set: { 'items.$[item].done': true } };
+    const arrayFilters = [{ 'item.id': missing, 'item.done': false }];
+    const readItems = async () => (await store.requireOne({ title: 'd' })).items;
+
+    beforeEach(async () => {
+      await store.insertOne({ title: 'd', items });
+    });
+
+    test('the driver alone changes every object in the array', async () => {
+      await store.rawCollection().updateOne({ title: 'd' }, setDone, { arrayFilters });
+      expect((await readItems())?.map((item) => item.done)).toEqual([true, true]);
+
+      await store.rawCollection().updateOne({ title: 'd' }, pull);
+      expect(await readItems()).toEqual([]);
+    });
+
+    const updates: [string, () => Promise<unknown>][] = [
+      ['updateOne', () => store.updateOne({ title: 'd' }, pull)],
+      ['updateMany', () => store.updateMany({ title: 'd' }, pull)],
+      ['findOneAndUpdate', () => store.findOneAndUpdate({ title: 'd' }, pull)],
+      [
+        'findOneAndUpdate with arrayFilters',
+        () => store.findOneAndUpdate({ title: 'd' }, setDone, { arrayFilters }),
+      ],
+      [
+        'bulkWrite',
+        () => store.bulkWrite([{ updateOne: { filter: { title: 'd' }, update: pull } }]),
+      ],
+    ];
+
+    test.each(updates)('%s throws and changes nothing', async (_name, run) => {
+      await expect(run()).rejects.toThrow('without undefined values');
+
+      expect(await readItems()).toEqual(items);
+    });
+
+    test('a defined condition still works', async () => {
+      await store.updateOne({ title: 'd' }, { $pull: { items: { id: 'x' } } });
+
+      expect(await readItems()).toEqual([items[1]]);
+    });
   });
 
   test('inserts still leave undefined fields out', async () => {

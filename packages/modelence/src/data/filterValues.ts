@@ -41,3 +41,24 @@ export function assertNoUndefinedValues(filter: object): void {
     throw new Error(`Expected a filter without undefined values, but '${path}' is undefined`);
   }
 }
+
+/**
+ * An undefined value is dropped from the conditions inside an update as well:
+ * `$pull: { items: { id: undefined } }` would be sent as `$pull: { items: {} }` and remove every
+ * object from the array. The other operators, such as `$set`, still leave undefined fields out.
+ *
+ * `options` are the options of the update, or the bulk write model that contains it.
+ */
+export function assertNoUndefinedUpdateConditions(update: unknown, options: unknown): void {
+  const { $pull, $pullAll } = (update ?? {}) as Record<string, unknown>;
+  const { arrayFilters } = (options ?? {}) as Record<string, unknown>;
+
+  for (const [name, conditions] of Object.entries({ $pull, $pullAll, arrayFilters })) {
+    const path = conditions === undefined ? null : findUndefinedPath(conditions, name);
+    if (path !== null) {
+      throw new Error(
+        `Expected update conditions without undefined values, but '${path}' is undefined`
+      );
+    }
+  }
+}
