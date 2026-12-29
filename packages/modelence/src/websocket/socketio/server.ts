@@ -133,7 +133,7 @@ export async function init({
       }
       const { category, id } = parseChannelName(channelName);
       const channel = channels.find((item) => item.category === category);
-      if (!channel || !id) {
+      if (!channel) {
         socket.emit('joinError', { channel: channelName, error: 'Access denied' });
         return;
       }

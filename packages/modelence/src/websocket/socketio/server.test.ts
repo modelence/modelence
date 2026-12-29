@@ -443,21 +443,28 @@ describe('websocket/socketio/server', () => {
       expect(socket.join).not.toHaveBeenCalled();
     });
 
-    test.each(['notifications', 'notifications:', 'public', 'public:'])(
-      'rejects a join without a channel id: %s',
+    test.each(['notifications', 'notifications:'])(
+      'passes an empty id to the guard when the channel name has none: %s',
       async (channelName) => {
-        const { socket, socketEvents } = await connect([
-          new ServerChannelClass('notifications', async () => true),
-          new ServerChannelClass('public'),
-        ]);
+        const { socket, socketEvents } = await connect();
 
         await socketEvents.joinChannel(channelName);
 
+        expect(ownChannelOnly).toHaveBeenCalledWith(
+          expect.objectContaining({ channel: { category: 'notifications', id: '' } })
+        );
         expect(socket.join).not.toHaveBeenCalled();
-        expect(socket.emit).toHaveBeenCalledWith('joinError', {
-          channel: channelName,
-          error: 'Access denied',
-        });
+      }
+    );
+
+    test.each(['public', 'public:'])(
+      'lets anyone join a public channel without an id: %s',
+      async (channelName) => {
+        const { socket, socketEvents } = await connect([new ServerChannelClass('public')]);
+
+        await socketEvents.joinChannel(channelName);
+
+        expect(socket.join).toHaveBeenCalledWith(channelName);
       }
     );
 

@@ -153,7 +153,7 @@ For channels tied to a shared resource, such as a room or a document, use
 `channel.id` to look up whether the user is a member.
 
 The `id` is everything after the first colon in the channel name, so it can contain
-colons. Joining with an empty `id` is refused, including on public channels.
+colons. It is an empty string when the client joins without one.
 
 ## Client-Side Setup
 
