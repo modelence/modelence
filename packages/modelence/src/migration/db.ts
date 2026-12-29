@@ -11,3 +11,15 @@ export const dbMigrations = new Store('_modelenceMigrations', {
   },
   indexes: [{ key: { version: 1 }, unique: true }, { key: { version: 1, status: 1 } }],
 });
+
+/**
+ * Holds a single document with the start time of the newest instance that updated
+ * the store indexes. The lock document can't hold it, as it's deleted on release.
+ */
+export const dbIndexUpdates = new Store('_modelenceIndexUpdates', {
+  schema: {
+    _id: schema.string(),
+    startedAt: schema.date(),
+  },
+  indexes: [],
+});

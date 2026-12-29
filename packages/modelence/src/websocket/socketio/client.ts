@@ -4,6 +4,7 @@ import { ClientChannel } from '../clientChannel';
 import { getAuthToken, getClientInfo } from '@/auth/client';
 import { getClientConfig } from '@/client/clientConfig';
 import { reviveResponseTypes } from '@/methods/serialize';
+import { time } from '@/time';
 
 let socketClient: Socket | null = null;
 
@@ -22,6 +23,12 @@ const pendingResubscribes = new Set<string>();
 // Socket.IO rooms belong to the server-side socket, and a reconnect gets a new one that is
 // in no rooms, so joined channels are tracked here and re-joined on every connect.
 const joinedChannels = new Set<string>();
+
+// The same delays Socket.IO uses to retry a lost connection.
+const REFUSED_RETRY_DELAY = time.seconds(1);
+const REFUSED_RETRY_MAX_DELAY = time.seconds(5);
+let refusedRetryTimer: ReturnType<typeof setTimeout> | undefined;
+let refusedRetries = 0;
 
 function getSocket(): Socket {
   if (!socketClient) {
@@ -50,6 +57,18 @@ function resubscribeAll() {
   }
 }
 
+/*
+  Socket.IO retries a lost connection by itself, but not one the server refused. The
+  server only refuses when the session lookup fails (an invalid token gets an anonymous
+  session), e.g. while the database is unavailable, so keep trying until it is back.
+*/
+function retryRefusedConnection(socket: Socket) {
+  const delay = Math.min(REFUSED_RETRY_DELAY * 2 ** refusedRetries++, REFUSED_RETRY_MAX_DELAY);
+  clearTimeout(refusedRetryTimer);
+  // Randomized, so that clients refused together do not all come back at once.
+  refusedRetryTimer = setTimeout(() => socket.connect(), delay * (0.5 + Math.random()));
+}
+
 function init(props: { channels?: ClientChannel<unknown>[] }) {
   const baseUrl = getClientConfig()?.baseUrl ?? '/';
   socketClient = io(baseUrl, {
@@ -63,6 +82,7 @@ function init(props: { channels?: ClientChannel<unknown>[] }) {
 
   // Join all channels and subscribe to all live queries on connect/reconnect
   socketClient.on('connect', () => {
+    refusedRetries = 0;
     for (const channelName of joinedChannels) {
       socketClient?.emit('joinChannel', channelName);
     }
@@ -72,6 +92,14 @@ function init(props: { channels?: ClientChannel<unknown>[] }) {
         `[Modelence] WebSocket reconnected, re-subscribing to ${activeLiveSubscriptions.size} live queries`
       );
       resubscribeAll();
+    }
+  });
+
+  const socket = socketClient;
+  socket.on('connect_error', () => {
+    // Still active when Socket.IO is going to retry by itself.
+    if (!socket.active) {
+      retryRefusedConnection(socket);
     }
   });
 
@@ -207,6 +235,7 @@ function reconnect() {
   if (!socketClient) {
     return;
   }
+  clearTimeout(refusedRetryTimer);
   socketClient.disconnect();
   socketClient.connect();
 }

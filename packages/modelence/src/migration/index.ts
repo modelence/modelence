@@ -1,7 +1,9 @@
 import { acquireLock, releaseLock } from '@/lock';
 import { Module } from '../app/module';
-import { dbMigrations } from './db';
+import { dbIndexUpdates, dbMigrations } from './db';
 import { logError, logInfo } from '../telemetry';
+
+export { claimIndexUpdate } from './indexUpdates';
 
 export type MigrationScript = {
   version: number;
@@ -158,5 +160,5 @@ export function startMigrations(migrations: MigrationScript[]) {
 }
 
 export default new Module('_system.migration', {
-  stores: [dbMigrations],
+  stores: [dbMigrations, dbIndexUpdates],
 });

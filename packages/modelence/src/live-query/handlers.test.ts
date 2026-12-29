@@ -238,12 +238,12 @@ describe('live-query/handlers', () => {
       throw setupDisconnectError;
     });
 
-    mockRunLiveMethod.mockImplementation(async () => {
-      handleLiveQueryDisconnect(socket);
-      return {
-        fetch: vi.fn().mockResolvedValue({ data: 'ok' }),
-        watch: vi.fn().mockReturnValue(cleanup),
-      };
+    mockRunLiveMethod.mockResolvedValue({
+      fetch: vi.fn().mockResolvedValue({ data: 'ok' }),
+      watch: vi.fn().mockImplementation(() => {
+        handleLiveQueryDisconnect(socket);
+        return cleanup;
+      }),
     });
 
     await handleSubscribeLiveQuery(socket, {
@@ -259,6 +259,100 @@ describe('live-query/handlers', () => {
         error: setupDisconnectError,
       }
     );
+  });
+
+  test('skips runLiveMethod and watch when unsubscribed during authenticate', async () => {
+    const socket = createMockSocket('socket-unsub-auth');
+    let resolveAuth!: (val: { session: null; user: null; roles: never[] }) => void;
+    mockAuthenticate.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveAuth = resolve;
+        })
+    );
+    const watch = vi.fn();
+    mockRunLiveMethod.mockResolvedValue({ fetch: vi.fn(), watch });
+
+    const subscribePromise = handleSubscribeLiveQuery(socket, {
+      subscriptionId: 'sub-auth-abort',
+      method: 'todos.list',
+    });
+    await vi.waitFor(() => expect(resolveAuth).toBeDefined());
+
+    handleUnsubscribeLiveQuery(socket, { subscriptionId: 'sub-auth-abort' });
+    resolveAuth({ session: null, user: null, roles: [] });
+    await subscribePromise;
+
+    expect(mockRunLiveMethod).not.toHaveBeenCalled();
+    expect(watch).not.toHaveBeenCalled();
+    expect(socket.emit).not.toHaveBeenCalled();
+  });
+
+  test('skips watch and fetch when disconnected during runLiveMethod', async () => {
+    const socket = createMockSocket('socket-disc-method');
+    let resolveMethod!: (val: unknown) => void;
+    mockRunLiveMethod.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveMethod = resolve;
+        })
+    );
+    const watch = vi.fn();
+    const fetch = vi.fn();
+
+    const subscribePromise = handleSubscribeLiveQuery(socket, {
+      subscriptionId: 'sub-method-abort',
+      method: 'todos.list',
+    });
+    await vi.waitFor(() => expect(resolveMethod).toBeDefined());
+
+    handleLiveQueryDisconnect(socket);
+    resolveMethod({ fetch, watch });
+    await subscribePromise;
+
+    expect(watch).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(socket.emit).not.toHaveBeenCalled();
+  });
+
+  test('marks subscription aborted in catch so synchronous publish before watch throw emits no stale data', async () => {
+    const socket = createMockSocket('socket-sync-publish-throw');
+    const fetch = vi.fn().mockResolvedValue([{ secret: 'stale' }]);
+    let resolveReauth!: (val: { session: null; user: null; roles: never[] }) => void;
+
+    mockAuthenticate
+      .mockResolvedValueOnce({ session: null, user: null, roles: [] })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveReauth = resolve;
+          })
+      );
+
+    mockRunLiveMethod.mockResolvedValue({
+      fetch,
+      watch: ({ publish }: { publish: () => void }) => {
+        publish();
+        throw new Error('watch setup failed');
+      },
+    });
+
+    await handleSubscribeLiveQuery(socket, {
+      subscriptionId: 'sub-sync-throw',
+      method: 'todos.list',
+    });
+
+    expect(socket.emit).toHaveBeenCalledTimes(1);
+    expect(socket.emit).toHaveBeenCalledWith('liveQueryError', {
+      subscriptionId: 'sub-sync-throw',
+      error: 'watch setup failed',
+    });
+
+    resolveReauth?.({ session: null, user: null, roles: [] });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(fetch).not.toHaveBeenCalled();
+    expect(socket.emit).not.toHaveBeenCalledWith('liveQueryData', expect.anything());
   });
 
   test('stops publishing after the subscriber loses access', async () => {

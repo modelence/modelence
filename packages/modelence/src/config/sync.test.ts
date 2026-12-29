@@ -8,10 +8,16 @@ const mockGetSchema = vi.fn(() => ({}));
 const mockGetLocalConfigs = vi.fn((_schema: unknown, _variant?: unknown) => []);
 const mockAcquireLock = vi.fn();
 
+const mockLogError = vi.fn();
+
 vi.doMock('../time', () => ({
   time: {
     seconds: mockSeconds,
   },
+}));
+
+vi.doMock('../telemetry', () => ({
+  logError: mockLogError,
 }));
 
 vi.doMock('../app/backendApi', () => ({
@@ -91,6 +97,22 @@ describe('config/sync', () => {
     expect(mockLoadConfigs).toHaveBeenNthCalledWith(1, remoteConfigs);
     expect(mockGetLocalConfigs).toHaveBeenCalledWith(expect.anything(), 'withRemoteServer');
     expect(mockLoadConfigs).toHaveBeenNthCalledWith(2, localOverrides);
+  });
+
+  test('resets isSyncing via finally if logError throws during a failed sync', async () => {
+    mockSyncStatus.mockRejectedValueOnce(new Error('status error'));
+    mockLogError.mockImplementationOnce(() => {
+      throw new Error('logger broken');
+    });
+
+    await startConfigSync();
+    await expect(intervalCallback?.()).rejects.toThrow('logger broken');
+
+    mockSyncStatus.mockResolvedValueOnce(undefined as never);
+    mockFetchConfigs.mockResolvedValueOnce({ configs: [] } as never);
+    await intervalCallback?.();
+
+    expect(mockFetchConfigs).toHaveBeenCalledTimes(1);
   });
 
   test('avoids concurrent sync executions using isSyncing guard', async () => {

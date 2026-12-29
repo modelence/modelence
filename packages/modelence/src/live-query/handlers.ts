@@ -91,6 +91,9 @@ export async function handleSubscribeLiveQuery(socket: Socket, payload: unknown,
     const { session, user, roles } = await authenticate(authToken ?? null, {
       persistNewSession: false,
     });
+    if (subscription.aborted) {
+      return;
+    }
 
     const context: Context = {
       session,
@@ -113,6 +116,9 @@ export async function handleSubscribeLiveQuery(socket: Socket, payload: unknown,
     };
 
     const liveData = await runLiveMethod(method, args, context);
+    if (subscription.aborted) {
+      return;
+    }
 
     const stopRevokedSubscription = () => {
       abortSubscription(subscription, '[LiveQuery] Error cleaning up revoked subscription', {
@@ -217,11 +223,14 @@ export async function handleSubscribeLiveQuery(socket: Socket, payload: unknown,
     // Process initial fetch
     processPendingPublish();
   } catch (error) {
+    const wasAborted = Boolean(subscription.aborted);
+    // Stop any fetch/publish started synchronously during watch() before throwing.
+    subscription.aborted = true;
     if (subs.get(subscriptionId) === subscription) {
       subs.delete(subscriptionId);
     }
     logError('[LiveQuery] Error in method', { method, subscriptionId, error });
-    if (!subscription.aborted) {
+    if (!wasAborted) {
       socket.emit('liveQueryError', {
         subscriptionId,
         error: error instanceof Error ? error.message : String(error),
