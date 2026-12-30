@@ -112,8 +112,9 @@ variables to the bucket's outputs in `env`. For example, a product that reads `A
 `AWS_S3_ACCESS_KEY` gets `"AWS_S3_BUCKET": { "type": "resource", "resource": "uploads", "output":
 "bucket" }`, and so on for each value it needs.
 
-The key can read, write, list and delete the bucket's files. It can't change the bucket's settings,
-its CORS rules or its policy, or delete the bucket.
+The key can read, write, list and delete the bucket's files, and read their
+[old versions](#recovering-a-file). It can't delete old versions, change the bucket's settings, its
+CORS rules or its policy, or delete the bucket.
 
 ## Public files
 
@@ -252,6 +253,10 @@ data transfer above 10 TB a month cost less per GB. Uploading data costs nothing
 and neither does transfer between a bucket and the app's own containers, which are in the same region.
 Files stored in a class other than S3 Standard are priced differently.
 
+Storage includes the [old versions](#recovering-a-file) of deleted and overwritten files, which are
+kept for 30 days. This adds up for large files that are overwritten often: a 1 GB file replaced every
+hour keeps about 720 GB of old versions, about $18 a month in US West (Oregon).
+
 Usage is usually reported a day behind. Each day is billed on the usage invoice two days after it
 ends, and counts toward the plan's included cloud usage like containers and databases. The
 organization's **Usage** page lists each bucket with what it stored, its requests and its data
@@ -260,10 +265,29 @@ transfer.
 There is no limit on file size or on a bucket's total size beyond S3's own: one upload can be up to
 5 GB, and a multipart upload up to 50 TB.
 
-## Backups
+## Recovering a file
 
-Files in a bucket aren't backed up, and earlier versions aren't kept: a deleted or overwritten file
-can't be recovered. Keep a copy elsewhere of files the app can't lose.
+When a file is deleted or overwritten, the bucket keeps its old version for 30 days and then deletes
+it permanently. Until then, you can copy it back with the bucket's key and any S3 tool that supports
+versions. With the AWS CLI, using the bucket's key and region:
+
+```bash
+# Find the version to bring back
+aws s3api list-object-versions --bucket "$S3_BUCKET" --prefix reports/2026-12.csv
+
+# Copy it over the current file, or back in place of the deleted one
+aws s3api copy-object --bucket "$S3_BUCKET" --key reports/2026-12.csv \
+  --copy-source "$S3_BUCKET/reports/2026-12.csv?versionId=<VersionId>"
+```
+
+The dashboard shows only current files. Old versions are never public, even in a folder listed in
+`publicPaths`.
+
+The key can't delete old versions, so a bug or a leaked key can't erase files for good. To have a
+deleted file erased sooner, contact [support@modelence.com](mailto:support@modelence.com).
+
+Old versions aren't a backup: they are in the same bucket and are deleted with it. Keep a copy
+elsewhere of files the app can't lose.
 
 ## Deleting a bucket
 
@@ -300,8 +324,8 @@ Undoing a rename works the same way: the old bucket can be restored, but the one
 deleted, and files uploaded to it since are not moved.
 
 To have a deleted bucket's files removed sooner, contact
-[support@modelence.com](mailto:support@modelence.com). A file you delete inside a bucket is gone right
-away and can't be restored.
+[support@modelence.com](mailto:support@modelence.com). To get back a single file you deleted inside a
+bucket, see [Recovering a file](#recovering-a-file).
 
 ## When a paid plan ends
 
