@@ -6,7 +6,7 @@ import { downloadTemplate } from 'giget';
 // Use GitHub's archive URL rather than giget's `github:` provider, which goes through
 // api.github.com and is limited to 60 unauthenticated requests per hour per IP
 const TEMPLATE_SOURCE =
-  'https://github.com/modelence/app-builder-empty-project/archive/refs/heads/main.tar.gz';
+  'https://github.com/modelence/modelence-starter/archive/refs/heads/main.tar.gz';
 
 export async function createApp(projectName: string) {
   console.log(`Creating new Modelence app: ${projectName}`);
