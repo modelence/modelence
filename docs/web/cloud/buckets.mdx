@@ -291,7 +291,8 @@ its files and its cost. Delete it in the dashboard under **Resources**.
 To get a bucket back within the 30 days, add it to the file again under the same name and deploy. The
 person who approves the deploy chooses on the build page:
 
-- **Restore the old bucket**, with its files, keys and public paths.
+- **Restore the old bucket**, with its files and keys. Only the folders the file now lists in
+  `publicPaths` are public.
 - **Start with a new, empty one**. The old bucket stays deleted, and its files are still permanently
   deleted on the original date.
 
@@ -308,4 +309,10 @@ Buckets need a paid plan. After you cancel it, they keep working for 7 days, so 
 elsewhere or subscribe again. After that nobody can reach their files: neither the app, nor anyone
 with a public or presigned URL. If the plan ends because it wasn't paid, this happens right away.
 
-Subscribing again restores access.
+A blocked bucket isn't billed, and subscribing again restores access to it.
+
+If you don't subscribe again, the bucket is deleted 90 days after access ended. We email the
+organization's owner at least 14 days before, with the date each bucket will be deleted. The files
+are then kept for 30 more days before they are permanently deleted. Within those days, subscribe
+again and [restore the bucket](#restoring-a-bucket) with a deploy, or contact
+[support@modelence.com](mailto:support@modelence.com).
