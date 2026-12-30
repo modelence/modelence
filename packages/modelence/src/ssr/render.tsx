@@ -3,6 +3,7 @@ import { renderToPipeableStream, type PipeableStream } from 'react-dom/server';
 import { Writable } from 'node:stream';
 import { QueryClient, dehydrate } from '@tanstack/react-query';
 import { serializeQueryState } from './queryState';
+import { LIVE_QUERY_SSR_DIGEST } from '../live-query/constants';
 import { AppProvider } from '../client/AppProvider';
 import { ModelenceQueryProvider } from '../client/queryProvider';
 import { SsrShellMarker, SSR_SHELL_MARKER_ID } from '../client/ssrShellMarker';
@@ -86,8 +87,8 @@ export type SsrStreamOptions = SsrRenderOptions & {
 };
 
 /**
- * Some boundaries never resolve on the server (live queries stay pending by
- * design), and link preview bots give up quickly.
+ * Some boundaries never resolve on the server, and link preview bots give up
+ * quickly.
  * @internal Exported for testing.
  */
 export const WAIT_FOR_ALL_TIMEOUT_MS = 3000;
@@ -180,6 +181,9 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
             reject(error);
           },
           onError(error) {
+            if ((error as { digest?: unknown } | null)?.digest === LIVE_QUERY_SSR_DIGEST) {
+              return LIVE_QUERY_SSR_DIGEST;
+            }
             onError?.(error);
           },
         });

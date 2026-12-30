@@ -68,26 +68,18 @@ describe('modelenceLiveQuery', () => {
     expect(mockReconnectWebsockets).toHaveBeenCalledTimes(1);
   });
 
-  test('queryFn returns a never-resolving promise on the server (no window)', async () => {
-    // Simulate server context.
+  test('queryFn rejects with the SSR digest on the server (no window)', async () => {
     // @ts-expect-error — deleting for test
     delete globalThis.window;
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const options = modelenceLiveQuery('todos.subscribe');
-    const promise = options.queryFn();
 
-    // Race the queryFn against a short timer. If it neither resolves nor
-    // rejects within the timer, it's correctly pending. The point is that
-    // on the server it must NOT reject (no console.error spam, no error
-    // captured into the dehydrated state).
-    const settled = await Promise.race([
-      promise.then(() => 'resolved').catch(() => 'rejected'),
-      new Promise<string>((r) => setTimeout(() => r('pending'), 50)),
-    ]);
-
-    expect(settled).toBe('pending');
+    await expect(options.queryFn()).rejects.toMatchObject({ digest: 'MODELENCE_LIVE_QUERY_SSR' });
+    expect(consoleErrorSpy).not.toHaveBeenCalled();
     expect(mockStartWebsockets).not.toHaveBeenCalled();
     expect(mockSubscribeLiveQuery).not.toHaveBeenCalled();
+    consoleErrorSpy.mockRestore();
   });
 
   test('queryFn rejects on the client when no QueryClient is connected', async () => {

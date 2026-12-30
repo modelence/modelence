@@ -11,6 +11,7 @@ import {
 import { ModelenceQueryProvider } from './queryProvider';
 import { hasConnectedQueryClient } from './query';
 import { SsrShellMarker } from './ssrShellMarker';
+import { LIVE_QUERY_SSR_DIGEST } from '../live-query/constants';
 
 const SSR_STATE_SCRIPT_ID = '__MODELENCE_STATE__';
 
@@ -42,6 +43,17 @@ function readSsrState(): SsrState | null {
     console.error('Modelence: failed to parse SSR state', e);
     return null;
   }
+}
+
+function reportRecoverableError(error: unknown, errorInfo?: object) {
+  // React 18 puts the digest on errorInfo; 19 warns if that is read.
+  const digest =
+    (error as { digest?: unknown } | null)?.digest ??
+    Object.getOwnPropertyDescriptor(errorInfo ?? {}, 'digest')?.value;
+  if (digest === LIVE_QUERY_SSR_DIGEST) {
+    return;
+  }
+  (typeof reportError === 'function' ? reportError : console.error)(error);
 }
 
 export type SsrRouter = (props: {
@@ -147,7 +159,7 @@ export function renderApp(options: RenderAppOptions) {
   );
 
   if (isHydrating) {
-    ReactDOM.hydrateRoot(container, tree);
+    ReactDOM.hydrateRoot(container, tree, { onRecoverableError: reportRecoverableError });
   } else {
     ReactDOM.createRoot(container).render(tree);
   }
