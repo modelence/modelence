@@ -40,6 +40,7 @@ import { serializeModelSchema } from './schemaSerializer';
 import { applyDefaultsToModelSchema } from './schemaDefaults';
 import { isUniqueIndexViolation, formatUniqueIndexViolationReport } from './indexErrors';
 import { isObjectId, toObjectId } from './objectId';
+import { assertNoUndefinedValues } from './filterValues';
 import { ValidationError } from '../error';
 
 /**
@@ -516,6 +517,9 @@ type PreserveMethodsForExtendedSchema<
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyStore = Store<any, any>;
 
+/** What every bulk write operation except `insertOne` has. */
+type FilterModel<T> = { filter: TypedFilter<T> };
+
 /**
  * The Store class provides a type-safe interface for MongoDB collections with built-in schema validation and helper methods.
  *
@@ -937,6 +941,7 @@ export class Store<
     if (!isDocumentRecord(selector)) {
       throw new ValidationError('Expected a selector to be an id or a filter');
     }
+    assertNoUndefinedValues(selector);
 
     return selector as Filter<this['_type']>;
   }
@@ -950,8 +955,20 @@ export class Store<
     if (!isDocumentRecord(selector) || isObjectId(selector)) {
       throw new ValidationError('Expected a selector to be a filter');
     }
+    assertNoUndefinedValues(selector);
 
     return selector as Filter<this['_type']>;
+  }
+
+  private assertBulkFilters(operations: AnyBulkWriteOperation<this['_type']>[]) {
+    for (const operation of operations) {
+      if ('insertOne' in operation) {
+        continue;
+      }
+      // Every other operation is a single key with a model that has a filter.
+      const [model] = Object.values(operation) as FilterModel<this['_type']>[];
+      this.getFilter(model?.filter);
+    }
   }
 
   /** @internal */
@@ -979,6 +996,7 @@ export class Store<
    * @param options - Find options
    * @returns The document, or null if not found
    * @throws `ValidationError` if `query` is not a filter object
+   * @throws Error if `query` contains an undefined value
    *
    * @example
    * ```ts
@@ -1065,6 +1083,7 @@ export class Store<
    * @param query - The query to filter documents
    * @returns The number of documents that match the query
    * @throws `ValidationError` if `query` is not a filter object
+   * @throws Error if `query` contains an undefined value
    */
   async countDocuments(query: TypedFilter<this['_type']>): Promise<number> {
     return await this.requireCollection().countDocuments(this.getFilter(query));
@@ -1081,6 +1100,7 @@ export class Store<
    * @param options.skip - Number of matching documents to skip
    * @returns The documents
    * @throws `ValidationError` if `query` is not a filter object
+   * @throws Error if `query` contains an undefined value
    *
    * @example
    * ```ts
@@ -1223,6 +1243,8 @@ export class Store<
    * @param selector - The selector to find the documents to update
    * @param update - The MongoDB modifier to apply to the documents
    * @returns The result of the update operation
+   * @throws `ValidationError` if `selector` is not a filter object
+   * @throws Error if `selector` contains an undefined value
    */
   async updateMany(
     selector: TypedFilter<this['_type']>,
@@ -1238,6 +1260,8 @@ export class Store<
    * @param selector - The selector to find the documents to update
    * @param update - The MongoDB modifier to apply to the documents
    * @returns The result of the update operation
+   * @throws `ValidationError` if `selector` is not a filter object
+   * @throws Error if `selector` contains an undefined value
    */
   async upsertMany(
     selector: TypedFilter<this['_type']>,
@@ -1287,6 +1311,8 @@ export class Store<
    *
    * @param selector - The selector to find the documents to delete
    * @returns The result of the delete operation
+   * @throws `ValidationError` if `selector` is not a filter object
+   * @throws Error if `selector` contains an undefined value
    */
   async deleteMany(
     selector: TypedFilter<this['_type']>,
@@ -1435,7 +1461,7 @@ export class Store<
     filter?: TypedFilter<this['_type']>,
     options?: DistinctOptions
   ): Promise<Array<Flatten<this['_rawDoc'][K]>>> {
-    const f = (filter ?? {}) as Filter<this['_type']>;
+    const f = this.getFilter(filter ?? {});
     return options !== undefined
       ? await this.requireCollection().distinct(key, f, options)
       : await this.requireCollection().distinct(key, f);
@@ -1468,9 +1494,12 @@ export class Store<
    *
    * @param operations - The operations to perform
    * @returns The result of the bulk write operation
+   * @throws `ValidationError` if a filter is missing
+   * @throws Error if a filter contains an undefined value
    */
-  bulkWrite(operations: AnyBulkWriteOperation<this['_type']>[]): Promise<BulkWriteResult> {
-    return this.requireCollection().bulkWrite(operations);
+  async bulkWrite(operations: AnyBulkWriteOperation<this['_type']>[]): Promise<BulkWriteResult> {
+    this.assertBulkFilters(operations);
+    return await this.requireCollection().bulkWrite(operations);
   }
 
   /**
