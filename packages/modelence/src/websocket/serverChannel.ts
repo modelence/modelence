@@ -6,6 +6,8 @@ type canAccessChannel = (props: {
   user: UserInfo | null;
   session: Session | null;
   roles: string[];
+  /** The channel being accessed. `id` comes from the client on join, so check it for per-user channels. */
+  channel: { category: string; id: string };
 }) => Promise<boolean>;
 
 export class ServerChannel<T = unknown> {
