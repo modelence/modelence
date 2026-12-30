@@ -20,6 +20,8 @@ import {
 
 const SSR_STATE_SCRIPT_ID = '__MODELENCE_STATE__';
 const SETUP_POLL_INTERVAL = 3000;
+const INIT_RETRY_BASE_DELAY = 1000;
+const INIT_RETRY_MAX_DELAY = 30000;
 
 interface AppProviderProps {
   children: ReactNode;
@@ -31,8 +33,6 @@ interface AppProviderProps {
   */
   setupElement?: ReactNode;
 }
-
-let isInitialized = false;
 
 // Presence of the state script signals server-rendered markup in the DOM,
 // even if `hydrateSession` failed to parse it. Hiding under a loading shell
@@ -51,31 +51,50 @@ export function AppProvider({ children, loadingElement, setupElement }: AppProvi
   );
 
   useEffect(() => {
-    async function initConfig() {
-      if (isInitialized) {
-        return;
-      }
+    let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-      isInitialized = true;
-
-      if (isSessionInitialized()) {
-        // SSR couldn't authenticate via cookie; reconcile via body token now.
-        if (_isReconciliationPending()) {
-          await reconcileSession();
+    async function initConfig(attempt = 0) {
+      try {
+        if (isSessionInitialized()) {
+          // SSR couldn't authenticate via cookie; reconcile via body token now.
+          if (_isReconciliationPending()) {
+            await reconcileSession();
+          }
+          // The initial useState read already saw the hydrated value, but only
+          // because hydrateSession() runs before the first render — re-read
+          // here so the setup screen doesn't depend on that ordering.
+          if (!cancelled) {
+            setNeedsSetup(_isSetupRequired());
+            setIsLoading(false);
+          }
+          return;
         }
-        // The initial useState read already saw the hydrated value, but only
-        // because hydrateSession() runs before the first render — re-read
-        // here so the setup screen doesn't depend on that ordering.
-        setNeedsSetup(_isSetupRequired());
-        return;
-      }
 
-      await initSession();
-      setNeedsSetup(_isSetupRequired());
-      setIsLoading(false);
+        await initSession();
+        if (!cancelled) {
+          setNeedsSetup(_isSetupRequired());
+          setIsLoading(false);
+        }
+      } catch (error) {
+        console.error('Modelence: session initialization failed', error);
+        if (!cancelled) {
+          const delay = Math.min(INIT_RETRY_BASE_DELAY * 2 ** attempt, INIT_RETRY_MAX_DELAY);
+          retryTimer = setTimeout(() => {
+            void initConfig(attempt + 1);
+          }, delay);
+        }
+      }
     }
 
     void initConfig();
+
+    return () => {
+      cancelled = true;
+      if (retryTimer !== undefined) {
+        clearTimeout(retryTimer);
+      }
+    };
   }, []);
 
   // While the setup screen is up, watch for the project getting connected
