@@ -16,7 +16,7 @@ import {
 } from '@/auth/oauthAccountUpdate';
 import { getAuthConfig } from '@/app/authConfig';
 import { getCallContext } from '@/app/server';
-import { ModelenceError } from '@/error';
+import { InactiveUserError, ModelenceError } from '@/error';
 import { getConfig } from '@/config/server';
 import { getLocalSiteUrl } from '@/config/local';
 import { time } from '@/time';
@@ -290,11 +290,19 @@ export async function authenticateUser(
     return null;
   }
 
-  const session = await startUserSession(previousAuthToken, userId);
+  try {
+    const session = await startUserSession(previousAuthToken, userId);
 
-  setAuthTokenCookie(res, session.authToken);
-  res.redirect('/');
-  return session;
+    setAuthTokenCookie(res, session.authToken);
+    res.redirect('/');
+    return session;
+  } catch (error) {
+    if (error instanceof InactiveUserError) {
+      sendOAuthError(res, 400, 'User account is not active.', outcome, 'account_inactive');
+      return null;
+    }
+    throw error;
+  }
 }
 
 /** The provider's profile fields, which a login backfills into an account that lacks them. */
@@ -410,15 +418,18 @@ async function handleExistingProviderLogin(
         ? existingUser
         : await backfillOAuthProfile(existingUser, profile);
 
-    const activeSession =
-      (await authenticateUser(
-        res,
-        existingUser._id,
-        userData.providerName,
-        outcome,
-        { pendingLogin: profile },
-        session?.authToken ?? null
-      )) ?? session;
+    const authenticatedSession = await authenticateUser(
+      res,
+      existingUser._id,
+      userData.providerName,
+      outcome,
+      { pendingLogin: profile },
+      session?.authToken ?? null
+    );
+    if (outcome.platform !== 'mobile' && !authenticatedSession) {
+      return;
+    }
+    const activeSession = authenticatedSession ?? session;
 
     if (shouldFireLoginHooks(outcome)) {
       fireAuthHook('onAfterLogin', () =>
@@ -531,15 +542,18 @@ async function handleExistingEmailLogin(
         return;
       }
 
-      const activeSession =
-        (await authenticateUser(
-          res,
-          existingUserByEmail._id,
-          userData.providerName,
-          outcome,
-          {},
-          session?.authToken ?? null
-        )) ?? session;
+      const authenticatedSession = await authenticateUser(
+        res,
+        existingUserByEmail._id,
+        userData.providerName,
+        outcome,
+        {},
+        session?.authToken ?? null
+      );
+      if (!authenticatedSession) {
+        return;
+      }
+      const activeSession = authenticatedSession;
 
       if (shouldFireLoginHooks(outcome)) {
         fireAuthHook('onAfterLogin', () =>
@@ -696,15 +710,18 @@ async function handleNewUserSignup(
 
     const newUser = await usersCollection.insertOne(userDoc);
 
-    const activeSession =
-      (await authenticateUser(
-        res,
-        newUser.insertedId,
-        userData.providerName,
-        outcome,
-        { isSignup: true },
-        session?.authToken ?? null
-      )) ?? session;
+    const authenticatedSession = await authenticateUser(
+      res,
+      newUser.insertedId,
+      userData.providerName,
+      outcome,
+      { isSignup: true },
+      session?.authToken ?? null
+    );
+    if (outcome.platform !== 'mobile' && !authenticatedSession) {
+      return;
+    }
+    const activeSession = authenticatedSession ?? session;
 
     const userDocument = await usersCollection.findOne(
       { _id: newUser.insertedId },

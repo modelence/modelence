@@ -22,7 +22,7 @@ import {
 import { validateEmail } from './validators';
 import { getAuthConfig } from '@/app/authConfig';
 import { getConfig } from '@/config/server';
-import { AuthError, ValidationError } from '../error';
+import { AuthError, InactiveUserError, ValidationError } from '../error';
 
 /**
  * Whether unverified emails should be blocked from logging in.
@@ -140,7 +140,15 @@ export async function handleLoginWithPassword(
       connectionInfo,
     });
 
-    const userSession = await startUserSession(session.authToken, userDoc._id);
+    let userSession;
+    try {
+      userSession = await startUserSession(session.authToken, userDoc._id);
+    } catch (error) {
+      if (error instanceof InactiveUserError) {
+        throw incorrectCredentialsError();
+      }
+      throw error;
+    }
 
     if (res) {
       setAuthTokenCookie(res, userSession.authToken);

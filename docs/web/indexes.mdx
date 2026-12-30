@@ -102,9 +102,11 @@ Startup ordering:
 2. Migrations are then started.
 3. `background` indexes may continue running in parallel with migrations.
 
-In multi-instance deployments, index creation is coordinated through a
-distributed `indexes` lock so only one instance performs reconciliation at a
-time.
+In multi-instance deployments, index reconciliation runs under the same
+distributed `migrations` lock as migrations, so only one instance performs it at
+a time. An instance that cannot get the lock at startup keeps retrying in the
+background and leaves store indexes unchanged if a newer instance has already
+updated them. See [How migrations run](/core-concepts/migrations#how-migrations-run).
 
 If index creation fails for a store, startup continues and a warning is logged.
 

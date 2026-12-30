@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import { ObjectId } from 'mongodb';
+import { InactiveUserError } from '../error';
 
 const mockConsumeRateLimit = vi.fn();
 const mockReserveRateLimit = vi.fn();
@@ -243,6 +244,27 @@ describe('auth/login', () => {
       });
       expect(onBeforeLogin.mock.invocationCallOrder[0]).toBeLessThan(
         mockStartUserSession.mock.invocationCallOrder[0]
+      );
+    });
+
+    test('rejects login with incorrect credentials when startUserSession throws InactiveUserError', async () => {
+      mockFindOne.mockResolvedValueOnce(userDoc as never);
+      mockStartUserSession.mockRejectedValueOnce(new InactiveUserError());
+
+      await expect(
+        handleLoginWithPassword(
+          { email: 'user@example.com', password: 'Secret123' },
+          baseContext as never
+        )
+      ).rejects.toThrow('Incorrect email/password combination');
+
+      expect(mockSetAuthTokenCookie).not.toHaveBeenCalled();
+      expect(authConfig.onAfterLogin).not.toHaveBeenCalled();
+      expect(authConfig.onLoginError).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: 'email',
+          error: expect.objectContaining({ message: 'Incorrect email/password combination' }),
+        })
       );
     });
 
