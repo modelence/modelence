@@ -1,0 +1,342 @@
+---
+title: 'S3 buckets'
+description: 'Amazon S3 buckets for uploads and other files, with any S3 client'
+icon: 'box-archive'
+---
+
+An app on Modelence Cloud keeps files in Amazon S3 buckets. Each bucket is a real S3 bucket in the
+environment's [region](/cloud/regions), with an access key of its own, so the official AWS SDKs and
+any S3-compatible tool or open-source product work with it as they are.
+
+Containers have no persistent disk: each deploy replaces them, and files written to disk are lost.
+Keep uploads and other files the app needs in a bucket.
+
+<Note>
+  Buckets are available on paid plans and billed for what they store and transfer; see
+  [Pricing](#pricing).
+</Note>
+
+## Add a bucket
+
+A bucket is a resource in [`modelence.config.json`](/deploy/config), and `env` passes its details to
+the app. Pick any variable names: the ones below are an example.
+
+```json modelence.config.json
+{
+  "resources": {
+    "api": {
+      "type": "service",
+      "build": { "commands": ["npm ci"] },
+      "start": { "commands": ["node server.js"] }
+    },
+    "uploads": { "type": "s3" }
+  },
+  "env": {
+    "S3_BUCKET": { "type": "resource", "resource": "uploads", "output": "bucket" },
+    "S3_REGION": { "type": "resource", "resource": "uploads", "output": "region" },
+    "S3_ENDPOINT": { "type": "resource", "resource": "uploads", "output": "endpoint" },
+    "S3_ACCESS_KEY_ID": { "type": "resource", "resource": "uploads", "output": "accessKeyId" },
+    "S3_SECRET_ACCESS_KEY": { "type": "resource", "resource": "uploads", "output": "secretAccessKey" }
+  }
+}
+```
+
+The next deploy creates the bucket. A bucket is billed, so the deploy first waits until a person
+approves it on its build page: the CLI prints the link. The new version starts once the bucket is
+ready, usually within a minute. Each environment gets its own bucket from the same file, so staging and production never
+share files.
+
+| Output | Value |
+| --- | --- |
+| `bucket` | The bucket's name, such as `modelence-prod-6750f1c2a7d34e0012ab34cd`. |
+| `region` | The bucket's AWS region, such as `us-west-2`: the environment's region. |
+| `endpoint` | The S3 endpoint of that region, such as `https://s3.us-west-2.amazonaws.com`. Always pass it to the S3 client, including the AWS SDKs. |
+| `accessKeyId` | The bucket's access key. |
+| `secretAccessKey` | The secret of that key. |
+| `publicUrl` | The address public files are read at, such as `https://<bucket>.s3.us-west-2.amazonaws.com`. Only for a bucket with [`publicPaths`](#public-files). |
+
+An app can declare several buckets, each with its own name, outputs and key. They count toward the
+{{maxResources}} managed resources an environment can have. Names starting with `MODELENCE_` are
+reserved, so variable names like `MODELENCE_S3_BUCKET` can't be used.
+
+## Use it from the app
+
+Pass the outputs to an S3 client. With the AWS SDK for JavaScript:
+
+```ts
+import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+
+const s3 = new S3Client({
+  region: process.env.S3_REGION,
+  endpoint: process.env.S3_ENDPOINT,
+  credentials: {
+    accessKeyId: process.env.S3_ACCESS_KEY_ID!,
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY!,
+  },
+});
+
+await s3.send(
+  new PutObjectCommand({
+    Bucket: process.env.S3_BUCKET,
+    Key: 'reports/2026-12.csv',
+    Body: csv,
+    ContentType: 'text/csv',
+  }),
+);
+```
+
+With Python and boto3:
+
+```python
+import os
+import boto3
+
+s3 = boto3.client(
+    "s3",
+    region_name=os.environ["S3_REGION"],
+    endpoint_url=os.environ["S3_ENDPOINT"],
+    aws_access_key_id=os.environ["S3_ACCESS_KEY_ID"],
+    aws_secret_access_key=os.environ["S3_SECRET_ACCESS_KEY"],
+)
+s3.upload_file("report.csv", os.environ["S3_BUCKET"], "reports/2026-12.csv")
+```
+
+Always set the endpoint, even though the AWS SDKs can work it out from the region: if a bucket's
+endpoint ever changes, the app then only needs a restart to use the new one.
+
+Pass the credentials to the client explicitly, as above. If the app also uses AWS with keys of its
+own, those stay in effect for everything else.
+
+An open-source product that stores files in S3 takes the same values under its own names: tie its
+variables to the bucket's outputs in `env`. For example, a product that reads `AWS_S3_BUCKET` and
+`AWS_S3_ACCESS_KEY` gets `"AWS_S3_BUCKET": { "type": "resource", "resource": "uploads", "output":
+"bucket" }`, and so on for each value it needs.
+
+The key can read, write, list and delete the bucket's files, and read their
+[old versions](#recovering-a-file). It can't delete old versions, change the bucket's settings, its
+CORS rules or its policy, or delete the bucket.
+
+## Public files
+
+A bucket is private: every file needs the key or a presigned URL. To let anyone read some of them,
+such as images the app links to, list their folders in `publicPaths`:
+
+```json modelence.config.json
+{
+  "resources": {
+    "uploads": { "type": "s3", "publicPaths": ["images", "users/avatars"] }
+  },
+  "env": {
+    "S3_PUBLIC_URL": { "type": "resource", "resource": "uploads", "output": "publicUrl" }
+  }
+}
+```
+
+A public file is at `<publicUrl>/<key>`: one stored as `images/logo.png` is at
+`<publicUrl>/images/logo.png`. Each path is a folder and covers everything in it, so `images` doesn't
+include `images-private/`. A bucket can have up to 10 paths, with letters, digits, `.`, `_` and `-`
+in their names, and no wildcards.
+
+Public paths change when a deploy rolls out. Removing a path from the file makes its files private
+again with the next deploy.
+
+To let someone download a private file, give them a presigned URL, which works for a limited time:
+
+```ts
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+
+const url = await getSignedUrl(
+  s3,
+  new GetObjectCommand({ Bucket: process.env.S3_BUCKET, Key: 'invoices/1042.pdf' }),
+  { expiresIn: 300 },
+);
+```
+
+## Uploads from the browser
+
+A browser can upload straight to the bucket, so large files don't pass through the app. The app
+signs an upload form with a maximum size, and the browser posts the file with it:
+
+```ts
+import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
+
+// On the server: lets the browser upload one file of up to 10 MB in the next 5 minutes.
+const { url, fields } = await createPresignedPost(s3, {
+  Bucket: process.env.S3_BUCKET!,
+  Key: `uploads/${fileId}`,
+  Fields: { 'Content-Type': type },
+  Conditions: [['content-length-range', 0, 10 * 1024 * 1024]],
+  Expires: 300,
+});
+
+// In the browser, with the `url` and `fields` from the server:
+const form = new FormData();
+for (const [name, value] of Object.entries(fields)) {
+  form.append(name, value);
+}
+form.append('file', file); // must be the last field
+const response = await fetch(url, { method: 'POST', body: form });
+if (!response.ok) {
+  throw new Error(`Upload failed: ${response.status}`);
+}
+```
+
+The bucket accepts requests from any origin (CORS), so this works from the app's own domain and from
+local development.
+
+S3 refuses a file over the maximum size. A presigned `PUT` URL has no such limit: anyone who has the
+URL can upload a file of any size S3 accepts, and you pay for storing it. Check the type on the
+server before signing: S3 only compares the `Content-Type` field, not what is in the file.
+
+## Manage buckets
+
+The [CLI](/cloud/cli#s3-buckets) works on an environment's buckets, by their names in
+`modelence.config.json`. Add `--json` to any of these for JSON output:
+
+```bash
+# Status and cost of every bucket
+npx modelence@latest buckets --env production
+
+# One bucket: public folders, cost, and when its keys were last used
+npx modelence@latest buckets show uploads --env production
+```
+
+The dashboard shows the same, and the files:
+
+- **Resources** on the environment's overview lists each bucket with its estimated monthly cost and
+  what it has cost this month so far. The estimate is the last 7 fully reported days at a monthly
+  rate, so a new bucket gets one a few days after it is created.
+- **Files** shows a bucket's files: pick the bucket at the top of the page to browse, upload, rename,
+  download or delete them. A file is shown as public when it is in one of the bucket's public paths.
+  An upload never replaces a file the bucket already has: rename or delete that file first.
+- **Environment variables** lists the variables `env` ties to the bucket, and reveals their values,
+  for example to copy them into a local `.env`.
+
+## Replacing the key
+
+To replace a bucket's access key, for example after it leaked:
+
+```bash
+npx modelence@latest buckets replace-key uploads --env production
+```
+
+This creates a new key and restarts the environment, so the app gets it. The old key keeps working
+until you delete it, so nothing breaks during the restart. If the restart can't run (the environment
+is stopped, or a deploy is in progress), the app gets the new key with the next deploy or restart.
+
+`buckets show` says when the old key was last used; a use can take a few hours to show. Once nothing
+uses the old key, delete it:
+
+```bash
+npx modelence@latest buckets delete-old-key uploads --env production
+```
+
+If the old key leaked, delete it as soon as the restart finishes. Anything still using it loses access
+to the bucket. The key can only be replaced again once the old one is deleted.
+
+The bucket's details under **Resources** in the dashboard have the same actions.
+
+## Pricing
+
+A bucket is billed for its storage, its requests, and the data it sends out. Prices depend on the
+region:
+
+| | US West (Oregon) | Canada (Central) | Europe (Frankfurt) |
+| --- | --- | --- | --- |
+| Storage, per GB a month | $0.0253 | $0.0275 | $0.02695 |
+| Uploads, copies and listings, per 1,000 requests | $0.0055 | $0.00605 | $0.00594 |
+| Downloads and other reads, per 10,000 requests | $0.0044 | $0.00484 | $0.00473 |
+| Data sent to the internet, per GB | $0.099 | $0.099 | $0.099 |
+
+Data sent to another region starts at $0.022 per GB, depending on the region. Storage above 50 TB and
+data transfer above 10 TB a month cost less per GB. Uploading data costs nothing beyond the request,
+and neither does transfer between a bucket and the app's own containers, which are in the same region.
+Files stored in a class other than S3 Standard are priced differently.
+
+Storage includes the [old versions](#recovering-a-file) of deleted and overwritten files, which are
+kept for 30 days. This adds up for large files that are overwritten often: a 1 GB file replaced every
+hour keeps about 720 GB of old versions, about $18 a month in US West (Oregon).
+
+Usage is usually reported a day behind. Each day is billed on the usage invoice two days after it
+ends, and counts toward the plan's included cloud usage like containers and databases. The
+organization's **Usage** page lists each bucket with what it stored, its requests and its data
+transfer.
+
+There is no limit on file size or on a bucket's total size beyond S3's own: one upload can be up to
+5 GB, and a multipart upload up to 50 TB.
+
+## Recovering a file
+
+When a file is deleted or overwritten, the bucket keeps its old version for 30 days and then deletes
+it permanently. Until then, you can copy it back with the bucket's key and any S3 tool that supports
+versions. With the AWS CLI, using the bucket's key and region:
+
+```bash
+# Find the version to bring back
+aws s3api list-object-versions --bucket "$S3_BUCKET" --prefix reports/2026-12.csv
+
+# Copy it over the current file, or back in place of the deleted one
+aws s3api copy-object --bucket "$S3_BUCKET" --key reports/2026-12.csv \
+  --copy-source "$S3_BUCKET/reports/2026-12.csv?versionId=<VersionId>"
+```
+
+The dashboard shows only current files. Old versions are never public, even in a folder listed in
+`publicPaths`.
+
+The key can't delete old versions, so a bug or a leaked key can't erase files for good. To have a
+deleted file erased sooner, contact [support@modelence.com](mailto:support@modelence.com).
+
+Old versions aren't a backup: they are in the same bucket and are deleted with it. Keep a copy
+elsewhere of files the app can't lose.
+
+## Deleting a bucket
+
+`modelence.config.json` decides which buckets an environment has. To delete one, remove it from the
+file, along with the variables `env` ties to it, and deploy. The deploy waits until a person approves
+the deletion on its build page, so a coding agent can't delete files on its own. The CLI prints the
+link, and lists what will be deleted and created.
+
+The bucket is deleted only once the new version is live: a deploy that fails, or that nobody
+approves, changes nothing. From then on nobody can reach the bucket or its files, and it isn't billed
+after that day. The files are kept for 30 days and then permanently deleted. Deleting the app does the
+same with its buckets, but a deleted app can't be deployed to restore them: contact
+[support@modelence.com](mailto:support@modelence.com) within the 30 days to get its files back.
+
+<Warning>
+  Renaming a bucket in the file deletes the old one and creates a new, empty one. Its files are not
+  moved: copy the ones you need before you deploy.
+</Warning>
+
+A deploy from GitHub can't ask for approval, so it keeps a bucket the file no longer declares, with
+its files and its cost. Delete it in the dashboard under **Resources**.
+
+### Restoring a bucket
+
+To get a bucket back within the 30 days, add it to the file again under the same name and deploy. The
+person who approves the deploy chooses on the build page:
+
+- **Restore the old bucket**, with its files and keys. Only the folders the file now lists in
+  `publicPaths` are public.
+- **Start with a new, empty one**. The old bucket stays deleted, and its files are still permanently
+  deleted on the original date.
+
+Undoing a rename works the same way: the old bucket can be restored, but the one that replaced it is
+deleted, and files uploaded to it since are not moved.
+
+To have a deleted bucket's files removed sooner, contact
+[support@modelence.com](mailto:support@modelence.com). To get back a single file you deleted inside a
+bucket, see [Recovering a file](#recovering-a-file).
+
+## When a paid plan ends
+
+Buckets need a paid plan. After you cancel it, they keep working for 7 days, so you can copy the files
+elsewhere or subscribe again. After that nobody can reach their files: neither the app, nor anyone
+with a public or presigned URL. If the plan ends because it wasn't paid, this happens right away.
+
+A blocked bucket isn't billed, and subscribing again restores access to it.
+
+If you don't subscribe again, the bucket is deleted 90 days after access ended. We email the
+organization's owner at least 14 days before, with the date each bucket will be deleted. The files
+are then kept for 30 more days before they are permanently deleted. Within those days, subscribe
+again and [restore the bucket](#restoring-a-bucket) with a deploy, or contact
+[support@modelence.com](mailto:support@modelence.com).
