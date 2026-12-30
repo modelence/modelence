@@ -39,6 +39,13 @@ import { prepareUpload, runDeploy, type UploadKind } from './deployUpload';
 import { readSourceRevision } from './revision';
 import { followDeploy } from './deployStatus';
 import {
+  describeDeployError,
+  withStdoutOnStderr,
+  type DeployOutcome,
+  type DeployReport,
+} from './deployReport';
+import { printJson } from './output';
+import {
   describeMissingAccess,
   requireAccess,
   signIn,
@@ -110,9 +117,27 @@ export interface DeployOptions {
   confirm?: boolean;
   // Accepted for released CLIs; confirms nothing.
   yes?: boolean;
+  // Print the result as JSON on stdout, and everything else on stderr.
+  json?: boolean;
 }
 
-export async function deploy(options: DeployOptions) {
+export async function deploy(options: DeployOptions): Promise<void> {
+  if (!options.json) {
+    await runDeployCommand(options);
+    return;
+  }
+  let report: DeployReport;
+  try {
+    report = await withStdoutOnStderr(() => runDeployCommand(options));
+  } catch (error) {
+    // Thrown on for the message on stderr and the exit code.
+    printJson(describeDeployError(error));
+    throw error;
+  }
+  printJson(report);
+}
+
+async function runDeployCommand(options: DeployOptions): Promise<DeployReport> {
   const sizes = parseSizes(options.size);
   const cwd = process.cwd();
   const host = await resolveHost(options.host, cwd);
@@ -201,20 +226,28 @@ export async function deploy(options: DeployOptions) {
         revision,
       })
     );
+    // What Studio starts a build as, until a poll says more.
+    const notWatched: DeployOutcome = {
+      status: started.approval ? 'approval-pending' : 'build-pending',
+      siteUrl: null,
+      errors: [],
+    };
     if (started.buildId) {
       const { buildId } = started;
       const checks = describeChecks(buildId, options, envAlias);
       if (!(options.wait ?? !isAgentShell())) {
         console.log(
           [
-            'The deploy runs on in Modelence Cloud; this command does not wait for it.',
+            started.approval
+              ? 'The deploy starts once it is approved; this command does not wait for that.'
+              : 'The deploy runs on in Modelence Cloud; this command does not wait for it.',
             ...checks,
             'Do not deploy again to check on it: that starts another build.',
           ].join('\n')
         );
-        return;
+        return { ...started, ...notWatched };
       }
-      await followDeploy(
+      const outcome = await followDeploy(
         session,
         () =>
           renewSession({ buildId }).catch((error: unknown) =>
@@ -223,7 +256,9 @@ export async function deploy(options: DeployOptions) {
         started.environmentId,
         buildId
       );
+      return { ...started, ...outcome };
     }
+    return { ...started, ...notWatched };
   } finally {
     await fs.rm(archivePath, { force: true });
   }

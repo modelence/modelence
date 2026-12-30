@@ -7,14 +7,12 @@ import { waitForEnvironmentReady } from './deployStatus';
 import { studioRequest } from './studioApi';
 import { describeMissingEnvVars } from './missingEnv';
 import type { SourceRevision } from './revision';
+import type { DeployApproval, DeployReport } from './deployReport';
+import { printNote } from './output';
 
 export type UploadKind = 'bundle' | 'source';
 
-export interface StartedDeploy {
-  environmentId: string;
-  // Null from a Studio too old to have the status route.
-  buildId: string | null;
-}
+export type StartedDeploy = Omit<DeployReport, 'status' | 'siteUrl' | 'errors'>;
 
 interface UploadUrl {
   uploadUrl: string;
@@ -119,8 +117,10 @@ export async function runDeploy({
     // Absent on Studio versions before it was reported.
     missingEnvVars?: string[];
     configUrl?: string;
-    // Set when the deploy adds paid databases: it starts once approved there.
+    // Set when the deploy waits for approval: it starts once approved there.
     approvalUrl?: string;
+    // What to approve. A Studio from before it was sent asks only for paid databases.
+    approval?: DeployApproval;
   }>(host, '/api/deploy', {
     method: 'POST',
     token,
@@ -136,20 +136,43 @@ export async function runDeploy({
     },
   });
 
-  console.log(`Deployment started: ${result.deploymentUrl}`);
+  const approval = result.approvalUrl ? readApproval(result.approvalUrl, result.approval) : null;
+  console.log(
+    `${approval ? 'Uploaded, waiting for approval' : 'Deployment started'}: ${result.deploymentUrl}`
+  );
   // On stderr, so it shows at once even when stdout is held, and whether or
   // not this command waits for the deploy.
-  if (result.approvalUrl) {
-    console.error(
-      `This deploy adds paid databases. It starts once someone approves them at ${result.approvalUrl} ` +
-        '(within 30 minutes).'
-    );
+  if (approval) {
+    printNote(approval.message);
   }
   const missing = describeMissingEnvVars(result.missingEnvVars, result.configUrl);
   if (missing) {
     console.warn(`Warning: ${missing}`);
   }
-  return { environmentId: result.environmentId, buildId: result.buildId };
+  return {
+    app: result.appAlias,
+    env: result.envAlias,
+    environmentId: result.environmentId,
+    buildId: result.buildId,
+    deploymentUrl: result.deploymentUrl,
+    approval,
+  };
+}
+
+function readApproval(
+  url: string,
+  approval: DeployApproval | undefined
+): NonNullable<DeployReport['approval']> {
+  if (approval) {
+    return { url, message: approval.message, changes: approval.changes };
+  }
+  return {
+    url,
+    message:
+      `This deploy adds paid databases. It starts once someone approves them at ${url} ` +
+      '(within 30 minutes).',
+    changes: [],
+  };
 }
 
 // S3 reports an expired or malformed signature as a 403 with an XML body;

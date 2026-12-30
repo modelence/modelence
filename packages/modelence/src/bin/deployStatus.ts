@@ -2,6 +2,7 @@ import { isTransientError, StudioApiError, studioRequest } from './studioApi';
 import { isUnauthorized, type Session } from './deploySession';
 import { describeMissingEnvVars } from './missingEnv';
 import { printNote } from './output';
+import type { DeployOutcome } from './deployReport';
 
 const POLL_INTERVAL_MS = 3000;
 const POLL_TIMEOUT_MS = 30 * 60 * 1000;
@@ -20,7 +21,7 @@ interface DeployStatus {
   // On a failure: declared variables still without a value, and where to set them.
   missingEnvVars?: string[];
   configUrl?: string;
-  // While the deploy waits for someone to approve its paid databases: the build page.
+  // While the deploy waits for someone to approve it: the build page.
   approvalUrl?: string;
 }
 
@@ -71,7 +72,7 @@ export async function followDeploy(
   signInAgain: () => Promise<void>,
   environmentId: string,
   buildId: string
-) {
+): Promise<DeployOutcome> {
   let deadline = Date.now() + POLL_TIMEOUT_MS;
   let lastStatus = '';
   let lastMessage = '';
@@ -128,20 +129,21 @@ export async function followDeploy(
       }
     }
 
+    const outcome = { status: status.status, siteUrl: status.siteUrl, errors: status.errors };
     if (status.status === 'deploy-completed') {
       if (status.siteUrl) {
         console.log(`Live at ${status.siteUrl}`);
       }
-      return;
+      return outcome;
     }
-    // Never built: nobody approved its databases in time, or Studio refused it.
+    // Never built: nobody approved it in time, or Studio refused it.
     if (status.status === 'upload-failed') {
       console.error('The deploy did not start.');
       for (const error of status.errors) {
         console.error(`  ${error}`);
       }
       process.exitCode = 1;
-      return;
+      return outcome;
     }
     if (status.status === 'build-failed' || status.status === 'deploy-failed') {
       const containerLogs = status.containerLogs ?? [];
@@ -164,7 +166,7 @@ export async function followDeploy(
         }
       }
       process.exitCode = 1;
-      return;
+      return outcome;
     }
 
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
@@ -175,8 +177,10 @@ export async function followDeploy(
     }
   }
 
-  console.error('Timed out waiting for the deployment; check the dashboard for its status.');
+  const timedOut = 'Timed out waiting for the deployment; check the dashboard for its status.';
+  console.error(timedOut);
   process.exitCode = 1;
+  return { status: lastStatus, siteUrl: null, errors: [timedOut] };
 }
 
 function describeStatus(status: DeployStatus): string | null {

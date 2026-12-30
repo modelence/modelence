@@ -78,6 +78,10 @@ program
   )
   .option('--no-wait', 'Print the deployment link and the commands that check on it, then exit')
   .option(
+    '--json',
+    'Print the result as JSON, with what the deploy waits for approval to delete, create or restore'
+  )
+  .option(
     '--confirm',
     "The user confirmed the app and environment this deploy goes to (required in an agent's shell)"
   )
