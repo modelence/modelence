@@ -20,6 +20,8 @@ import {
 
 const SSR_STATE_SCRIPT_ID = '__MODELENCE_STATE__';
 const SETUP_POLL_INTERVAL = 3000;
+const INIT_RETRY_BASE_DELAY = 1000;
+const INIT_RETRY_MAX_DELAY = 30000;
 
 interface AppProviderProps {
   children: ReactNode;
@@ -50,8 +52,9 @@ export function AppProvider({ children, loadingElement, setupElement }: AppProvi
 
   useEffect(() => {
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-    async function initConfig() {
+    async function initConfig(attempt = 0) {
       try {
         if (isSessionInitialized()) {
           // SSR couldn't authenticate via cookie; reconcile via body token now.
@@ -63,6 +66,7 @@ export function AppProvider({ children, loadingElement, setupElement }: AppProvi
           // here so the setup screen doesn't depend on that ordering.
           if (!cancelled) {
             setNeedsSetup(_isSetupRequired());
+            setIsLoading(false);
           }
           return;
         }
@@ -70,12 +74,15 @@ export function AppProvider({ children, loadingElement, setupElement }: AppProvi
         await initSession();
         if (!cancelled) {
           setNeedsSetup(_isSetupRequired());
+          setIsLoading(false);
         }
       } catch (error) {
         console.error('Modelence: session initialization failed', error);
-      } finally {
         if (!cancelled) {
-          setIsLoading(false);
+          const delay = Math.min(INIT_RETRY_BASE_DELAY * 2 ** attempt, INIT_RETRY_MAX_DELAY);
+          retryTimer = setTimeout(() => {
+            void initConfig(attempt + 1);
+          }, delay);
         }
       }
     }
@@ -84,6 +91,9 @@ export function AppProvider({ children, loadingElement, setupElement }: AppProvi
 
     return () => {
       cancelled = true;
+      if (retryTimer !== undefined) {
+        clearTimeout(retryTimer);
+      }
     };
   }, []);
 
