@@ -1,7 +1,7 @@
 import { ObjectId } from 'mongodb';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { ValidationError } from '../error';
+import { InactiveUserError, ValidationError } from '../error';
 
 const mockConsumeOAuthExchangeCode = vi.fn();
 const FRESH_AUTH_TOKEN = 'fresh-auth-token';
@@ -288,6 +288,27 @@ describe('auth/loginWithOAuth', () => {
         'Invalid or expired sign-in code'
       );
       expect(onBeforeLogin).not.toHaveBeenCalled();
+    });
+
+    test('rejects redemption with invalid code error when startUserSession throws InactiveUserError', async () => {
+      const onAfterLogin = vi.fn();
+      const onLoginError = vi.fn();
+      mockGetAuthConfig.mockReturnValue({ onAfterLogin, onLoginError });
+      mockStartUserSession.mockRejectedValueOnce(new InactiveUserError());
+      const res = {};
+
+      await expect(
+        handleLoginWithOAuth({ code: 'valid-code' }, makeContext({ res }))
+      ).rejects.toThrow('Invalid or expired sign-in code');
+
+      expect(mockSetAuthTokenCookie).not.toHaveBeenCalled();
+      expect(onAfterLogin).not.toHaveBeenCalled();
+      expect(onLoginError).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: 'google',
+          error: expect.objectContaining({ message: 'Invalid or expired sign-in code' }),
+        })
+      );
     });
 
     // The callback created this account after onBeforeSignup passed; a veto

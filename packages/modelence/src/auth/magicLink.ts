@@ -27,7 +27,7 @@ import {
   fireAuthHook,
 } from './utils';
 import { Session, User } from './types';
-import { ValidationError } from '../error';
+import { InactiveUserError, ValidationError } from '../error';
 
 // Short-lived httpOnly cookie carrying the magic link token from the landing
 // route to the `loginWithMagicLink` mutation, so it never appears on a
@@ -450,7 +450,16 @@ async function authenticateMagicLinkUser(params: MagicLinkAuthParams) {
       }
     }
 
-    const userSession = await startUserSession(session.authToken, currentUserDoc._id);
+    let userSession;
+    try {
+      userSession = await startUserSession(session.authToken, currentUserDoc._id);
+    } catch (error) {
+      if (error instanceof InactiveUserError) {
+        clearCookie();
+        throw new Error('User account is not active');
+      }
+      throw error;
+    }
 
     if (res) {
       setAuthTokenCookie(res, userSession.authToken);

@@ -5,6 +5,7 @@ import { createHash as actualCreateHash } from 'crypto';
 import type { Context } from '@/methods/types';
 import type { Session } from './types';
 import type { usersCollection, magicLinkTokensCollection } from './db';
+import { InactiveUserError } from '../error';
 
 const sha256 = (value: string) => actualCreateHash('sha256').update(value).digest('hex');
 
@@ -990,6 +991,52 @@ describe('auth/magicLink', () => {
           expect(onAfterLogin).toHaveBeenCalledWith(expect.objectContaining({ user: ownerDoc }));
           expect(mockSerializeUserForClient).toHaveBeenCalledWith(ownerDoc);
         });
+
+        test('clears cookie and rejects when startUserSession throws InactiveUserError after claimUnverifiedEmail returns null', async () => {
+          const email = 'user@example.com';
+          const userId = new ObjectId();
+          const onAfterEmailVerification = vi.fn();
+          const onAfterLogin = vi.fn();
+          const onLoginError = vi.fn();
+          mockGetAuthConfig.mockReturnValue({
+            magicLink: { enabled: true, allowSignup: true },
+            onAfterEmailVerification,
+            onAfterLogin,
+            onLoginError,
+          });
+          const tokenDoc = createMockToken({ email });
+          mockTokensFindOne.mockResolvedValue(tokenDoc);
+          mockTokensFindOneAndDelete.mockResolvedValue(tokenDoc);
+          const staleDoc = createMockUser({
+            _id: userId,
+            emails: [{ address: email, verified: false }],
+          });
+          const inactiveDoc = createMockUser({
+            _id: userId,
+            status: 'disabled',
+            emails: [{ address: email, verified: false }],
+          });
+          mockUsersFindOne.mockResolvedValueOnce(staleDoc).mockResolvedValueOnce(inactiveDoc);
+          mockUsersFindOneAndUpsert.mockResolvedValue({ doc: staleDoc, isNew: false } as never);
+          mockUsersFindOneAndUpdate.mockResolvedValue(null);
+          mockStartUserSession.mockRejectedValueOnce(new InactiveUserError());
+
+          const { context, clearCookie } = createLoginContext({ cookieToken: 'raw-token' });
+
+          await expect(handleLoginWithMagicLink({}, context)).rejects.toThrow(
+            'User account is not active'
+          );
+
+          expect(clearCookie).toHaveBeenCalled();
+          expect(onAfterEmailVerification).not.toHaveBeenCalled();
+          expect(onAfterLogin).not.toHaveBeenCalled();
+          expect(onLoginError).toHaveBeenCalledWith(
+            expect.objectContaining({
+              provider: 'magicLink',
+              error: expect.objectContaining({ message: 'User account is not active' }),
+            })
+          );
+        });
       });
 
       test('hooks receive the post-verification doc, not the stale pre-update snapshot', async () => {
@@ -1543,7 +1590,6 @@ describe('auth/magicLink', () => {
         const tokenDoc = createMockToken({ email });
         mockTokensFindOne.mockResolvedValue(tokenDoc);
         mockTokensFindOneAndDelete.mockResolvedValue(tokenDoc);
-        mockUsersFindOne.mockResolvedValue(null);
         mockResolveUniqueHandle.mockResolvedValue('newuser' as never);
 
         // The account the concurrent winner just created (already verified).
@@ -1553,6 +1599,7 @@ describe('auth/magicLink', () => {
           emails: [{ address: email, verified: true }],
           authMethods: {},
         });
+        mockUsersFindOne.mockResolvedValueOnce(null).mockResolvedValueOnce(winnerUser);
         // The upsert loses the insert race (duplicate email), retries, and finds
         // the winner's doc as a login (isNew:false).
         mockUsersFindOneAndUpsert

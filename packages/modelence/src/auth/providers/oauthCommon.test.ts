@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Request, Response } from 'express';
 import { MongoServerError, ObjectId } from 'mongodb';
-import { ModelenceError, ValidationError } from '@/error';
+import { InactiveUserError, ModelenceError, ValidationError } from '@/error';
 
 const mockUsersFindOne = vi.fn();
 const mockUsersInsertOne = vi.fn();
@@ -570,6 +570,48 @@ describe('auth/providers/oauthCommon', () => {
         await moduleExports.handleOAuthUserAuthentication(req, res, userData);
 
         expect(onBeforeLogin).not.toHaveBeenCalled();
+      });
+
+      test('sends account_inactive and skips after-login hooks when startUserSession throws InactiveUserError', async () => {
+        mockGetAuthConfig.mockReturnValue({ ...authConfig, oauthErrorRedirectUrl: '/auth/error' });
+        mockGetConfig.mockReturnValue('https://example.com');
+        mockUsersFindOne.mockResolvedValueOnce(linkedUser as never);
+        mockStartUserSession.mockRejectedValueOnce(new InactiveUserError());
+        const redirectRes = { ...res, set: vi.fn() } as unknown as Response;
+
+        await moduleExports.handleOAuthUserAuthentication(req, redirectRes, userData);
+
+        expect(redirectRes.set).toHaveBeenCalledWith('Referrer-Policy', 'no-referrer');
+        expect(redirectRes.redirect).toHaveBeenCalledWith(
+          'https://example.com/auth/error?error=User+account+is+not+active.&errorCode=account_inactive'
+        );
+        expect(authConfig.onAfterLogin).not.toHaveBeenCalled();
+        expect(authConfig.login.onSuccess).not.toHaveBeenCalled();
+      });
+
+      test('sends account_inactive and skips after-login hooks on auto-linking when startUserSession throws InactiveUserError', async () => {
+        const existingUser = {
+          _id: new ObjectId(),
+          handle: 'user',
+          status: 'active',
+          emails: [{ address: 'user@example.com', verified: true }],
+        };
+        mockGetAuthConfig.mockReturnValue({
+          ...authConfig,
+          oauthAccountLinking: 'auto',
+        });
+        mockUsersFindOne
+          .mockResolvedValueOnce(null as never)
+          .mockResolvedValueOnce(existingUser as never);
+        mockUsersUpdateOne.mockResolvedValueOnce({ matchedCount: 1 } as never);
+        mockStartUserSession.mockRejectedValueOnce(new InactiveUserError());
+
+        await moduleExports.handleOAuthUserAuthentication(req, res, userData);
+
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith({ error: 'User account is not active.' });
+        expect(authConfig.onAfterLogin).not.toHaveBeenCalled();
+        expect(authConfig.login.onSuccess).not.toHaveBeenCalled();
       });
     });
 
