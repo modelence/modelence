@@ -1,7 +1,7 @@
 'use client';
 
 import { QueryClient, hashKey } from '@tanstack/react-query';
-import { ACCESS_REVOKED_ERROR } from '../live-query/constants';
+import { ACCESS_REVOKED_ERROR, LIVE_QUERY_SSR_DIGEST } from '../live-query/constants';
 import { callMethod } from './method';
 import { startWebsockets, subscribeLiveQuery, reconnectWebsockets } from '../websocket/client';
 
@@ -121,9 +121,10 @@ export function modelenceLiveQuery<T = unknown>(methodName: string, args: Args =
     queryKey,
     queryFn: () =>
       new Promise<T>((resolve, reject) => {
-        // Live queries are WebSocket subscriptions — no server snapshot. Stay
-        // pending on the server so Suspense renders; client re-runs after hydration.
+        // A pending promise would keep the SSR stream open under useSuspenseQuery.
         if (typeof window === 'undefined') {
+          const error = new Error('Live queries have no server snapshot');
+          reject(Object.assign(error, { digest: LIVE_QUERY_SSR_DIGEST }));
           return;
         }
 

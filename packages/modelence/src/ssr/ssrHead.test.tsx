@@ -71,7 +71,7 @@ function Page({ title, ogTitle, path }: { title: string; ogTitle: string; path: 
   );
 }
 
-// Never resolves on the server, like a modelenceLiveQuery.
+// Never resolves on the server.
 const never = new Promise<never>(() => undefined);
 function LiveData(): React.ReactNode {
   throw never;
