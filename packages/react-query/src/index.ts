@@ -5,6 +5,7 @@ type Args = Record<string, unknown>;
 
 interface Subscription {
   unsubscribe: () => void;
+  latest?: { data: unknown };
   resolvers: Set<{
     resolve: (data: unknown) => void;
     reject: (error: Error) => void;
@@ -168,6 +169,9 @@ export function modelenceLiveQuery<T = unknown>(
           args,
           (data) => {
             const currentSub = subscriptions.get(subscriptionKey);
+            if (currentSub) {
+              currentSub.latest = { data };
+            }
             
             if (currentSub?.resolvers.size) {
               currentSub.resolvers.forEach((r) => r.resolve(data));
@@ -193,6 +197,13 @@ export function modelenceLiveQuery<T = unknown>(
 
         sub = { unsubscribe, resolvers: new Set() };
         subscriptions.set(subscriptionKey, sub);
+      }
+
+      // A refetch of a running subscription gets no new frame until the data
+      // changes, so it settles with the last value instead of waiting for one.
+      if (sub.latest) {
+        resolve(sub.latest.data as T);
+        return;
       }
 
       sub.resolvers.add({
