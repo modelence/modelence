@@ -556,6 +556,74 @@ describe('data/store', () => {
     }
   });
 
+  test('createIndexes replaces non-modelence text indexes (same or different fields) without skipping downstream or search indexes', async () => {
+    const existingTextIndexes = [
+      {
+        name: 'title_text',
+        key: { _fts: 'text', _ftsx: 1 },
+        weights: { title: 1 },
+      },
+      {
+        name: 'legacy_body_text',
+        key: { tenantId: 1, _fts: 'text', _ftsx: 1 },
+        weights: { body: 1 },
+      },
+    ];
+
+    for (const existingTextIndex of existingTextIndexes) {
+      const store = createStore({
+        indexes: [{ key: { title: 'text' } }, { key: { createdAt: -1 } }],
+        searchIndexes: [{ name: 'searchIdx', definition: {} } as SearchIndexDescription],
+      });
+      const collectionMock = {
+        ...createListingMock([existingTextIndex]),
+        createSearchIndexes: vi.fn().mockResolvedValue(undefined as never),
+      };
+      (store as unknown as { collection: typeof collectionMock }).collection = collectionMock;
+
+      await store.createIndexes();
+
+      expect(collectionMock.dropIndex).toHaveBeenCalledWith(existingTextIndex.name);
+      expect(collectionMock.createIndexes).toHaveBeenNthCalledWith(1, [
+        expect.objectContaining({
+          key: { title: 'text' },
+          name: '_modelence_title_text',
+        }),
+      ]);
+      expect(collectionMock.createIndexes).toHaveBeenNthCalledWith(2, [
+        expect.objectContaining({
+          key: { createdAt: -1 },
+          name: '_modelence_createdAt_-1',
+        }),
+      ]);
+      expect(collectionMock.createSearchIndexes).toHaveBeenCalledWith([
+        { name: 'searchIdx', definition: {} },
+      ]);
+    }
+  });
+
+  test('createIndexes drop-only and create-only modes handle conflicting non-modelence text indexes cleanly', async () => {
+    const store = createStore({
+      indexes: [{ key: { title: 'text' } }],
+    });
+    const collectionMock = createListingMock([
+      {
+        name: 'legacy_text',
+        key: { _fts: 'text', _ftsx: 1 },
+        weights: { body: 1 },
+      },
+    ]);
+    (store as unknown as { collection: typeof collectionMock }).collection = collectionMock;
+
+    await store.createIndexes('create-only');
+    expect(collectionMock.dropIndex).not.toHaveBeenCalled();
+    expect(collectionMock.createIndexes).not.toHaveBeenCalled();
+
+    await store.createIndexes('drop-only');
+    expect(collectionMock.dropIndex).toHaveBeenCalledWith('legacy_text');
+    expect(collectionMock.createIndexes).not.toHaveBeenCalled();
+  });
+
   test.each(['blocking', 'background'] as const)(
     'keeps both named collations on the same key during %s startup',
     async (mode) => {

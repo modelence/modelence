@@ -353,6 +353,14 @@ const getIndexKeySignature = (key: unknown): string | null => {
     return null;
   }
 
+  // MongoDB allows at most one text index per collection and reports it with
+  // `_fts: 'text', _ftsx: 1` rather than declared fields. Key all text indexes
+  // under a shared signature so pre-existing text indexes match and are replaced
+  // before creation regardless of field names or `_modelence_` naming.
+  if (Object.values(key).some((direction) => direction === 'text')) {
+    return '__text__';
+  }
+
   return Object.entries(key)
     .map(([field, direction]) => `${field}:${JSON.stringify(direction)}`)
     .join('|');
