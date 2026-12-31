@@ -102,10 +102,9 @@ See [Password Reset](/authentication/password-reset) for setup details.
 
 If the user did not receive the original verification email, you can resend it. The email is only sent when the address is registered and not yet verified — a generic response is always returned regardless, to avoid leaking account information.
 
-This endpoint enforces the following limits via the `verification` rate limit bucket:
+This endpoint enforces the following limits via the `verification` rate limit bucket, counted before looking up the account so unknown, verified, and unverified addresses behave identically:
 
-- **1 per 60 seconds** — per user, a new verification email cannot be sent until 60 seconds have passed since the previous one.
-- **10 per day** — per user, a maximum of 10 verification emails can be sent within a 24-hour window.
+- **1 per 60 seconds, 10 per day** — per email, a new verification request for the same address cannot be made until 60 seconds have passed since the previous one (up to 10 within a 24-hour window).
 - **10 per 15 minutes, 100 per day** — per IP, counted on every call whether or not the address is registered, so one client can't cycle through many addresses.
 
 ```typescript

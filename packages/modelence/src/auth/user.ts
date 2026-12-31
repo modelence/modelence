@@ -48,12 +48,10 @@ function defaultAuthRateLimits(): RateLimitRule[] {
     { bucket: 'signin', type: 'ip', window: time.minutes(15), limit: 50 },
     { bucket: 'signin', type: 'ip', window: time.days(1), limit: 500 },
     { bucket: 'signin', type: 'email', window: time.minutes(15), limit: 10 },
-    { bucket: 'verification', type: 'user', window: time.seconds(60), limit: 1 },
-    { bucket: 'verification', type: 'user', window: time.days(1), limit: 10 },
-    // Per-user limits only apply to registered, unverified addresses, so they
-    // don't stop one client cycling through many addresses.
     { bucket: 'verification', type: 'ip', window: time.minutes(15), limit: 10 },
     { bucket: 'verification', type: 'ip', window: time.days(1), limit: 100 },
+    { bucket: 'verification', type: 'email', window: time.seconds(60), limit: 1 },
+    { bucket: 'verification', type: 'email', window: time.days(1), limit: 10 },
     // Redeeming an email verification token. Tokens are 256-bit hex, so this guards
     // against bulk guessing and replay floods while leaving ample room for shared NATs
     // and email security scanners that open the link ahead of the user.

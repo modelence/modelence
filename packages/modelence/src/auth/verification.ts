@@ -330,7 +330,7 @@ export async function handleResendEmailVerification(args: Args, { connectionInfo
   const ip = connectionInfo?.ip;
 
   // Consumed before the lookup so every request counts the same, whether or
-  // not the address is registered.
+  // not the address is registered or already verified.
   if (ip) {
     await consumeRateLimit({
       bucket: 'verification',
@@ -338,6 +338,13 @@ export async function handleResendEmailVerification(args: Args, { connectionInfo
       value: ip,
     });
   }
+
+  await consumeRateLimit({
+    bucket: 'verification',
+    type: 'email',
+    value: email,
+    message: 'Please wait at least 60 seconds before requesting another verification email',
+  });
 
   // Checked before the user lookup, so these errors never depend on whether the
   // email is registered.
@@ -363,13 +370,6 @@ export async function handleResendEmailVerification(args: Args, { connectionInfo
   if (!emailDoc || emailDoc.verified) {
     return resendVerificationResponse;
   }
-
-  await consumeRateLimit({
-    bucket: 'verification',
-    type: 'user',
-    value: userDoc._id.toString(),
-    message: 'Please wait at least 60 seconds before requesting another verification email',
-  });
 
   await sendVerificationEmail({
     userId: userDoc._id,
