@@ -1493,7 +1493,7 @@ describe('app/server startServer', () => {
     expect(next).toHaveBeenCalled();
   });
 
-  test('initializes express app with middleware', async () => {
+  test('registers app middleware without global body parsers', async () => {
     const viteMiddleware = vi.fn() as unknown as ExpressMiddleware;
     const mockServer = {
       ...createMockServer(),
@@ -1505,11 +1505,10 @@ describe('app/server startServer', () => {
       channels: [],
     });
 
-    expect(mockApp.use).toHaveBeenCalledWith('json-middleware');
-    expect(mockApp.use).toHaveBeenCalledWith('urlencoded-middleware');
+    expect(mockApp.use).not.toHaveBeenCalledWith('json-middleware');
+    expect(mockApp.use).not.toHaveBeenCalledWith('urlencoded-middleware');
     expect(mockApp.use).toHaveBeenCalledWith('cookie-parser-middleware');
-    expect(mockExpressJson).toHaveBeenCalledWith({ limit: '16mb' });
-    expect(mockExpressUrlencoded).toHaveBeenCalledWith({ extended: true, limit: '16mb' });
+    expect(mockApp.use).toHaveBeenCalledWith([viteMiddleware]);
   });
 
   test('registers auth providers', async () => {
@@ -1657,25 +1656,6 @@ describe('app/server startServer', () => {
       expect(res.status).toHaveBeenCalledWith(415);
       expect(routeParser(path)).toBeDefined();
       expect(routeParser(path)).not.toHaveBeenCalled();
-    });
-
-    test.each(guardedRoutes)('%s is registered before the global body parsers', (path) => {
-      // Express runs middleware in registration order: a global parser added
-      // first would read the whole body before the route could refuse it.
-      const routeIndex = mockApp.post.mock.calls.findIndex(([p]) => p === path);
-      const routeOrder = mockApp.post.mock.invocationCallOrder[routeIndex];
-      const globalParserOrders = mockApp.use.mock.calls
-        .map((args, i) => ({ args, order: mockApp.use.mock.invocationCallOrder[i] }))
-        .filter(
-          ({ args }) =>
-            args.length === 1 && args[0] === mockExpressUrlencoded.mock.results[0]?.value
-        )
-        .map(({ order }) => order);
-
-      expect(globalParserOrders.length).toBeGreaterThan(0);
-      for (const order of globalParserOrders) {
-        expect(routeOrder).toBeLessThan(order);
-      }
     });
 
     test('reads a method call with a 16mb limit by default', () => {
