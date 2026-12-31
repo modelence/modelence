@@ -116,6 +116,7 @@ const {
 describe('auth/verification', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockConsumeRateLimit.mockReset();
     mockTokensFindOne.mockReset();
     mockUsersFindOne.mockReset();
     mockValidateEmail.mockImplementation((value) => value);
@@ -967,11 +968,17 @@ describe('auth/verification', () => {
       );
 
       expect(mockValidateEmail).toHaveBeenCalledWith('user@example.com');
-      expect(mockConsumeRateLimit).toHaveBeenCalledTimes(1);
-      expect(mockConsumeRateLimit).toHaveBeenCalledWith({
+      expect(mockConsumeRateLimit).toHaveBeenCalledTimes(2);
+      expect(mockConsumeRateLimit).toHaveBeenNthCalledWith(1, {
         bucket: 'verification',
         type: 'ip',
         value: '203.0.113.10',
+      });
+      expect(mockConsumeRateLimit).toHaveBeenNthCalledWith(2, {
+        bucket: 'verification',
+        type: 'email',
+        value: 'user@example.com',
+        message: 'Please wait at least 60 seconds before requesting another verification email',
       });
       expect(result).toEqual({
         success: true,
@@ -992,10 +999,18 @@ describe('auth/verification', () => {
         baseContext as never
       );
 
-      expect(mockConsumeRateLimit).toHaveBeenCalledTimes(1);
-      expect(mockConsumeRateLimit).toHaveBeenCalledWith(
-        expect.objectContaining({ bucket: 'verification', type: 'ip' })
-      );
+      expect(mockConsumeRateLimit).toHaveBeenCalledTimes(2);
+      expect(mockConsumeRateLimit).toHaveBeenNthCalledWith(1, {
+        bucket: 'verification',
+        type: 'ip',
+        value: '203.0.113.10',
+      });
+      expect(mockConsumeRateLimit).toHaveBeenNthCalledWith(2, {
+        bucket: 'verification',
+        type: 'email',
+        value: 'user@example.com',
+        message: 'Please wait at least 60 seconds before requesting another verification email',
+      });
       expect(result).toEqual({
         success: true,
         message:
@@ -1018,7 +1033,32 @@ describe('auth/verification', () => {
       expect(mockUsersFindOne).not.toHaveBeenCalled();
     });
 
-    test('skips the per-IP limit when the client IP is unknown', async () => {
+    test('rate limits by email before looking up the user', async () => {
+      mockConsumeRateLimit
+        .mockResolvedValueOnce(undefined as never)
+        .mockRejectedValueOnce(
+          new RateLimitError(
+            'Please wait at least 60 seconds before requesting another verification email'
+          ) as never
+        );
+
+      await expect(
+        handleResendEmailVerification({ email: 'user@example.com' } as never, baseContext as never)
+      ).rejects.toThrow(
+        'Please wait at least 60 seconds before requesting another verification email'
+      );
+
+      expect(mockConsumeRateLimit).toHaveBeenCalledTimes(2);
+      expect(mockConsumeRateLimit).toHaveBeenNthCalledWith(2, {
+        bucket: 'verification',
+        type: 'email',
+        value: 'user@example.com',
+        message: 'Please wait at least 60 seconds before requesting another verification email',
+      });
+      expect(mockUsersFindOne).not.toHaveBeenCalled();
+    });
+
+    test('skips the per-IP limit when the client IP is unknown, but still enforces per-email limit', async () => {
       mockUsersFindOne.mockResolvedValue(null as never);
 
       await handleResendEmailVerification(
@@ -1028,7 +1068,13 @@ describe('auth/verification', () => {
         } as never
       );
 
-      expect(mockConsumeRateLimit).not.toHaveBeenCalled();
+      expect(mockConsumeRateLimit).toHaveBeenCalledTimes(1);
+      expect(mockConsumeRateLimit).toHaveBeenCalledWith({
+        bucket: 'verification',
+        type: 'email',
+        value: 'user@example.com',
+        message: 'Please wait at least 60 seconds before requesting another verification email',
+      });
     });
 
     test('throws when email provider is missing', async () => {
@@ -1066,15 +1112,16 @@ describe('auth/verification', () => {
         baseContext as never
       );
 
-      expect(mockConsumeRateLimit).toHaveBeenCalledWith({
+      expect(mockConsumeRateLimit).toHaveBeenCalledTimes(2);
+      expect(mockConsumeRateLimit).toHaveBeenNthCalledWith(1, {
         bucket: 'verification',
         type: 'ip',
         value: '203.0.113.10',
       });
-      expect(mockConsumeRateLimit).toHaveBeenCalledWith({
+      expect(mockConsumeRateLimit).toHaveBeenNthCalledWith(2, {
         bucket: 'verification',
-        type: 'user',
-        value: userId.toString(),
+        type: 'email',
+        value: 'user@example.com',
         message: 'Please wait at least 60 seconds before requesting another verification email',
       });
       expect(mockTokensInsertOne).toHaveBeenCalledWith(
@@ -1100,8 +1147,7 @@ describe('auth/verification', () => {
       });
     });
 
-    // Config errors must not depend on the account, or they reveal whether an
-    // address is registered.
+    // Config and cooldown behavior must not depend on account existence or verification state.
     const accounts = [
       ['unknown', null],
       ['verified', { _id: 'user123', emails: [{ address: 'user@example.com', verified: true }] }],
@@ -1110,6 +1156,63 @@ describe('auth/verification', () => {
         { _id: 'user123', emails: [{ address: 'user@example.com', verified: false }] },
       ],
     ] as const;
+
+    test.each(accounts)(
+      'applies identical per-email cooldown for %s accounts without exposing an enumeration oracle',
+      async (_, user) => {
+        mockUsersFindOne.mockResolvedValue(user as never);
+        const provider = { sendEmail: vi.fn() };
+        mockGetEmailConfig.mockReturnValue({
+          provider,
+          from: 'no-reply@example.com',
+          verification: {},
+        });
+
+        const emailHits = new Map<string, number>();
+        mockConsumeRateLimit.mockImplementation(
+          async ({
+            type,
+            value,
+            message,
+          }: {
+            bucket: string;
+            type: string;
+            value: string;
+            message?: string;
+          }) => {
+            if (type === 'email') {
+              const nextHits = (emailHits.get(value) ?? 0) + 1;
+              emailHits.set(value, nextHits);
+              if (nextHits > 1) {
+                throw new RateLimitError(message ?? 'Rate limit exceeded');
+              }
+            }
+          }
+        );
+
+        const firstResult = await handleResendEmailVerification(
+          { email: 'user@example.com' } as never,
+          baseContext as never
+        );
+        expect(firstResult).toEqual({
+          success: true,
+          message:
+            'If that email is registered and not yet verified, a verification email has been sent',
+        });
+
+        mockUsersFindOne.mockClear();
+
+        await expect(
+          handleResendEmailVerification(
+            { email: 'user@example.com' } as never,
+            baseContext as never
+          )
+        ).rejects.toThrow(
+          'Please wait at least 60 seconds before requesting another verification email'
+        );
+        expect(mockUsersFindOne).not.toHaveBeenCalled();
+      }
+    );
 
     test.each(accounts)(
       'fails before the lookup without a site URL (%s email)',

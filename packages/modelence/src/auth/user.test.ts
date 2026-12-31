@@ -340,16 +340,31 @@ describe('auth/user', () => {
       ]);
     });
 
-    test('limits verification resends per IP as well as per user by default', () => {
+    test('limits verification resends per IP and per email by default', () => {
       const rules = buildAuthRateLimits();
 
       const verificationRules = rules.filter((r) => r.bucket === 'verification');
       expect(verificationRules).toEqual([
-        { bucket: 'verification', type: 'user', window: 60 * 1000, limit: 1 },
-        { bucket: 'verification', type: 'user', window: 24 * 60 * 60 * 1000, limit: 10 },
         { bucket: 'verification', type: 'ip', window: 15 * 60 * 1000, limit: 10 },
         { bucket: 'verification', type: 'ip', window: 24 * 60 * 60 * 1000, limit: 100 },
+        { bucket: 'verification', type: 'email', window: 60 * 1000, limit: 1 },
+        { bucket: 'verification', type: 'email', window: 24 * 60 * 60 * 1000, limit: 10 },
       ]);
+    });
+
+    test('allows the per-email verification limits to be overridden', () => {
+      const rules = buildAuthRateLimits({
+        verification: [{ type: 'email', window: 60 * 1000, limit: 3 }],
+      });
+
+      const email60s = rules.find(
+        (r) => r.bucket === 'verification' && r.type === 'email' && r.window === 60 * 1000
+      );
+      const emailDay = rules.find(
+        (r) => r.bucket === 'verification' && r.type === 'email' && r.window === 24 * 60 * 60 * 1000
+      );
+      expect(email60s?.limit).toBe(3);
+      expect(emailDay?.limit).toBe(10);
     });
 
     test('allows the per-IP verification limits to be overridden', () => {
