@@ -379,6 +379,137 @@ describe('lock/helpers', () => {
     }
   });
 
+  test('keeps heartbeat alive across transient DB errors and recovers on subsequent tick', async () => {
+    vi.useFakeTimers();
+
+    try {
+      const transientError = new Error('MongoNetworkTimeoutError');
+      mockUpsertOne.mockResolvedValueOnce({ upsertedCount: 1, modifiedCount: 0 } as never);
+      mockUpdateOne
+        .mockRejectedValueOnce(transientError)
+        .mockResolvedValue({ matchedCount: 1, modifiedCount: 1 } as never);
+      mockDeleteOne.mockResolvedValue({ deletedCount: 1 } as never);
+
+      expect(
+        await acquireLock('transient-heartbeat', {
+          lockDuration: 3_000,
+          heartbeat: true,
+        })
+      ).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+      expect(mockLogDebug).toHaveBeenCalledWith(
+        'Transient error while refreshing heartbeat for lock: transient-heartbeat',
+        {
+          source: 'lock',
+          resource: 'transient-heartbeat',
+          instanceId: 'instance-1',
+          error: transientError,
+        }
+      );
+      expect(mockLogDebug).not.toHaveBeenCalledWith(
+        'Lost lock while refreshing heartbeat: transient-heartbeat',
+        expect.anything()
+      );
+
+      // Next scheduled tick recovers and refreshes ownership.
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(3);
+
+      await releaseLock('transient-heartbeat');
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(3);
+    } finally {
+      await releaseLock('transient-heartbeat');
+      vi.useRealTimers();
+    }
+  });
+
+  test('stops heartbeat if a later tick after transient DB error finds lock lost', async () => {
+    vi.useFakeTimers();
+
+    try {
+      mockUpsertOne.mockResolvedValueOnce({ upsertedCount: 1, modifiedCount: 0 } as never);
+      mockUpdateOne
+        .mockRejectedValueOnce(new Error('temporary glitch'))
+        .mockResolvedValueOnce({ matchedCount: 0, modifiedCount: 0 } as never);
+
+      expect(
+        await acquireLock('transient-then-lost', {
+          lockDuration: 3_000,
+          heartbeat: true,
+        })
+      ).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(2);
+      expect(mockLogDebug).toHaveBeenCalledWith(
+        'Lost lock while refreshing heartbeat: transient-then-lost',
+        {
+          source: 'lock',
+          resource: 'transient-then-lost',
+          instanceId: 'instance-1',
+        }
+      );
+
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('releaseLock fences in-flight heartbeat refresh that fails with transient DB error', async () => {
+    vi.useFakeTimers();
+
+    try {
+      let rejectRefresh!: (reason?: unknown) => void;
+      mockUpsertOne
+        .mockResolvedValueOnce({ upsertedCount: 1, modifiedCount: 0 } as never)
+        .mockResolvedValueOnce({ upsertedCount: 1, modifiedCount: 0 } as never);
+      mockUpdateOne.mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectRefresh = reject;
+          })
+      );
+      mockDeleteOne.mockResolvedValue({ deletedCount: 1 } as never);
+
+      expect(
+        await acquireLock('fenced-error-lock', {
+          lockDuration: 3_000,
+          heartbeat: true,
+        })
+      ).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+
+      expect(await releaseLock('fenced-error-lock')).toBe(true);
+
+      rejectRefresh(new Error('socket closed'));
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(mockLogDebug).not.toHaveBeenCalledWith(
+        'Transient error while refreshing heartbeat for lock: fenced-error-lock',
+        expect.anything()
+      );
+      expect(await acquireLock('fenced-error-lock')).toBe(true);
+      expect(mockUpsertOne).toHaveBeenCalledTimes(2);
+    } finally {
+      await releaseLock('fenced-error-lock');
+      vi.useRealTimers();
+    }
+  });
+
   test('acquireLock succeeds when the owner re-acquires within the same millisecond', async () => {
     mockUpsertOne
       .mockResolvedValueOnce({ matchedCount: 0, modifiedCount: 0, upsertedCount: 1 } as never)

@@ -200,6 +200,8 @@ const stopLockHeartbeat = (resource: string): void => {
   lockHeartbeats.delete(heartbeatKey);
 };
 
+type RefreshLockHeartbeatResult = 'refreshed' | 'lost' | 'error';
+
 const refreshLockHeartbeat = async ({
   resource,
   instanceId,
@@ -212,9 +214,9 @@ const refreshLockHeartbeat = async ({
   generation: number;
   successfulLockCacheDuration: number;
   failedLockCacheDuration: number;
-}): Promise<boolean> => {
+}): Promise<RefreshLockHeartbeatResult> => {
   if (getLockGeneration(resource) !== generation) {
-    return false;
+    return 'lost';
   }
 
   let refreshed = false;
@@ -226,12 +228,22 @@ const refreshLockHeartbeat = async ({
       { $set: { acquiredAt: new Date() } }
     );
     refreshed = result.matchedCount > 0;
-  } catch {
-    refreshed = false;
+  } catch (error) {
+    if (getLockGeneration(resource) !== generation) {
+      return 'lost';
+    }
+    delete lockCache[resource];
+    logDebug(`Transient error while refreshing heartbeat for lock: ${resource}`, {
+      source: 'lock',
+      resource,
+      instanceId,
+      error,
+    });
+    return 'error';
   }
 
   if (getLockGeneration(resource) !== generation) {
-    return false;
+    return 'lost';
   }
 
   const now = Date.now();
@@ -240,7 +252,7 @@ const refreshLockHeartbeat = async ({
     expiresAt: now + (refreshed ? successfulLockCacheDuration : failedLockCacheDuration),
   };
 
-  return refreshed;
+  return refreshed ? 'refreshed' : 'lost';
 };
 
 const startLockHeartbeat = ({
@@ -293,7 +305,7 @@ const startLockHeartbeat = ({
           return;
         }
 
-        const isLockRefreshed = await refreshLockHeartbeat({
+        const refreshResult = await refreshLockHeartbeat({
           resource,
           instanceId,
           generation,
@@ -302,7 +314,7 @@ const startLockHeartbeat = ({
         });
 
         if (
-          !isLockRefreshed &&
+          refreshResult === 'lost' &&
           !heartbeat.stopRequested &&
           getLockGeneration(resource) === generation
         ) {
