@@ -81,7 +81,7 @@ export type AuthRateLimitsConfig = {
    * once it is full.
    */
   signin?: AuthRateLimitOverride[];
-  /** Per-user and per-IP limits for email verification resend requests. */
+  /** Per-email and per-IP limits for email verification resend requests. */
   verification?: AuthRateLimitOverride[];
   /** Per-IP limits for email verification token redemptions. */
   verifyEmail?: AuthRateLimitOverride[];
