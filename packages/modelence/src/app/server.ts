@@ -143,9 +143,9 @@ export async function startServer(
 
   // The routes below act as the user identified by the authToken cookie, so a
   // page on a sibling subdomain must not be able to trigger them with a plain
-  // form post (see requestGuards). They read their own JSON body, after the
-  // guards and before the global parsers further down, so a refused request
-  // is never read and a method call is read only up to methodBodyLimit.
+  // form post (see requestGuards). They read their own JSON body after the
+  // guards, so a refused request is never read and a method call is read only
+  // up to methodBodyLimit.
   const cookieAuthGuards = [
     crossOriginProtection(),
     requireJsonBody(),
@@ -214,10 +214,6 @@ export async function startServer(
       }
     }
   );
-
-  // Global body parsing for the routes registered from here on
-  app.use(express.json({ limit: '16mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '16mb' }));
 
   // Both OAuth routers register only under this prefix, so one mount covers
   // every route they add, including the callbacks.
