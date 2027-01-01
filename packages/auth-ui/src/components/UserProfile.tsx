@@ -1,10 +1,11 @@
 import { modelenceQuery } from "@modelence/react-query";
 import {
   QueryClient,
+  QueryClientContext,
   QueryClientProvider,
   useQuery,
 } from "@tanstack/react-query";
-import React, { useState } from "react";
+import React, { useContext, useState } from "react";
 import { Button } from "./ui/Button";
 import { Card } from "./ui/Card";
 
@@ -347,22 +348,29 @@ function UserProfileContent({
   );
 }
 
-// Create a QueryClient instance
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      refetchOnWindowFocus: false,
-    },
-  },
-});
-
 export function UserProfile({
   onDeleteAccount,
 }: {
   onDeleteAccount?: () => void;
 }) {
+  const existingClient = useContext(QueryClientContext);
+  const [fallbackClient] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            refetchOnWindowFocus: false,
+          },
+        },
+      })
+  );
+
+  if (existingClient) {
+    return <UserProfileContent onDeleteAccount={onDeleteAccount} />;
+  }
+
   return (
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={fallbackClient}>
       <UserProfileContent onDeleteAccount={onDeleteAccount} />
     </QueryClientProvider>
   );

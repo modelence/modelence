@@ -57,6 +57,24 @@ function getDefaultQueryClient(): QueryClient {
   return browserQueryClient;
 }
 
+const SSR_QUERY_CLIENT_RESOLVER_KEY = '__modelence_ssr_query_client_resolver__';
+
+type SsrQueryClientResolver = () => QueryClient | null;
+
+type GlobalWithSsrQueryClientResolver = typeof globalThis & {
+  [SSR_QUERY_CLIENT_RESOLVER_KEY]?: SsrQueryClientResolver | null;
+};
+
+/** @internal SSR resolver returns the per-request QueryClient from AsyncLocalStorage. */
+export function _setSsrQueryClientResolver(resolver: SsrQueryClientResolver | null) {
+  (globalThis as GlobalWithSsrQueryClientResolver)[SSR_QUERY_CLIENT_RESOLVER_KEY] = resolver;
+}
+
+function getSsrQueryClient(): QueryClient | null {
+  const resolver = (globalThis as GlobalWithSsrQueryClientResolver)[SSR_QUERY_CLIENT_RESOLVER_KEY];
+  return resolver ? resolver() : null;
+}
+
 /** @internal Resets the shared browser client between tests. */
 export function _resetBrowserQueryClient() {
   browserQueryClient = null;
@@ -74,6 +92,12 @@ export function ModelenceQueryProvider({
   dehydratedState,
 }: ModelenceQueryProviderProps) {
   const [internalClient] = useState(() => {
+    if (typeof window === 'undefined') {
+      const ssrClient = getSsrQueryClient();
+      if (ssrClient) {
+        return ssrClient;
+      }
+    }
     const qc = client ?? getDefaultQueryClient();
     if (typeof window !== 'undefined') {
       connectModelenceQueryClient(qc);

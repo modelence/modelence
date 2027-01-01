@@ -3,7 +3,7 @@ import { createServer as createHttpServer, request as httpRequest } from 'node:h
 import { Writable } from 'node:stream';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useSuspenseQuery } from '@tanstack/react-query';
 import type { Context } from '../methods/types';
 import type { SessionInitPayload } from '../client/session';
 
@@ -23,6 +23,7 @@ vi.doMock('../client/AppProvider', () => ({
 }));
 vi.doMock('../client/queryProvider', () => ({
   ModelenceQueryProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  _setSsrQueryClientResolver: vi.fn(),
 }));
 
 // Likewise, side-effect-only installers — no-op.
@@ -578,5 +579,71 @@ describe('renderSsrTreeStream', () => {
       server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  test('isolates per-request QueryClient and populates dehydrated state when routesElement wraps a custom QueryClientProvider', async () => {
+    const sharedSingletonClient = new QueryClient({
+      defaultOptions: {
+        queries: { staleTime: 60_000 },
+      },
+    });
+    let activeUser = 'user-a';
+    let queryFnCalls = 0;
+
+    function SecretProfile() {
+      const { data } = useSuspenseQuery({
+        queryKey: ['profile'],
+        queryFn: async () => {
+          queryFnCalls += 1;
+          return { owner: activeUser };
+        },
+      });
+      return <main>{data.owner}</main>;
+    }
+
+    const customRoutes = (
+      <QueryClientProvider client={sharedSingletonClient}>
+        <React.Suspense fallback={<div>loading</div>}>
+          <SecretProfile />
+        </React.Suspense>
+      </QueryClientProvider>
+    );
+
+    const renderUser = async (userId: string) => {
+      activeUser = userId;
+      mockCallInProcessMethod.mockResolvedValueOnce({
+        session: { id: `sess-${userId}`, authToken: `token-${userId}` },
+        user: { id: userId, email: `${userId}@example.com` },
+        configs: {},
+      } as SessionInitPayload);
+
+      const handle = await renderSsrTreeStream({
+        callContext: makeCallContext(),
+        loadingElement: null,
+        routesElement: customRoutes,
+        router: ({ children }) => <div data-router="1">{children}</div>,
+        waitForAll: true,
+      });
+
+      const { dest, buffer } = collectInto();
+      await handle.pipe(dest);
+      return { html: buffer(), queryState: JSON.parse(handle.getQueryState()) };
+    };
+
+    const userARender = await renderUser('user-a');
+    expect(userARender.html).toContain('user-a');
+    expect(userARender.queryState.queries).toHaveLength(1);
+    expect(userARender.queryState.queries[0].state.data).toEqual({ owner: 'user-a' });
+    // Shared singleton client must never receive SSR request query data.
+    expect(sharedSingletonClient.getQueryData(['profile'])).toBeUndefined();
+
+    // Even if user-b throws/would read stale data if cached, user-b gets fresh isolated data.
+    const userBRender = await renderUser('user-b');
+    expect(queryFnCalls).toBe(2);
+    expect(userBRender.html).toContain('user-b');
+    expect(userBRender.html).not.toContain('user-a');
+    expect(userBRender.queryState.queries).toHaveLength(1);
+    expect(userBRender.queryState.queries[0].state.data).toEqual({ owner: 'user-b' });
+    expect(sharedSingletonClient.getQueryData(['profile'])).toBeUndefined();
   });
 });
