@@ -1,10 +1,15 @@
 import React from 'react';
 import { renderToPipeableStream, type PipeableStream } from 'react-dom/server';
 import { Writable } from 'node:stream';
-import { QueryClient, dehydrate } from '@tanstack/react-query';
+import {
+  QueryClient,
+  QueryClientProvider,
+  dehydrate,
+  type DefaultOptions,
+} from '@tanstack/react-query';
 import { serializeQueryState } from './queryState';
 import { AppProvider } from '../client/AppProvider';
-import { ModelenceQueryProvider } from '../client/queryProvider';
+import { ModelenceQueryProvider, _setSsrQueryClientResolver } from '../client/queryProvider';
 import { SsrShellMarker, SSR_SHELL_MARKER_ID } from '../client/ssrShellMarker';
 import { getSsrContext, runWithSsrContext } from './context';
 import { callInProcessMethod } from './callInProcess';
@@ -34,9 +39,109 @@ const configResolver = (key: ConfigKey) => {
   return ctx.session.configs[key]?.value;
 };
 
+const queryClientResolver = () => getSsrContext()?.queryClient ?? null;
+
 function ensureSsrResolversInstalled() {
   _setSsrSessionResolver(sessionResolver);
   _setSsrConfigResolver(configResolver);
+  _setSsrQueryClientResolver(queryClientResolver);
+}
+
+type QueryClientLike = {
+  getQueryCache: () => unknown;
+  defaultQueryOptions: () => unknown;
+  getDefaultOptions?: () => DefaultOptions;
+};
+
+function isQueryClientLike(value: unknown): value is QueryClientLike {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as QueryClientLike).getQueryCache === 'function' &&
+    typeof (value as QueryClientLike).defaultQueryOptions === 'function'
+  );
+}
+
+function isQueryProviderElement(
+  element: React.ReactElement<{ client?: unknown; children?: React.ReactNode }>
+): boolean {
+  const { type, props } = element;
+  if (!isQueryClientLike(props?.client)) {
+    return false;
+  }
+  if (type === QueryClientProvider || type === ModelenceQueryProvider) {
+    return true;
+  }
+  if (typeof type === 'function') {
+    return type.name === 'QueryClientProvider' || type.name === 'ModelenceQueryProvider';
+  }
+  return false;
+}
+
+function findCustomQueryClientDefaultOptions(node: React.ReactNode): DefaultOptions | undefined {
+  if (node === undefined || node === null || typeof node === 'boolean') {
+    return undefined;
+  }
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findCustomQueryClientDefaultOptions(child);
+      if (found !== undefined) {
+        return found;
+      }
+    }
+    return undefined;
+  }
+  if (!React.isValidElement<{ client?: unknown; children?: React.ReactNode }>(node)) {
+    return undefined;
+  }
+  if (isQueryProviderElement(node)) {
+    const client = node.props.client as QueryClientLike;
+    if (typeof client.getDefaultOptions === 'function') {
+      return client.getDefaultOptions();
+    }
+  }
+  return findCustomQueryClientDefaultOptions(node.props.children);
+}
+
+function mapReactChildren(children: React.ReactNode, queryClient: QueryClient): React.ReactNode {
+  if (children === undefined || children === null || typeof children === 'boolean') {
+    return children;
+  }
+  if (!Array.isArray(children)) {
+    return replaceSsrQueryClientProviders(children, queryClient);
+  }
+  return React.Children.map(children, (child) =>
+    replaceSsrQueryClientProviders(child, queryClient)
+  );
+}
+
+// Replace any static custom <QueryClientProvider client={singleton}> in routesElement
+// with the per-request SSR QueryClient so requests never share cached query data
+// or write outside the dehydrated SSR client.
+function replaceSsrQueryClientProviders(
+  node: React.ReactNode,
+  queryClient: QueryClient
+): React.ReactNode {
+  if (!React.isValidElement<{ client?: unknown; children?: React.ReactNode }>(node)) {
+    if (Array.isArray(node)) {
+      return React.Children.map(node, (child) =>
+        replaceSsrQueryClientProviders(child, queryClient)
+      );
+    }
+    return node;
+  }
+
+  const nextChildren = mapReactChildren(node.props.children, queryClient);
+  const isProvider = isQueryProviderElement(node) && node.props.client !== queryClient;
+
+  if (!isProvider && nextChildren === node.props.children) {
+    return node;
+  }
+
+  const nextProps = isProvider ? { client: queryClient } : undefined;
+  return node.props.children !== undefined
+    ? React.cloneElement(node, nextProps, nextChildren)
+    : React.cloneElement(node, nextProps);
 }
 
 export class SsrClientDisconnectedError extends Error {
@@ -119,21 +224,25 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
     throw new SsrClientDisconnectedError('SSR client disconnected before rendering started');
   }
 
+  const routedTree = router ? router({ children: routesElement, location }) : routesElement;
+  const userDefaultOptions = findCustomQueryClientDefaultOptions(routedTree);
   const queryClient = new QueryClient({
     defaultOptions: {
+      ...userDefaultOptions,
       queries: {
+        ...userDefaultOptions?.queries,
         retry: false,
         gcTime: 0,
       },
     },
   });
+  const isolatedRoutedTree = replaceSsrQueryClientProviders(routedTree, queryClient);
 
-  const routedTree = router ? router({ children: routesElement, location }) : routesElement;
   const tree = (
     <>
       <SsrShellMarker server />
       <AppProvider loadingElement={loadingElement}>
-        <ModelenceQueryProvider client={queryClient}>{routedTree}</ModelenceQueryProvider>
+        <ModelenceQueryProvider client={queryClient}>{isolatedRoutedTree}</ModelenceQueryProvider>
       </AppProvider>
     </>
   );
