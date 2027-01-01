@@ -11,7 +11,10 @@ vi.doMock('./callInProcess', () => ({
 const Passthrough = ({ children }: { children: React.ReactNode }) => <>{children}</>;
 vi.doMock('../client/AppProvider', () => ({ AppProvider: Passthrough }));
 vi.doMock('../client', () => ({ AppProvider: Passthrough }));
-vi.doMock('../client/queryProvider', () => ({ ModelenceQueryProvider: Passthrough }));
+vi.doMock('../client/queryProvider', () => ({
+  ModelenceQueryProvider: Passthrough,
+  _setSsrQueryClientResolver: vi.fn(),
+}));
 vi.doMock('../client/query', () => ({ hasConnectedQueryClient: () => false }));
 vi.doMock('../client/session', () => ({
   _parseSessionUser: (u: unknown) => u,

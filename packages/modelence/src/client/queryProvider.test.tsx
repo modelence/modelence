@@ -8,7 +8,8 @@ vi.doMock('./query', () => ({
   connectModelenceQueryClient: mockConnect,
 }));
 
-const { ModelenceQueryProvider, _resetBrowserQueryClient } = await import('./queryProvider');
+const { ModelenceQueryProvider, _resetBrowserQueryClient, _setSsrQueryClientResolver } =
+  await import('./queryProvider');
 
 /** Renders the tree and returns every client the probe read from context. */
 function renderWithProbe(element: (probe: ReactElement) => ReactElement): QueryClient[] {
@@ -31,6 +32,7 @@ describe('client/queryProvider', () => {
   });
 
   afterEach(() => {
+    _setSsrQueryClientResolver(null);
     globalThis.window = originalWindow;
     globalThis.document = originalDocument;
   });
@@ -89,6 +91,27 @@ describe('client/queryProvider', () => {
       ));
 
       expect(second[0]).not.toBe(first[0]);
+      expect(mockConnect).not.toHaveBeenCalled();
+    });
+
+    test('uses per-request SSR resolver client instead of passed singleton client', () => {
+      const singletonClient = new QueryClient();
+      const requestClientA = new QueryClient();
+      const requestClientB = new QueryClient();
+      let activeSsrClient = requestClientA;
+      _setSsrQueryClientResolver(() => activeSsrClient);
+
+      const first = renderWithProbe((probe) => (
+        <ModelenceQueryProvider client={singletonClient}>{probe}</ModelenceQueryProvider>
+      ));
+      activeSsrClient = requestClientB;
+      const second = renderWithProbe((probe) => (
+        <ModelenceQueryProvider client={singletonClient}>{probe}</ModelenceQueryProvider>
+      ));
+
+      expect(first[0]).toBe(requestClientA);
+      expect(second[0]).toBe(requestClientB);
+      expect(first[0]).not.toBe(singletonClient);
       expect(mockConnect).not.toHaveBeenCalled();
     });
   });
