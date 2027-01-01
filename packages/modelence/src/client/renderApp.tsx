@@ -11,6 +11,7 @@ import {
 import { ModelenceQueryProvider } from './queryProvider';
 import { hasConnectedQueryClient } from './query';
 import { SsrShellMarker } from './ssrShellMarker';
+import { hasLiveQuerySsrDigest } from '../live-query/constants';
 
 const SSR_STATE_SCRIPT_ID = '__MODELENCE_STATE__';
 
@@ -147,7 +148,7 @@ export function renderApp(options: RenderAppOptions) {
   );
 
   if (isHydrating) {
-    ReactDOM.hydrateRoot(container, tree);
+    ReactDOM.hydrateRoot(container, tree, { onRecoverableError });
   } else {
     ReactDOM.createRoot(container).render(tree);
   }
@@ -162,5 +163,17 @@ export function renderApp(options: RenderAppOptions) {
     } else {
       link.href = favicon;
     }
+  }
+}
+
+// same as react's default, but live queries reject on the server on purpose
+function onRecoverableError(error: unknown) {
+  if (hasLiveQuerySsrDigest(error)) {
+    return;
+  }
+  if (typeof reportError === 'function') {
+    reportError(error);
+  } else {
+    console.error(error);
   }
 }

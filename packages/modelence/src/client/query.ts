@@ -1,7 +1,7 @@
 'use client';
 
 import { QueryClient, hashKey } from '@tanstack/react-query';
-import { ACCESS_REVOKED_ERROR } from '../live-query/constants';
+import { ACCESS_REVOKED_ERROR, LIVE_QUERY_SSR_DIGEST } from '../live-query/constants';
 import { callMethod } from './method';
 import { startWebsockets, subscribeLiveQuery, reconnectWebsockets } from '../websocket/client';
 
@@ -14,6 +14,14 @@ interface Subscription {
     resolve: (data: unknown) => void;
     reject: (error: Error) => void;
   }>;
+}
+
+class LiveQuerySsrError extends Error {
+  readonly digest = LIVE_QUERY_SSR_DIGEST;
+
+  constructor() {
+    super('Modelence: live queries only load in the browser');
+  }
 }
 
 let queryClientRef: QueryClient | null = null;
@@ -121,9 +129,11 @@ export function modelenceLiveQuery<T = unknown>(methodName: string, args: Args =
     queryKey,
     queryFn: () =>
       new Promise<T>((resolve, reject) => {
-        // Live queries are WebSocket subscriptions — no server snapshot. Stay
-        // pending on the server so Suspense renders; client re-runs after hydration.
+        // Live queries are WebSocket subscriptions — no server snapshot. Reject
+        // on the server so Suspense sends its fallback and the stream finishes;
+        // the client renders the boundary after hydration.
         if (typeof window === 'undefined') {
+          reject(new LiveQuerySsrError());
           return;
         }
 
