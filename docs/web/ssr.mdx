@@ -76,7 +76,9 @@ URL.
 - **Queries** (`modelenceQuery`) run on the server and their results are serialized
   into the HTML, so cached data is available immediately after hydration.
 - **Live queries** (`modelenceLiveQuery`) are WebSocket subscriptions with no server
-  snapshot — they stay pending during SSR and connect after hydration on the client.
+  snapshot — they connect after hydration on the client. With `useSuspenseQuery`, the
+  server sends the nearest `<Suspense>` fallback and the client renders that boundary
+  once the subscription has data.
 
 See [Queries](/core-concepts/queries) and [Live Queries](/live-queries) for how to
 call methods from the client.

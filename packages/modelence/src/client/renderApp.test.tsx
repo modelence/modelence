@@ -61,6 +61,7 @@ vi.doMock('../client', () => ({
 }));
 
 const { renderApp } = await import('./renderApp');
+const { LIVE_QUERY_SSR_DIGEST } = await import('../live-query/constants');
 const { SsrShellMarker } = await import('./ssrShellMarker');
 
 describe('client/renderApp', () => {
@@ -291,6 +292,29 @@ describe('client/renderApp', () => {
     const children = rootChildren(getRenderedTree());
     expect(children).toHaveLength(1);
     expect(treeContainsType(getRenderedTree(), SsrShellMarker)).toBe(false);
+  });
+
+  test('reports recoverable hydration errors except live queries rejected on the server', () => {
+    ssrStateNode = { textContent: JSON.stringify({ session: { user: null, configs: {} } }) };
+    const reportErrorMock = vi.fn();
+    vi.stubGlobal('reportError', reportErrorMock);
+
+    renderApp({
+      loadingElement: null,
+      routesElement: null,
+    });
+
+    const { onRecoverableError } = (mockHydrateRoot.mock.calls[0] as unknown[])[2] as {
+      onRecoverableError: (error: unknown) => void;
+    };
+    onRecoverableError(Object.assign(new Error('live'), { digest: LIVE_QUERY_SSR_DIGEST }));
+    expect(reportErrorMock).not.toHaveBeenCalled();
+
+    const mismatch = new Error('Hydration failed');
+    onRecoverableError(mismatch);
+    expect(reportErrorMock).toHaveBeenCalledWith(mismatch);
+
+    vi.unstubAllGlobals();
   });
 
   test('calls hydrateRoot when SSR marker exists but JSON is malformed', () => {

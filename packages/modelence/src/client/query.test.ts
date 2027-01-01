@@ -1,5 +1,6 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { LIVE_QUERY_SSR_DIGEST } from '../live-query/constants';
 
 vi.doMock('./method', () => ({
   callMethod: vi.fn(),
@@ -68,24 +69,16 @@ describe('modelenceLiveQuery', () => {
     expect(mockReconnectWebsockets).toHaveBeenCalledTimes(1);
   });
 
-  test('queryFn returns a never-resolving promise on the server (no window)', async () => {
+  test('queryFn rejects with the live query ssr digest on the server (no window)', async () => {
     // Simulate server context.
     // @ts-expect-error — deleting for test
     delete globalThis.window;
 
     const options = modelenceLiveQuery('todos.subscribe');
-    const promise = options.queryFn();
 
-    // Race the queryFn against a short timer. If it neither resolves nor
-    // rejects within the timer, it's correctly pending. The point is that
-    // on the server it must NOT reject (no console.error spam, no error
-    // captured into the dehydrated state).
-    const settled = await Promise.race([
-      promise.then(() => 'resolved').catch(() => 'rejected'),
-      new Promise<string>((r) => setTimeout(() => r('pending'), 50)),
-    ]);
-
-    expect(settled).toBe('pending');
+    // suspense sends its fallback and the stream finishes. the digest lets the
+    // client skip reporting the boundary it renders after hydration.
+    await expect(options.queryFn()).rejects.toMatchObject({ digest: LIVE_QUERY_SSR_DIGEST });
     expect(mockStartWebsockets).not.toHaveBeenCalled();
     expect(mockSubscribeLiveQuery).not.toHaveBeenCalled();
   });

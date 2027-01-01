@@ -7,6 +7,7 @@ import { AppProvider } from '../client/AppProvider';
 import { ModelenceQueryProvider } from '../client/queryProvider';
 import { SsrShellMarker, SSR_SHELL_MARKER_ID } from '../client/ssrShellMarker';
 import { getSsrContext, runWithSsrContext } from './context';
+import { LIVE_QUERY_SSR_DIGEST, hasLiveQuerySsrDigest } from '../live-query/constants';
 import { callInProcessMethod } from './callInProcess';
 import type { Context } from '../methods/types';
 import {
@@ -180,6 +181,9 @@ export async function renderSsrTreeStream(options: SsrStreamOptions): Promise<Ss
             reject(error);
           },
           onError(error) {
+            if (hasLiveQuerySsrDigest(error)) {
+              return LIVE_QUERY_SSR_DIGEST;
+            }
             onError?.(error);
           },
         });
