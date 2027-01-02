@@ -121,6 +121,9 @@ export function createRouteHandler(
               ? response.status
               : 302;
           res.redirect(redirectStatus, response.redirect);
+        } else if (typeof response.data === 'number') {
+          // express 4 reads res.send(<number>) as a status code
+          res.json(response.data);
         } else {
           res.send(response.data);
         }
