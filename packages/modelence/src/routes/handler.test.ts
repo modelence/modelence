@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import type { Request, Response, NextFunction } from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
+import http from 'http';
+import type { AddressInfo } from 'net';
 import type { Context } from '../methods/types';
 
 const mockAuthenticate = vi.fn();
@@ -637,5 +639,50 @@ describe('routes/handler', () => {
     expect(res.status).toHaveBeenCalledWith(500);
     expect(res.send).toHaveBeenCalledWith('Unknown error');
     expect(next).not.toHaveBeenCalled();
+  });
+
+  describe('with express', () => {
+    // a real response, since express 4 reads res.send(<number>) as a status code
+    async function get(data: unknown, options: { status?: number; contentType?: string } = {}) {
+      const app = express();
+      app.get(
+        '/test',
+        createRouteHandler('GET', '/test', async () => ({ data, ...options }))
+      );
+      const server = http.createServer(app);
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      try {
+        const { port } = server.address() as AddressInfo;
+        const response = await fetch(`http://127.0.0.1:${port}/test`);
+        return {
+          status: response.status,
+          contentType: response.headers.get('content-type'),
+          body: await response.text(),
+        };
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    }
+
+    test.each([3, 0, -1.5])('sends the number %s as json', async (data) => {
+      await expect(get(data)).resolves.toEqual({
+        status: 200,
+        contentType: 'application/json; charset=utf-8',
+        body: String(data),
+      });
+      expect(mockLogError).not.toHaveBeenCalled();
+    });
+
+    test('keeps the status when the number looks like one', async () => {
+      await expect(get(404, { status: 201 })).resolves.toMatchObject({ status: 201, body: '404' });
+    });
+
+    test('keeps contentType for a number', async () => {
+      await expect(get(42, { contentType: 'text/plain' })).resolves.toMatchObject({
+        status: 200,
+        contentType: 'text/plain; charset=utf-8',
+        body: '42',
+      });
+    });
   });
 });
